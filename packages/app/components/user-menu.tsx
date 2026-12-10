@@ -24,7 +24,7 @@ export function UserMenu({ userName, rolLabel }: { userName: string; rolLabel: s
         <div className="hidden text-left leading-tight sm:block">
           <p className="text-sm font-medium">{userName}</p>
           {rolLabel && (
-            <Badge variant="outline" className="h-4 border-transparent bg-teal-50 text-xs text-teal-700">
+            <Badge variant="outline" className="h-4 border-transparent bg-accent text-xs text-accent-foreground">
               {rolLabel}
             </Badge>
           )}

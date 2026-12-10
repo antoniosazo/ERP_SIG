@@ -73,7 +73,7 @@ export function PanelShell({
         <aside
           data-cromo
           className={
-            "hidden shrink-0 overflow-y-auto border-r border-border bg-gray-50 transition-[width] duration-150 lg:block " +
+            "hidden shrink-0 overflow-y-auto border-r border-border bg-sidebar transition-[width] duration-150 lg:block " +
             (treeCollapsed ? "w-0 border-r-0" : "w-64")
           }
         >

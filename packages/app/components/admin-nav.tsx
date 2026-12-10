@@ -23,7 +23,7 @@ export function AdminNav({ items }: { items: AdminNavItem[] }) {
               "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors",
               activo
                 ? "bg-primary/10 text-primary"
-                : "text-muted-foreground hover:bg-gray-100 hover:text-foreground",
+                : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
             {item.icon}

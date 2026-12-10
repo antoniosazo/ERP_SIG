@@ -131,7 +131,7 @@ export function EmpresasGrid({
                           {empresa.estado}
                         </span>
                         {empresa.aplicaIfrs && (
-                          <Badge variant="outline" className="border-gray-200 text-gray-600">
+                          <Badge variant="outline" className="border-border text-muted-foreground">
                             IFRS
                           </Badge>
                         )}
@@ -142,7 +142,7 @@ export function EmpresasGrid({
                         </p>
                       )}
                     </div>
-                    <ChevronRightIcon className="mt-1 size-4 shrink-0 self-center text-gray-300 transition-colors group-hover:text-teal-500" />
+                    <ChevronRightIcon className="mt-1 size-4 shrink-0 self-center text-disabled-foreground transition-colors group-hover:text-primary" />
                   </CardContent>
                 </Card>
               </Link>

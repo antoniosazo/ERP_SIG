@@ -6,6 +6,19 @@ import { setColorSchemeAction } from "@/lib/actions/color-scheme";
 import type { ColorScheme } from "@/lib/color-scheme";
 import { cn } from "@/lib/utils";
 
+/** Pone o quita `dark` en el documento y en las pestañas del panel (iframes del mismo origen),
+ * que si no quedaban con el tema anterior hasta recargarlas. */
+function aplicarTema(doc: Document, oscuro: boolean) {
+  doc.documentElement.classList.toggle("dark", oscuro);
+  for (const marco of Array.from(doc.querySelectorAll("iframe"))) {
+    try {
+      if (marco.contentDocument) aplicarTema(marco.contentDocument, oscuro);
+    } catch {
+      // iframe de otro origen: no se puede tocar
+    }
+  }
+}
+
 /** Botón de ícono que alterna claro/oscuro. Aplica el cambio al toque (clase `dark` en
  * `<html>`) y recién después persiste la cookie, para que no haya que esperar al servidor. */
 export function ThemeToggle({ scheme, className }: { scheme: ColorScheme; className?: string }) {
@@ -15,7 +28,7 @@ export function ThemeToggle({ scheme, className }: { scheme: ColorScheme; classN
   function alternar() {
     const siguiente: ColorScheme = actual === "dark" ? "light" : "dark";
     setActual(siguiente);
-    document.documentElement.classList.toggle("dark", siguiente === "dark");
+    aplicarTema(document, siguiente === "dark");
     startTransition(() => {
       setColorSchemeAction(siguiente);
     });

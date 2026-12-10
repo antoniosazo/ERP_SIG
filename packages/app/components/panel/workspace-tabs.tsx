@@ -408,7 +408,7 @@ function BarraPestanas({
   }, [activa]);
 
   return (
-    <div className="flex h-9 shrink-0 items-stretch border-b border-border bg-gray-50">
+    <div className="flex h-9 shrink-0 items-stretch border-b border-border bg-background">
       <div role="tablist" aria-label="Pantallas abiertas" className="flex min-w-0 items-stretch overflow-x-auto">
         {pestanas.map((p, i) => {
           const esActiva = p.id === activa;

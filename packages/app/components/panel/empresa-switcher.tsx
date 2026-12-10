@@ -30,7 +30,7 @@ export function EmpresaSwitcher({
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 outline-none hover:bg-gray-100">
+      <DropdownMenuTrigger className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 outline-none hover:bg-muted">
         <div className="min-w-0 text-left leading-tight">
           <p className="max-w-48 truncate text-sm font-medium">{actual.razonSocial}</p>
           <p className="truncate text-xs text-muted-foreground tabular-nums">

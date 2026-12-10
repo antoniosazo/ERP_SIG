@@ -49,7 +49,7 @@ export default async function ImprimirDocumentoVentaPage({
   );
 
   return (
-    <div id="doc-print" className="mx-auto max-w-3xl text-neutral-900">
+    <div id="doc-print" className="mx-auto max-w-3xl bg-white text-neutral-900 dark:rounded-xl dark:p-6">
       <style>{`
         @media print {
           body * { visibility: hidden !important; }

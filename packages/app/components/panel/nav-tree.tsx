@@ -33,7 +33,7 @@ export function NavTree({ empresaId, onNavigate }: { empresaId: string; onNaviga
     cn(
       "flex items-center gap-2 rounded-md border-l-2 py-1.5 pr-2.5 pl-2 text-sm whitespace-nowrap transition-colors",
       activo
-        ? "border-teal-500 bg-teal-50 font-medium text-teal-700"
+        ? "border-primary bg-accent font-medium text-accent-foreground"
         : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
     );
 

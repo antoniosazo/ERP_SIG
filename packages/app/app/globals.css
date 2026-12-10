@@ -216,6 +216,23 @@
   --field-readonly: #f3f4f6;
 }
 
+/* Clásico en oscuro: el bloque de arriba tiene más especificidad que `.dark`, así que sin
+   esto toolbars, árbol, grillas y bordes quedaban claros sobre fondo oscuro. */
+:root[data-ui="classic"].dark {
+  --border: #262b33;
+  --input: #262b33;
+  --chrome: #0b0f14;
+  --chrome-foreground: #f3f4f6;
+  --chrome-muted: #9ca3af;
+  --toolbar: #131820;
+  --toolbar-border: #262b33;
+  --tree: #0b0f14;
+  --tree-active-bar: #14b8a6;
+  --grid-header: #1c222b;
+  --grid-line: #262b33;
+  --field-readonly: #1c222b;
+}
+
 /* Tablas densas en Clásico */
 :root[data-ui="classic"] [data-slot="table"] {
   font-size: 0.78rem;
