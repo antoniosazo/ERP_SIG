@@ -2,7 +2,7 @@ import { ArrowLeftIcon, ShieldCheckIcon } from "lucide-react";
 import { salirFirmaAction } from "@/lib/actions/acceso-firmas";
 import { Button } from "@/components/ui/button";
 
-/** Recordatorio persistente del contexto, incluso dentro de una pestaña del panel. */
+/** Recordatorio persistente del contexto; en el panel lo dibuja solo la ventana principal, no cada pestaña. */
 export function ContextoFirmaBanner({ nombre }: { nombre: string }) {
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-primary/20 bg-primary/5 px-4 py-2 text-sm">

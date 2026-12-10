@@ -65,7 +65,8 @@ export function PanelShell({
         {!embebido && mobileTopBar}
       </div>
 
-      {contextoFirma}
+      {/* Dentro de una pestaña (iframe) el banner ya lo muestra la ventana principal. */}
+      <div data-cromo>{!embebido && contextoFirma}</div>
 
       {/* Cuerpo: árbol (solo escritorio) + área de trabajo */}
       <div className="flex min-h-0 flex-1">
