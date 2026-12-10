@@ -59,14 +59,11 @@ export function NavTree({ empresaId, onNavigate }: { empresaId: string; onNaviga
       {renderItem(RESUMEN)}
 
       {GRUPOS.map((grupo) => {
-        const todos = grupo.items ?? grupo.subgrupos?.flatMap((sg) => sg.items) ?? [];
         const GrupoIcono = grupo.icon;
-        // Sin preferencia guardada, un grupo se abre solo si la pantalla actual está dentro.
-        const abrirPorDefecto = grupo.subgrupos ? todos.some(esActivo) : true;
         return (
           <Collapsible.Root
             key={grupo.label}
-            open={abierto[grupo.label] ?? abrirPorDefecto}
+            open={abierto[grupo.label] ?? false}
             onOpenChange={(o) => setGrupo(grupo.label, o)}
             className="mt-1"
           >
@@ -82,7 +79,7 @@ export function NavTree({ empresaId, onNavigate }: { empresaId: string; onNaviga
                 return (
                   <Collapsible.Root
                     key={clave}
-                    open={abierto[clave] ?? sg.items.some(esActivo)}
+                    open={abierto[clave] ?? false}
                     onOpenChange={(o) => setGrupo(clave, o)}
                   >
                     <Collapsible.Trigger className="group flex w-full items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground">

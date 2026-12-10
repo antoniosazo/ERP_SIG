@@ -1,13 +1,12 @@
 "use client";
 
 /**
- * Preferencias del cromo del panel (colapso del árbol, grupos expandidos) en
- * `localStorage`, expuestas como stores para `useSyncExternalStore` — así se evita
+ * Preferencias del cromo del panel (colapso del árbol en `localStorage`, grupos
+ * expandidos en memoria), expuestas como stores para `useSyncExternalStore` — así se evita
  * `setState` dentro de effects y los problemas de hidratación.
  */
 
 const TREE_COLLAPSED = "erp-tree-collapsed";
-const TREE_GROUPS = "erp-tree";
 
 const listeners = new Set<() => void>();
 function emit() {
@@ -45,50 +44,24 @@ export function toggleTreeCollapsed() {
 }
 
 // ── Grupos expandidos del árbol (mapa) ──────────────────────────────────────
-export const GRUPOS_DEFAULT: Readonly<Record<string, boolean>> = Object.freeze({
-  "Socios de Negocio": true,
-  Inventario: true,
-  Ventas: true,
-  Compras: true,
-});
+// Solo en memoria: al entrar (cada carga de página) todos los grupos parten contraídos;
+// lo que se abra se mantiene mientras se navega sin recargar.
+const GRUPOS_VACIO: Readonly<Record<string, boolean>> = Object.freeze({});
+let grupos: Record<string, boolean> = {};
 
-let gruposCache: Record<string, boolean> = { ...GRUPOS_DEFAULT };
-let gruposRaw: string | null = null;
-
-function leerGrupos(): Record<string, boolean> {
-  let raw: string | null = null;
-  try {
-    raw = localStorage.getItem(TREE_GROUPS);
-  } catch {
-    raw = null;
-  }
-  if (raw === gruposRaw) return gruposCache;
-  gruposRaw = raw;
-  if (raw) {
-    try {
-      gruposCache = { ...GRUPOS_DEFAULT, ...(JSON.parse(raw) as Record<string, boolean>) };
-    } catch {
-      gruposCache = { ...GRUPOS_DEFAULT };
-    }
-  } else {
-    gruposCache = { ...GRUPOS_DEFAULT };
-  }
-  return gruposCache;
+try {
+  localStorage.removeItem("erp-tree"); // preferencia persistente de versiones anteriores
+} catch {
+  /* noop (servidor o almacenamiento bloqueado) */
 }
 
 export function getGrupos(): Record<string, boolean> {
-  return leerGrupos();
+  return grupos;
 }
 export function getGruposServer(): Record<string, boolean> {
-  return GRUPOS_DEFAULT as Record<string, boolean>;
+  return GRUPOS_VACIO as Record<string, boolean>;
 }
 export function setGrupo(label: string, open: boolean) {
-  const next = { ...leerGrupos(), [label]: open };
-  try {
-    localStorage.setItem(TREE_GROUPS, JSON.stringify(next));
-  } catch {
-    /* noop */
-  }
-  gruposRaw = null; // fuerza relectura en el próximo getGrupos
+  grupos = { ...grupos, [label]: open };
   emit();
 }
