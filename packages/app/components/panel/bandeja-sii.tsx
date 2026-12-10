@@ -157,7 +157,7 @@ export function BandejaSii({
           <p className="mt-1 text-xs">
             Última descarga:{" "}
             {ultimaDescargaEn
-              ? `${new Date(ultimaDescargaEn).toLocaleString("es-CL")} — ${ultimaDescargaDetalle ?? ""}`
+              ? `${new Date(ultimaDescargaEn).toLocaleString("es-CL", { timeZone: "America/Santiago" })} — ${ultimaDescargaDetalle ?? ""}`
               : "aún no se ha ejecutado."}
           </p>
         </div>

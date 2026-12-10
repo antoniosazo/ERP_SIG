@@ -38,15 +38,28 @@ export function suscribirModo(fn: () => void) {
  */
 export function evaluarModo() {
   const d = document.documentElement;
-  if (window.top !== window.self || d.hasAttribute("data-workspace")) return;
+  // Si la hidratación falla, React vuelve a montar <html> en el cliente y borra los atributos
+  // que puso SCRIPT_MODO; aquí se reponen para que el CSS vuelva a ocultar el cromo.
+  if (window.top !== window.self) {
+    if (!d.hasAttribute("data-embebido") && esEmbebido()) {
+      d.setAttribute("data-embebido", "");
+      for (const fn of oyentesModo) fn();
+    }
+    return;
+  }
+  if (d.hasAttribute("data-workspace")) return;
   const p = window.location.pathname;
   if (/^\/panel\/[^/]+/.test(p) && !esRutaSuelta(p) && window.matchMedia("(min-width: 1024px)").matches) {
     d.setAttribute("data-workspace", "");
     for (const fn of oyentesModo) fn();
   }
 }
+/** Iframe del panel: no depende solo del atributo, que React puede borrar (ver `evaluarModo`). */
+function esEmbebido(): boolean {
+  return window.top !== window.self && window.location.pathname.startsWith("/panel/");
+}
 export function modoEmbebido(): boolean {
-  return document.documentElement.hasAttribute("data-embebido");
+  return document.documentElement.hasAttribute("data-embebido") || esEmbebido();
 }
 export function modoWorkspace(): boolean {
   return document.documentElement.hasAttribute("data-workspace");

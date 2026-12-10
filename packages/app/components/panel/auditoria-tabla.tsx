@@ -211,7 +211,7 @@ export function AuditoriaTabla({
                   <Fragment key={f.id}>
                     <TableRow>
                       <TableCell className="text-muted-foreground tabular-nums">
-                        {new Date(f.creadoEn).toLocaleString("es-CL")}
+                        {new Date(f.creadoEn).toLocaleString("es-CL", { timeZone: "America/Santiago" })}
                       </TableCell>
                       <TableCell>{f.usuarioNombre}</TableCell>
                       <TableCell className="text-muted-foreground">
