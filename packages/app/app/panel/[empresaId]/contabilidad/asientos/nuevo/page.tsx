@@ -1,4 +1,5 @@
 import { AsientoNuevoPage } from "@/components/panel/asientos-pages";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -13,5 +14,6 @@ export default async function Page({
   searchParams: Promise<{ desde?: string | string[] }>;
 }) {
   const [{ empresaId }, sp] = await Promise.all([params, searchParams]);
+  await exigirVerRuta(empresaId, "/contabilidad/asientos/nuevo");
   return <AsientoNuevoPage empresaId={empresaId} desdeId={esUuid(sp.desde) ? sp.desde : undefined} />;
 }

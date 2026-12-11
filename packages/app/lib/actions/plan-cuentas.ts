@@ -2,14 +2,13 @@
 
 import { actualizarCuenta, crearCuenta } from "@erp/db";
 import {
-  ROLES_CONFIG_PLAN_CUENTAS,
   crearCuentaSchema,
   editarCuentaSchema,
   type CrearCuentaInput,
   type EditarCuentaInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 export type CuentaResultado = { ok: true; cuentaId: string } | { ok: false; error: string };
 
@@ -32,7 +31,7 @@ export async function crearCuentaAction(
   }
 
   try {
-    const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG_PLAN_CUENTAS);
+    const session = await requirePermiso(empresaId, "contabilidad.plan-cuentas.editar");
     const cuenta = await crearCuenta(empresaId, parsed.data, auditCtx(session));
     revalidatePath(`/panel/${empresaId}/configuracion/plan-cuentas`);
     return { ok: true, cuentaId: cuenta.id };
@@ -52,7 +51,7 @@ export async function editarCuentaAction(
   }
 
   try {
-    const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG_PLAN_CUENTAS);
+    const session = await requirePermiso(empresaId, "contabilidad.plan-cuentas.editar");
     const cuenta = await actualizarCuenta(cuentaId, empresaId, parsed.data, auditCtx(session));
     revalidatePath(`/panel/${empresaId}/configuracion/plan-cuentas`);
     return { ok: true, cuentaId: cuenta.id };

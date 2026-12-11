@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { listarAuditoriaDeEmpresa, listarUsuariosDeAuditoria } from "@erp/db";
 import type { AuditoriaAccion } from "@erp/shared";
 import { AuditoriaTabla } from "@/components/panel/auditoria-tabla";
-import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
+import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { TypographyHeading } from "@/components/ui/typography";
 
 export const dynamic = "force-dynamic";
@@ -17,14 +17,11 @@ export default async function AuditoriaPage({
   searchParams: Promise<{ tabla?: string; accion?: string; usuarioId?: string; pagina?: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/auditoria");
   const sp = await searchParams;
 
   const acceso = await obtenerAccesoEmpresa(empresaId);
   if (!acceso) notFound();
-  // La auditoría es para Administrador y Contador; el Asistente no la ve.
-  if (!acceso.session.user.esAdminFirma && acceso.rol !== "Administrador" && acceso.rol !== "Contador") {
-    notFound();
-  }
 
   const pagina = Math.max(1, Number(sp.pagina) || 1);
   const [{ filas, total }, usuarios] = await Promise.all([

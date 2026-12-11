@@ -3,7 +3,7 @@
 import { guardarTiposCambio } from "@erp/db";
 import { guardarTiposCambioSchema, type GuardarTiposCambioInput } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { requirePermiso } from "@/lib/auth-helpers";
 
 export type GuardarTiposCambioResultado =
   | { ok: true; guardados: number; borrados: number }
@@ -13,7 +13,7 @@ export async function guardarTiposCambioAction(
   empresaId: string,
   input: GuardarTiposCambioInput,
 ): Promise<GuardarTiposCambioResultado> {
-  await requireRolEnEmpresa(empresaId, ["Administrador", "Contador"]);
+  await requirePermiso(empresaId, "config.monedas.editar");
 
   const parsed = guardarTiposCambioSchema.safeParse(input);
   if (!parsed.success) {

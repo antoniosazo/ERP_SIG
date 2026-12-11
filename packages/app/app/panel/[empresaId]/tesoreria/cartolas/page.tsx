@@ -4,6 +4,7 @@ import { CartolasLista } from "@/components/panel/cartolas-lista";
 import { CartolaMovimientoManual } from "@/components/panel/cartola-movimiento-manual";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ export default async function CartolasPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/tesoreria/cartolas");
   const [cartolas, cuentas] = await Promise.all([listarCartolas(empresaId), listarCuentasBancariasEmpresa(empresaId)]);
   const nombrePorCuenta = new Map(cuentas.map((c) => [c.id, `${c.bancoNombre} — ${c.numeroCuenta}${c.alias ? ` (${c.alias})` : ""}`]));
 

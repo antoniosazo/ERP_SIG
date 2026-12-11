@@ -13,6 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,7 @@ export default async function PeriodosPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/periodos");
   const periodos = await listarPeriodos(empresaId);
 
   const porAnio = new Map<number, { total: number; estados: Map<string, number> }>();

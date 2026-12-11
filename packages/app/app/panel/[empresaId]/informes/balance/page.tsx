@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,7 @@ export default async function BalancePage({
   searchParams: Promise<{ hasta?: string; vista?: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/informes/balance");
   const sp = await searchParams;
   const hasta = esFecha(sp.hasta) ? sp.hasta : new Date().toISOString().slice(0, 10);
   const completo = sp.vista !== "comprobacion";

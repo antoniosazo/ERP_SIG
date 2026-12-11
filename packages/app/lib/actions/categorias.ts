@@ -8,13 +8,11 @@ import {
   type EditarCategoriaInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 export type CategoriaResultado =
   | { ok: true; categoriaId: string }
   | { ok: false; error: string };
-
-const ROLES_CONFIG = ["Administrador", "Contador"];
 
 function mensajeError(error: unknown): string {
   if (!(error instanceof Error)) return "Error desconocido";
@@ -29,7 +27,7 @@ export async function crearCategoriaAction(
   empresaId: string,
   input: CrearCategoriaInput,
 ): Promise<CategoriaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "contabilidad.categorias.editar");
 
   const parsed = crearCategoriaSchema.safeParse(input);
   if (!parsed.success) {
@@ -50,7 +48,7 @@ export async function editarCategoriaAction(
   categoriaId: string,
   input: EditarCategoriaInput,
 ): Promise<CategoriaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "contabilidad.categorias.editar");
 
   const parsed = editarCategoriaSchema.safeParse(input);
   if (!parsed.success) {

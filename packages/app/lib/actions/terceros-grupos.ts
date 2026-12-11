@@ -12,12 +12,10 @@ import {
   type EditarGrupoTerceroInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 export type GrupoTerceroResultado = { ok: true; grupoId: string } | { ok: false; error: string };
 export type EliminarGrupoTerceroResultado = { ok: true } | { ok: false; error: string };
-
-const ROLES_CONFIG = ["Administrador", "Contador"];
 
 function mensajeError(error: unknown): string {
   if (!(error instanceof Error)) return "Error desconocido";
@@ -35,7 +33,7 @@ export async function crearGrupoTerceroAction(
   empresaId: string,
   input: CrearGrupoTerceroInput,
 ): Promise<GrupoTerceroResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.grupos.editar");
   const parsed = crearGrupoTerceroSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
@@ -54,7 +52,7 @@ export async function editarGrupoTerceroAction(
   grupoId: string,
   input: EditarGrupoTerceroInput,
 ): Promise<GrupoTerceroResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.grupos.editar");
   const parsed = editarGrupoTerceroSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
@@ -72,7 +70,7 @@ export async function eliminarGrupoTerceroAction(
   empresaId: string,
   grupoId: string,
 ): Promise<EliminarGrupoTerceroResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.grupos.editar");
   try {
     await eliminarGrupoTercero(grupoId, empresaId, auditCtx(session));
     revalidatePath(`/panel/${empresaId}/maestros/grupos-terceros`);

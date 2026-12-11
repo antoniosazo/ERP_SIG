@@ -19,10 +19,6 @@ const monto = z.number().min(0, "Los montos no pueden ser negativos")
   .max(90_000_000_000_000, "El monto supera la precisión permitida")
   .multipleOf(0.01, "Los montos admiten como máximo dos decimales");
 
-export const ROLES_FINANZAS = ["Administrador", "Contador"];
-export function puedeEditarFinanzas(esAdminFirma: boolean, rol: string | null) {
-  return esAdminFirma || (rol !== null && ROLES_FINANZAS.includes(rol));
-}
 
 export const TIPO_ASIENTO_LABEL: Record<string, string> = {
   traspaso: "Traspaso", ingreso: "Ingreso", egreso: "Egreso", ajuste: "Ajuste de cierre",

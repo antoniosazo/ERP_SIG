@@ -8,12 +8,10 @@ import {
   type EditarImpuestoInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 export type ImpuestoResultado = { ok: true; impuestoId: string } | { ok: false; error: string };
 export type EliminarImpuestoResultado = { ok: true } | { ok: false; error: string };
-
-const ROLES_CONFIG = ["Administrador", "Contador"];
 
 function mensajeError(error: unknown): string {
   if (!(error instanceof Error)) return "Error desconocido";
@@ -31,7 +29,7 @@ export async function crearImpuestoAction(
   empresaId: string,
   input: CrearImpuestoInput,
 ): Promise<ImpuestoResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "config.impuestos.editar");
 
   const parsed = crearImpuestoSchema.safeParse(input);
   if (!parsed.success) {
@@ -52,7 +50,7 @@ export async function editarImpuestoAction(
   impuestoId: string,
   input: EditarImpuestoInput,
 ): Promise<ImpuestoResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "config.impuestos.editar");
 
   const parsed = editarImpuestoSchema.safeParse(input);
   if (!parsed.success) {
@@ -72,7 +70,7 @@ export async function eliminarImpuestoAction(
   empresaId: string,
   impuestoId: string,
 ): Promise<EliminarImpuestoResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "config.impuestos.editar");
 
   try {
     await eliminarImpuesto(impuestoId, empresaId, auditCtx(session));

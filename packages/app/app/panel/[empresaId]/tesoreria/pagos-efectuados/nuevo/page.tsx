@@ -1,4 +1,5 @@
 import { PagoNuevoPage } from "@/components/panel/pagos-pages";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function Page({
   searchParams: Promise<{ terceroId?: string; documentoId?: string }>;
 }) {
   const [{ empresaId }, filtros] = await Promise.all([params, searchParams]);
+  await exigirVerRuta(empresaId, "/tesoreria/pagos-efectuados/nuevo");
   return (
     <PagoNuevoPage
       empresaId={empresaId}

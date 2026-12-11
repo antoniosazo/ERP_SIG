@@ -1,6 +1,7 @@
 import { listarImpuestosDeEmpresa, listarPlanCuentasDeEmpresa } from "@erp/db";
 import { ImpuestosManager } from "@/components/panel/impuestos-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function ImpuestosPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/impuestos");
   const [impuestos, cuentas] = await Promise.all([
     listarImpuestosDeEmpresa(empresaId),
     listarPlanCuentasDeEmpresa(empresaId),

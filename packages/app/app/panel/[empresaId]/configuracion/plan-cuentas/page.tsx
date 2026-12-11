@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
-import { fechasConsultaCuenta, puedeEditarPlanCuentas } from "@erp/shared";
-import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
+import { fechasConsultaCuenta } from "@erp/shared";
+import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { FiltroFechasCuentas } from "@/components/panel/filtro-fechas-cuentas";
 import {
   cuentasConMovimientos,
@@ -21,6 +21,7 @@ export default async function PlanCuentasPage({
   searchParams: Promise<{ hasta?: string | string[] }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/plan-cuentas");
   const acceso = await obtenerAccesoEmpresa(empresaId);
   if (!acceso) notFound();
   const { hasta, error } = fechasConsultaCuenta(await searchParams, new Date().toISOString().slice(0, 10));
@@ -50,7 +51,7 @@ export default async function PlanCuentasPage({
       </p>
       <PlanCuentasManager
         empresaId={empresaId}
-        puedeEditar={puedeEditarPlanCuentas(acceso.session.user.esAdminFirma, acceso.rol)}
+        puedeEditar={acceso.permisos.has("contabilidad.plan-cuentas.editar")}
         saldos={saldos}
         hasta={hasta}
         monedas={monedas.map((m) => ({ id: m.id, label: `${m.codigo} — ${m.nombre}` }))}

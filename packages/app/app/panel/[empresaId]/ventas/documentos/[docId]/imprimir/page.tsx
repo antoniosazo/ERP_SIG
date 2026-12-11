@@ -10,6 +10,7 @@ import {
 } from "@erp/db";
 import { formatearRut } from "@erp/shared";
 import { DocumentoPrintAuto } from "@/components/panel/documento-print-auto";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,7 @@ export default async function ImprimirDocumentoVentaPage({
   params: Promise<{ empresaId: string; docId: string }>;
 }) {
   const { empresaId, docId } = await params;
+  await exigirVerRuta(empresaId, "/ventas/documentos/[docId]/imprimir");
   const detalle = await obtenerDocumentoVentaConLineas(docId, empresaId);
   if (!detalle) notFound();
   const { documento: d, lineas } = detalle;

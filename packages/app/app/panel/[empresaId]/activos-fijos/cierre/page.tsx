@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,7 @@ export default async function CierreActivoFijoPage({
   searchParams: Promise<{ anio?: string; libro?: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/activos-fijos/cierre");
   const sp = await searchParams;
   const anio = Number.isInteger(Number(sp.anio)) && sp.anio ? Number(sp.anio) : new Date().getFullYear();
   const libro: LibroContable = (LIBRO_CONTABLE as readonly string[]).includes(sp.libro ?? "")

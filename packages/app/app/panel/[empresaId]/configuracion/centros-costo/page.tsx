@@ -1,6 +1,7 @@
 import { listarCentrosCosto } from "@erp/db";
 import { CentrosCostoManager } from "@/components/panel/centros-costo-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function CentrosCostoPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/centros-costo");
   const centros = await listarCentrosCosto(empresaId);
 
   return (

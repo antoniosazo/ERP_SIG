@@ -7,6 +7,7 @@ import { ContextoFirmaBanner } from "@/components/contexto-firma-banner";
 import { MobileTopBar } from "@/components/panel/mobile-top-bar";
 import { PanelHeader } from "@/components/panel/panel-header";
 import { PanelShell } from "@/components/panel/panel-shell";
+import { PermisosProvider } from "@/components/panel/permisos-context";
 import { PanelSidebar } from "@/components/panel/panel-sidebar";
 
 const MESES_ABREV = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
@@ -62,32 +63,34 @@ export default async function PanelEmpresaLayout({
         );
 
   return (
-    <PanelShell
-      empresaId={empresaId}
-      menuBar={
-        <PanelHeader
-          empresaId={empresaId}
-          empresas={empresasVisibles}
-          empresaActual={{ id: empresaId, razonSocial: empresa.razonSocial, rut: empresa.rut }}
-          periodoLabel={periodoLabel}
-          periodoAbierto={periodoAbierto}
-          monedaFuncional={monedaFuncional}
-          userName={session.user.name ?? "—"}
-          rolLabel={rolTxt}
-          scheme={scheme}
-          puedeVerFirma={session.user.esAdminFirma}
-          puedeCambiarFirma={session.user.firmas.length > 1 && !session.user.esSuperAdmin}
-          soloEmpresas={soloEmpresas}
-        />
-      }
-      sidebar={<PanelSidebar empresaId={empresaId} />}
-      mobileTopBar={
-        <MobileTopBar razonSocial={empresa.razonSocial} userName={session.user.name ?? "—"} scheme={scheme} />
-      }
-      mobileTabBar={<MobileTabBar empresaId={empresaId} razonSocial={empresa.razonSocial} />}
-      contextoFirma={session.user.firmaVistaNombre ? <ContextoFirmaBanner nombre={session.user.firmaVistaNombre} /> : null}
-    >
-      {children}
-    </PanelShell>
+    <PermisosProvider permisos={[...acceso.permisos]}>
+      <PanelShell
+        empresaId={empresaId}
+        menuBar={
+          <PanelHeader
+            empresaId={empresaId}
+            empresas={empresasVisibles}
+            empresaActual={{ id: empresaId, razonSocial: empresa.razonSocial, rut: empresa.rut }}
+            periodoLabel={periodoLabel}
+            periodoAbierto={periodoAbierto}
+            monedaFuncional={monedaFuncional}
+            userName={session.user.name ?? "—"}
+            rolLabel={rolTxt}
+            scheme={scheme}
+            puedeVerFirma={session.user.esAdminFirma}
+            puedeCambiarFirma={session.user.firmas.length > 1 && !session.user.esSuperAdmin}
+            soloEmpresas={soloEmpresas}
+          />
+        }
+        sidebar={<PanelSidebar empresaId={empresaId} />}
+        mobileTopBar={
+          <MobileTopBar razonSocial={empresa.razonSocial} userName={session.user.name ?? "—"} scheme={scheme} />
+        }
+        mobileTabBar={<MobileTabBar empresaId={empresaId} razonSocial={empresa.razonSocial} />}
+        contextoFirma={session.user.firmaVistaNombre ? <ContextoFirmaBanner nombre={session.user.firmaVistaNombre} /> : null}
+      >
+        {children}
+      </PanelShell>
+    </PermisosProvider>
   );
 }

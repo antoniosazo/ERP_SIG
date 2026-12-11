@@ -10,6 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,7 @@ export default async function KardexPage({
   params: Promise<{ empresaId: string; productoId: string }>;
 }) {
   const { empresaId, productoId } = await params;
+  await exigirVerRuta(empresaId, "/inventario/stock/[productoId]");
   const [productos, movimientos] = await Promise.all([
     listarProductos(empresaId),
     listarKardex(empresaId, productoId),

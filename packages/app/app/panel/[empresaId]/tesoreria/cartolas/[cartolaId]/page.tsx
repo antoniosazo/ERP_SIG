@@ -3,6 +3,7 @@ import { listarCuentasBancariasEmpresa, obtenerCartolaConMovimientos } from "@er
 import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,7 @@ export default async function CartolaDetallePage({
   params: Promise<{ empresaId: string; cartolaId: string }>;
 }) {
   const { empresaId, cartolaId } = await params;
+  await exigirVerRuta(empresaId, "/tesoreria/cartolas/[cartolaId]");
   const [cartola, cuentas] = await Promise.all([
     obtenerCartolaConMovimientos(cartolaId, empresaId),
     listarCuentasBancariasEmpresa(empresaId),

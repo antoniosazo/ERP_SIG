@@ -16,6 +16,7 @@ import { TerceroDirecciones } from "@/components/panel/tercero-direcciones";
 import { TerceroGeneralForm } from "@/components/panel/tercero-general-form";
 import { Button } from "@/components/ui/button";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,7 @@ export default async function TerceroDetallePage({
   params: Promise<{ empresaId: string; terceroId: string }>;
 }) {
   const { empresaId, terceroId } = await params;
+  await exigirVerRuta(empresaId, "/maestros/terceros/[terceroId]");
   const detalle = await obtenerTerceroConDetalle(terceroId, empresaId);
   if (!detalle) notFound();
   const { tercero, contactos, direcciones, cuentasBancarias } = detalle;

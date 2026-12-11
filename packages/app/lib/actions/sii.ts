@@ -7,15 +7,13 @@ import {
 } from "@erp/db";
 import type { SiiAmbiente, SiiMetodoAuth, TipoFacturador } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { requirePermiso } from "@/lib/auth-helpers";
 import { cifrar } from "@/lib/sii/cripto";
 import { credencialesEnClaro } from "@/lib/sii/credenciales";
 import { crearSiiClient } from "@/lib/sii/cliente";
 import { parsearSetDte } from "@/lib/sii/dte-xml";
 import { esRangoSinXml } from "@/lib/sii/sesion-rcv";
 import type { AccionDte, EventoDte } from "@/lib/sii/reclamo-dte";
-
-const ROLES = ["Administrador", "Contador"];
 
 export type EstadoCredencialesSii = {
   configurado: boolean;
@@ -32,7 +30,7 @@ export type EstadoCredencialesSii = {
 };
 
 export async function obtenerEstadoSiiAction(empresaId: string): Promise<EstadoCredencialesSii> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "integraciones.sii.consultar");
   const row = await obtenerCredencialesSii(empresaId);
   return {
     configurado: !!row,
@@ -64,7 +62,7 @@ export async function guardarCredencialesSiiAction(
     certificadoVence?: string;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "integraciones.sii.configurar");
   if (!input.rut?.trim()) return { ok: false, error: "Indica el RUT." };
   if (input.tipoFacturador === "Facturador comercial" && !input.nombreFacturador?.trim()) {
     return { ok: false, error: "Indica el nombre del facturador comercial." };
@@ -92,7 +90,7 @@ export async function guardarCredencialesSiiAction(
 export async function probarConexionSiiAction(
   empresaId: string,
 ): Promise<{ ok: boolean; detalle: string }> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "integraciones.sii.configurar");
   try {
     const cred = await credencialesEnClaro(empresaId);
     return await crearSiiClient(cred).probar();
@@ -123,7 +121,7 @@ export async function probarDescargaXmlDteAction(
   empresaId: string,
   origen: "compra" | "venta",
 ): Promise<ResultadoPruebaXmlDte> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "integraciones.sii.configurar");
   try {
     const cred = await credencialesEnClaro(empresaId);
     const client = crearSiiClient(cred);
@@ -175,7 +173,7 @@ export async function registrarAceptacionReclamoAction(
   documentoCompraId: string,
   accion: AccionDte,
 ): Promise<{ ok: true; detalle: string } | { ok: false; error: string }> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "compras.documentos.editar");
   try {
     const datos = await obtenerDatosSiiDocumentoCompra(documentoCompraId, empresaId);
     if (!datos) {
@@ -207,7 +205,7 @@ export async function verEventosDocumentoCompraAction(
   empresaId: string,
   documentoCompraId: string,
 ): Promise<ResultadoEventosSii> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "compras.documentos.consultar");
   try {
     const datos = await obtenerDatosSiiDocumentoCompra(documentoCompraId, empresaId);
     if (!datos) {

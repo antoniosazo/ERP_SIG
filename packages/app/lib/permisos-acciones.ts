@@ -1,10 +1,9 @@
 import type { Permiso } from "@erp/shared";
 
 /**
- * Permiso que exige cada Server Action que hoy controla el acceso con `requireRolEnEmpresa`.
- * Es el plan de la fase 3 (cambiar esos controles por `requirePermiso`), y su test comprueba,
- * leyendo el código de las acciones, que los perfiles base dan exactamente el acceso de los roles
- * actuales: nadie gana ni pierde acceso con el cambio.
+ * Permiso que exige cada Server Action con `requirePermiso` (antes, `requireRolEnEmpresa` por rol).
+ * Su test lee el código de las acciones y comprueba que cada una exige el permiso de aquí y que
+ * los perfiles base conservan el acceso que daban los roles.
  *
  * `cambiarEstadoPeriodoAction` exige además `contabilidad.periodos.reabrir` cuando reabre un período.
  */

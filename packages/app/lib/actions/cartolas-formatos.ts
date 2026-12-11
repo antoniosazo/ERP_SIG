@@ -3,9 +3,7 @@
 import { guardarFormatoCartola, listarFormatosCartola } from "@erp/db";
 import { guardarFormatoCartolaSchema, type GuardarFormatoCartolaInput } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
-
-const ROLES = ["Administrador", "Contador"];
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 function mensajeError(error: unknown): string {
   return error instanceof Error ? error.message : "Error desconocido";
@@ -15,7 +13,7 @@ export async function guardarFormatoCartolaAction(
   empresaId: string,
   input: GuardarFormatoCartolaInput,
 ): Promise<{ ok: true; formatoId: string } | { ok: false; error: string }> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "bancos.formatos.editar");
   const parsed = guardarFormatoCartolaSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -28,6 +26,6 @@ export async function guardarFormatoCartolaAction(
 }
 
 export async function listarFormatosCartolaAction(empresaId: string) {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "bancos.formatos.consultar");
   return listarFormatosCartola(empresaId);
 }

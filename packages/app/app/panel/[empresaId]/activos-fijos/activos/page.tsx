@@ -1,6 +1,7 @@
 import { listarActivosFijos, listarCentrosCosto, listarClasesActivoFijo, listarVidasUtilesSii } from "@erp/db";
 import { ActivosFijosManager } from "@/components/panel/activos-fijos-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function ActivosFijosPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/activos-fijos/activos");
   const [activos, clases, centros, vidasUtilesSii] = await Promise.all([
     listarActivosFijos(empresaId),
     listarClasesActivoFijo(empresaId),

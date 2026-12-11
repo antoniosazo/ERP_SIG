@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { crearCuentaSchema, fechasConsultaCuenta, puedeEditarPlanCuentas, rangoConsultaCuentaSchema, type CrearCuentaInput } from "@erp/shared";
+import { crearCuentaSchema, fechasConsultaCuenta, rangoConsultaCuentaSchema, type CrearCuentaInput } from "@erp/shared";
 import { planificarCuenta, validarMonedaCuenta } from "./plan-cuentas-reglas";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -133,10 +133,4 @@ describe("fechas de consulta", () => {
     assert.match(fechasConsultaCuenta({ desde: "2026-10-01", hasta: hoy }, hoy).error!, /posterior/);
     assert.equal(rangoConsultaCuentaSchema.safeParse({ desde: hoy, hasta: hoy }).success, true);
   });
-});
-
-test("solo administrador, contador y administrador de firma pueden editar", () => {
-  for (const rol of ["Administrador", "Contador"]) assert.equal(puedeEditarPlanCuentas(false, rol), true);
-  for (const rol of [null, "Consulta", "Auditor", "Otro"]) assert.equal(puedeEditarPlanCuentas(false, rol), false);
-  assert.equal(puedeEditarPlanCuentas(true, null), true);
 });

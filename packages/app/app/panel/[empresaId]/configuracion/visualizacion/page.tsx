@@ -3,6 +3,7 @@ import { empresaTieneAsientos, obtenerEmpresa } from "@erp/db";
 import { VisualizacionForm } from "@/components/panel/visualizacion-form";
 import { Card, CardContent } from "@/components/ui/card";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,7 @@ export default async function VisualizacionPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/visualizacion");
   const [empresa, tieneAsientos] = await Promise.all([
     obtenerEmpresa(empresaId),
     empresaTieneAsientos(empresaId),

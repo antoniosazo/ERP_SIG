@@ -1,6 +1,7 @@
 import { listarCategorias, listarGruposTercero, listarPlanCuentasDeEmpresa } from "@erp/db";
 import { GruposTercerosManager } from "@/components/panel/grupos-terceros-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function GruposTercerosPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/maestros/grupos-terceros");
   const [grupos, cuentas, categorias] = await Promise.all([
     listarGruposTercero(empresaId),
     listarPlanCuentasDeEmpresa(empresaId),

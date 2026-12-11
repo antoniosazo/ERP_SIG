@@ -6,6 +6,7 @@ import {
 } from "@erp/db";
 import { TiposCambioGrid } from "@/components/panel/tipos-cambio-grid";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ export default async function TiposCambioPage({
   searchParams: Promise<{ anio?: string; mes?: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/tipos-cambio");
   const sp = await searchParams;
 
   const hoy = new Date();

@@ -23,9 +23,8 @@ import {
 import {
   CODIGOS_SII_COMPRA_POR_TIPO,
   configFormularioDocSchema,
-  puedeEditarFinanzas,
 } from "@erp/shared";
-import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
+import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { facturaDeDocumento } from "@/lib/factura-documento";
 import { opcionesFormularioCompra } from "@/lib/compras-catalogos";
 import { cadenaDeDocumentos } from "@/lib/mapa-cadena";
@@ -49,13 +48,16 @@ export default async function DocumentoCompraDetallePage({
   params: Promise<{ empresaId: string; docId: string }>;
 }) {
   const { empresaId, docId } = await params;
+  await exigirVerRuta(empresaId, "/compras/documentos/[docId]");
   const acceso = await obtenerAccesoEmpresa(empresaId);
   if (!acceso) notFound();
   const detalle = await obtenerDocumentoCompraConLineas(docId, empresaId);
   if (!detalle) notFound();
   const { documento, lineas, asiento, reversa } = detalle;
-  const puedeEditar = puedeEditarFinanzas(acceso.session.user.esAdminFirma, acceso.rol);
-  const puedeAnular = acceso.session.user.esAdminFirma || acceso.rol === "Administrador";
+  const puedeEditar = acceso.permisos.has("compras.documentos.crear");
+  const puedeAnular = acceso.permisos.has("compras.documentos.anular");
+  const puedeConsultar = acceso.permisos.has("compras.documentos.consultar");
+  const puedePagar = acceso.permisos.has("tesoreria.pagos.crear");
 
   const [
     terceros,
@@ -84,7 +86,7 @@ export default async function DocumentoCompraDetallePage({
       listarDocumentosCompra(empresaId, { docTipo: "factura", estado: "contabilizado" }),
       pagosDeDocumentoCompra(empresaId, docId),
       documento.docTipo === "factura" ? notasDeFacturaCompra(empresaId, docId) : Promise.resolve([]),
-      puedeEditar ? cadenaDeDocumentos(empresaId, "documentos_compra", docId) : Promise.resolve(null),
+      puedeConsultar ? cadenaDeDocumentos(empresaId, "documentos_compra", docId) : Promise.resolve(null),
     ]);
 
   const [empresa, productosDoc] = await Promise.all([
@@ -160,7 +162,7 @@ export default async function DocumentoCompraDetallePage({
         docTipo={documento.docTipo}
         estado={documento.estado}
         config={config}
-        puedeVerContabilidad={puedeEditar}
+        puedeVerContabilidad={puedeConsultar}
         lineasPendientes={lineas
           .filter((l) => Number(l.cantidadPendiente) > 0)
           .map((l) => ({
@@ -243,7 +245,7 @@ export default async function DocumentoCompraDetallePage({
         <Card>
           <CardHeader className="flex-row items-center justify-between gap-3">
             <div><CardTitle>Pagos aplicados</CardTitle><p className="text-sm text-muted-foreground">Saldo pendiente: {(saldoDoc?.saldo ?? Number(documento.montoTotal)).toLocaleString("es-CL")}</p></div>
-            {puedeEditar && documento.estado === "contabilizado" && (saldoDoc?.saldo ?? 0) > 0.005 && (
+            {puedePagar && documento.estado === "contabilizado" && (saldoDoc?.saldo ?? 0) > 0.005 && (
               <Button asChild><Link href={`/panel/${empresaId}/tesoreria/pagos-efectuados/nuevo?terceroId=${documento.terceroId}&documentoId=${docId}`}>Registrar pago</Link></Button>
             )}
           </CardHeader>

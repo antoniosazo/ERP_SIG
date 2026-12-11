@@ -44,9 +44,7 @@ import {
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
 import type { HistorialResultado } from "@/lib/actions/ventas";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
-
-const ROLES = ["Administrador", "Contador"];
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 type Resultado = { ok: true; id: string } | { ok: false; error: string };
 
@@ -66,7 +64,7 @@ function revalidar(empresaId: string, activoId?: string) {
 }
 
 export async function crearActivoFijoAction(empresaId: string, input: CrearActivoFijoInput): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.activos.editar");
   const parsed = crearActivoFijoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -83,7 +81,7 @@ export async function editarActivoFijoAction(
   activoId: string,
   input: CrearActivoFijoInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.activos.editar");
   const parsed = crearActivoFijoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -100,7 +98,7 @@ export async function capitalizarActivoAction(
   activoId: string,
   input: CapitalizarActivoInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.activos.editar");
   const parsed = capitalizarActivoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -121,7 +119,7 @@ export async function ejecutarDepreciacionAction(
   empresaId: string,
   input: EjecutarDepreciacionInput,
 ): Promise<EjecutarDepreciacionResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.activos.procesar");
   const parsed = ejecutarDepreciacionSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -142,7 +140,7 @@ export async function registrarMejoraAction(
   activoId: string,
   input: RegistrarMejoraInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.activos.editar");
   const parsed = registrarMejoraSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -159,7 +157,7 @@ export async function activarObraEnCursoAction(
   activoId: string,
   input: ActivarObraEnCursoInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.activos.editar");
   const parsed = activarObraEnCursoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -176,7 +174,7 @@ export async function transferirCentroCostoAction(
   activoId: string,
   input: TransferirCentroCostoInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.activos.editar");
   const parsed = transferirCentroCostoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -193,7 +191,7 @@ export async function transferirClaseAction(
   activoId: string,
   input: TransferirClaseInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.activos.editar");
   const parsed = transferirClaseSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -210,7 +208,7 @@ export async function bajarActivoAction(
   activoId: string,
   input: BajaActivoInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.activos.procesar");
   const parsed = bajaActivoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -227,7 +225,7 @@ export async function registrarDepreciacionManualAction(
   activoId: string,
   input: RegistrarDepreciacionManualInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.activos.procesar");
   const parsed = registrarDepreciacionManualSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -244,7 +242,7 @@ export async function anularDocumentoActivoFijoAction(
   documentoId: string,
   input: AnularDocumentoActivoFijoInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.activos.anular");
   const parsed = anularDocumentoActivoFijoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -265,7 +263,7 @@ export async function pronosticoDepreciacionAction(
   activoId: string,
   input: PronosticoDepreciacionInput,
 ): Promise<PronosticoDepreciacionResultado> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "activos-fijos.activos.consultar");
   const parsed = pronosticoDepreciacionSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -278,7 +276,7 @@ export async function pronosticoDepreciacionAction(
 
 /** Bitácora de modificaciones de este activo fijo. */
 export async function historialActivoFijoAction(empresaId: string, activoId: string): Promise<HistorialResultado> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "activos-fijos.activos.consultar");
   try {
     const filas = await listarAuditoriaDeRegistro(empresaId, "activos_fijos", activoId);
     return {

@@ -1,6 +1,7 @@
 import { listarPlanCuentasDeEmpresa, listarReglasDeterminacion } from "@erp/db";
 import { DeterminacionCuentasManager } from "@/components/panel/determinacion-cuentas-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function DeterminacionCuentasPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/determinacion-cuentas");
   const [reglas, cuentas] = await Promise.all([
     listarReglasDeterminacion(empresaId),
     listarPlanCuentasDeEmpresa(empresaId),

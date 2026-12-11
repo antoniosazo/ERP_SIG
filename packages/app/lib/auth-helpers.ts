@@ -1,7 +1,10 @@
-import { obtenerEmpresa, type AuditoriaCtx } from "@erp/db";
-import { redirect } from "next/navigation";
+import { obtenerEmpresa, permisosEnEmpresa, type AuditoriaCtx } from "@erp/db";
+import { PERMISOS, type Permiso } from "@erp/shared";
+import { notFound, redirect } from "next/navigation";
+import { cache } from "react";
 import { auth } from "@/auth";
 import { rutaInicial } from "@/lib/inicio";
+import { permisoDeRuta } from "@/lib/permisos-rutas";
 import type { Session } from "next-auth";
 
 type Empresa = NonNullable<Awaited<ReturnType<typeof obtenerEmpresa>>>;
@@ -49,15 +52,31 @@ export async function requireAdminFirma(): Promise<Session> {
   return session;
 }
 
+const TODOS_LOS_PERMISOS: ReadonlySet<Permiso> = new Set(PERMISOS);
+
+/**
+ * Permisos de la sesión en una empresa. El Administrador de la firma (y el superadmin dentro de
+ * ella) tiene todos; el resto, los de su perfil en esa empresa, leídos de la base en cada petición
+ * para que un cambio de perfil rija de inmediato. Memorizado por petición.
+ */
+const permisosDeSesion = cache(async (usuarioId: string, esAdminFirma: boolean, empresaId: string): Promise<ReadonlySet<Permiso>> =>
+  esAdminFirma ? TODOS_LOS_PERMISOS : permisosEnEmpresa(usuarioId, empresaId),
+);
+
+export type AccesoEmpresa = {
+  session: Session;
+  empresa: Empresa;
+  rol: string | null;
+  permisos: ReadonlySet<Permiso>;
+};
+
 /**
  * Acceso de lectura al entorno de una empresa (`/panel/[empresaId]`). No lanza: devuelve
  * `null` cuando no hay sesión, la empresa no existe, no pertenece a la firma del usuario,
  * o el usuario no es Administrador de firma ni tiene la empresa asignada en `usuario_empresa`.
- * Los layouts la usan para hacer `notFound()`.
+ * Los layouts la usan para hacer `notFound()`. Memorizado por petición (layout y página la piden).
  */
-export async function obtenerAccesoEmpresa(
-  empresaId: string,
-): Promise<{ session: Session; empresa: Empresa; rol: string | null } | null> {
+export const obtenerAccesoEmpresa = cache(async (empresaId: string): Promise<AccesoEmpresa | null> => {
   const session = await auth();
   if (!session?.user) return null;
   // Empresa asignada en otra firma (o sin firma activa todavía): `/entrar` deja activa la firma
@@ -73,29 +92,35 @@ export async function obtenerAccesoEmpresa(
   const asignacion = session.user.empresas.find((e) => e.empresaId === empresaId);
   if (!session.user.esAdminFirma && !asignacion) return null;
 
-  return { session, empresa, rol: asignacion?.rol ?? null };
+  const permisos = await permisosDeSesion(session.user.id, session.user.esAdminFirma, empresaId);
+  return { session, empresa, rol: asignacion?.rol ?? null, permisos };
+});
+
+/**
+ * Para las páginas del panel: exige acceso a la empresa y el permiso de la pantalla (ver
+ * `permisos-rutas.ts`). Sin acceso o sin permiso, la página no existe para esa persona.
+ */
+export async function exigirVerRuta(empresaId: string, ruta: string): Promise<AccesoEmpresa> {
+  const acceso = await obtenerAccesoEmpresa(empresaId);
+  if (!acceso) notFound();
+  const permiso = permisoDeRuta(ruta);
+  if (permiso && !acceso.permisos.has(permiso)) notFound();
+  return acceso;
 }
 
-/** Exige que el usuario tenga uno de los roles indicados en esa empresa cliente (o sea Admin de firma). */
-export async function requireRolEnEmpresa(
-  empresaId: string,
-  rolesPermitidos: string[],
-): Promise<Session> {
+/**
+ * Exige un permiso en esa empresa — el control de toda Server Action que lee o escribe datos de
+ * una empresa. El Administrador de firma pasa siempre, pero solo en empresas de SU firma: la
+ * consulta va a la base de la firma de la sesión, donde una empresa de otra firma no existe.
+ */
+export async function requirePermiso(empresaId: string, permiso: Permiso): Promise<Session> {
   const session = await requireSession();
   if (session.user.esAdminFirma) {
-    // El atajo de Admin de firma solo aplica a empresas de SU firma: la consulta va a la
-    // base de la firma de la sesión, donde una empresa de otra firma no existe.
-    const empresa = await obtenerEmpresa(empresaId);
-    if (!empresa) {
-      throw new Error("No tienes el rol necesario para esta acción en esta empresa");
-    }
+    if (!(await obtenerEmpresa(empresaId))) throw new Error("No tienes permiso para esta acción en esta empresa");
     return session;
   }
-
-  const asignacion = session.user.empresas.find((e) => e.empresaId === empresaId);
-  if (!asignacion || !rolesPermitidos.includes(asignacion.rol)) {
-    throw new Error("No tienes el rol necesario para esta acción en esta empresa");
-  }
+  const permisos = await permisosDeSesion(session.user.id, false, empresaId);
+  if (!permisos.has(permiso)) throw new Error("No tienes permiso para esta acción en esta empresa");
   return session;
 }
 

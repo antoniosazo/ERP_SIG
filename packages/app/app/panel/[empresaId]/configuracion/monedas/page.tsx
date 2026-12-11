@@ -1,6 +1,7 @@
 import { empresaTieneAsientos, listarMonedasDeEmpresa } from "@erp/db";
 import { MonedasManager } from "@/components/panel/monedas-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function MonedasPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/monedas");
   const [monedas, tieneAsientos] = await Promise.all([
     listarMonedasDeEmpresa(empresaId),
     empresaTieneAsientos(empresaId),

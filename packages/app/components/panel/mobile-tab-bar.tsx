@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { CoinsIcon, FileTextIcon, LayoutDashboardIcon, MenuIcon, PackageIcon } from "lucide-react";
 import { NavTree } from "@/components/panel/nav-tree";
+import { usePuedeVerRuta } from "@/components/panel/permisos-context";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +20,7 @@ export function MobileTabBar({ empresaId, razonSocial }: { empresaId: string; ra
   const [drawerAbierto, setDrawerAbierto] = useState(false);
   const base = `/panel/${empresaId}`;
 
+  const puedeVer = usePuedeVerRuta();
   const tabs = [
     { href: base, label: "Resumen", icon: LayoutDashboardIcon, activo: pathname === base },
     {
@@ -39,7 +41,7 @@ export function MobileTabBar({ empresaId, razonSocial }: { empresaId: string; ra
       icon: CoinsIcon,
       activo: pathname.startsWith(`${base}/tesoreria`),
     },
-  ];
+  ].filter((t) => puedeVer(t.href.slice(base.length)));
   const otrosActivo = OTROS_PREFIJOS.some((p) => pathname.startsWith(`${base}${p}`));
 
   const itemCls = (activo: boolean) =>

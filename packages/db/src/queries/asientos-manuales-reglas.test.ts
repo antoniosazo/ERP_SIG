@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { anularAsientoSchema, asientoManualSchema, puedeEditarFinanzas, totalesAsiento, validarFiltrosAsientos } from "@erp/shared";
+import { anularAsientoSchema, asientoManualSchema, totalesAsiento, validarFiltrosAsientos } from "@erp/shared";
 import { periodoAdmiteAsientoManual, resolverLineasAsiento, validarLibro, type MaestrosAsiento } from "./asientos-manuales-reglas";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -152,11 +152,6 @@ describe("regresiones de validación de Finanzas", () => {
     const r = validarFiltrosAsientos({ hasta: "2024-02-29", estado: "", origen: "" }, "2026-09-30");
     assert.equal(r.success, true);
     if (r.success) assert.equal(r.data.desde, "2024-02-01");
-  });
-  test("solo los roles de edición y el administrador de firma pueden escribir", () => {
-    for (const rol of ["Administrador", "Contador"]) assert.equal(puedeEditarFinanzas(false, rol), true);
-    for (const rol of ["Consulta", "Auditor", null]) assert.equal(puedeEditarFinanzas(false, rol), false);
-    assert.equal(puedeEditarFinanzas(true, null), true);
   });
   test("rechaza maestros inactivos y centros de costo de otra empresa", () => {
     const m = maestros();

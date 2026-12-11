@@ -1,6 +1,7 @@
 import { listarDtesBandeja, obtenerCredencialesSii } from "@erp/db";
 import { BandejaSii, type FilaBandeja } from "@/components/panel/bandeja-sii";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,7 @@ export default async function BandejaSiiPage({
   searchParams: Promise<{ estado?: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/ventas/bandeja-sii");
   const { estado: estadoParam } = await searchParams;
   const estado = ESTADOS.find((e) => e === estadoParam) ?? "pendiente";
   const [rows, cred] = await Promise.all([

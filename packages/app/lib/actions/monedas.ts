@@ -8,12 +8,10 @@ import {
   type EditarMonedaInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 export type MonedaResultado = { ok: true; monedaId: string } | { ok: false; error: string };
 export type EliminarMonedaResultado = { ok: true } | { ok: false; error: string };
-
-const ROLES_CONFIG = ["Administrador", "Contador"];
 
 function mensajeError(error: unknown): string {
   if (!(error instanceof Error)) return "Error desconocido";
@@ -32,7 +30,7 @@ export async function crearMonedaAction(
   empresaId: string,
   input: CrearMonedaInput,
 ): Promise<MonedaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "config.monedas.editar");
 
   const parsed = crearMonedaSchema.safeParse(input);
   if (!parsed.success) {
@@ -53,7 +51,7 @@ export async function editarMonedaAction(
   monedaId: string,
   input: EditarMonedaInput,
 ): Promise<MonedaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "config.monedas.editar");
 
   const parsed = editarMonedaSchema.safeParse(input);
   if (!parsed.success) {
@@ -73,7 +71,7 @@ export async function eliminarMonedaAction(
   empresaId: string,
   monedaId: string,
 ): Promise<EliminarMonedaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "config.monedas.editar");
 
   try {
     await eliminarMoneda(monedaId, empresaId, auditCtx(session));

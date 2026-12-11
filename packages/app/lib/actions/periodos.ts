@@ -7,7 +7,7 @@ import {
   type CambiarEstadoPeriodoInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { requirePermiso } from "@/lib/auth-helpers";
 
 export type GenerarEjercicioResultado =
   | { ok: true; creados: number }
@@ -23,7 +23,7 @@ export async function generarEjercicioAction(
   empresaId: string,
   anio: number,
 ): Promise<GenerarEjercicioResultado> {
-  await requireRolEnEmpresa(empresaId, ["Administrador", "Contador"]);
+  await requirePermiso(empresaId, "contabilidad.periodos.gestionar");
 
   const parsed = generarEjercicioSchema.safeParse({ anio });
   if (!parsed.success) {
@@ -55,10 +55,7 @@ export async function cambiarEstadoPeriodoAction(
   }
 
   const esReapertura = parsed.data.estado === "Desbloqueado";
-  const session = await requireRolEnEmpresa(
-    empresaId,
-    esReapertura ? ["Administrador"] : ["Administrador", "Contador"],
-  );
+  const session = await requirePermiso(empresaId, esReapertura ? "contabilidad.periodos.reabrir" : "contabilidad.periodos.gestionar");
 
   try {
     await cambiarEstadoPeriodo(periodoId, empresaId, {

@@ -5,6 +5,7 @@ import {
 } from "@erp/db";
 import { MetodosPagoManager } from "@/components/panel/metodos-pago-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,7 @@ export default async function MetodosPagoPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/metodos-pago");
   const [metodos, cuentasBanc, plan] = await Promise.all([
     listarMetodosPago(empresaId),
     listarCuentasBancariasEmpresa(empresaId),

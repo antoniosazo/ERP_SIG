@@ -5,6 +5,7 @@ import { GenerarEjercicioForm } from "@/components/panel/generar-ejercicio-form"
 import { PeriodosMesTable } from "@/components/panel/periodos-mes-table";
 import { Button } from "@/components/ui/button";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,7 @@ export default async function EjercicioPage({
   params: Promise<{ empresaId: string; anio: string }>;
 }) {
   const { empresaId, anio } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/periodos/[anio]");
   const anioNum = Number(anio);
   if (!Number.isInteger(anioNum)) notFound();
 

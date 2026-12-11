@@ -8,11 +8,9 @@ import {
   type EditarProductoInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 export type ProductoResultado = { ok: true; productoId: string } | { ok: false; error: string };
-
-const ROLES = ["Administrador", "Contador"];
 
 function mensajeError(error: unknown): string {
   if (!(error instanceof Error)) return "Error desconocido";
@@ -31,7 +29,7 @@ export async function crearProductoAction(
   empresaId: string,
   input: CrearProductoInput,
 ): Promise<ProductoResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "inventario.productos.editar");
   const parsed = crearProductoSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
@@ -50,7 +48,7 @@ export async function editarProductoAction(
   productoId: string,
   input: EditarProductoInput,
 ): Promise<ProductoResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "inventario.productos.editar");
   const parsed = editarProductoSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };

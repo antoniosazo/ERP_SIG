@@ -12,8 +12,8 @@ import {
   obtenerEmpresa,
   obtenerPreferenciaFormulario,
 } from "@erp/db";
-import { DOCUMENTO_COMPRA_TIPO, configFormularioDocSchema, puedeEditarFinanzas, uuid, type DocumentoCompraTipo } from "@erp/shared";
-import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
+import { DOCUMENTO_COMPRA_TIPO, configFormularioDocSchema, uuid, type DocumentoCompraTipo } from "@erp/shared";
+import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { CODIGO_SII_HABITUAL, opcionesFormularioCompra } from "@/lib/compras-catalogos";
 import { COMPRA_TIPO_META } from "@/lib/compras";
 import { CLAVE_FORM_DOC_COMPRA } from "@/lib/documento-compra-campos";
@@ -32,12 +32,13 @@ export default async function NuevoDocumentoCompraPage({
   searchParams: Promise<{ docTipo?: string; terceroId?: string }>;
 }) {
   const [{ empresaId }, { docTipo: docTipoParam, terceroId }] = await Promise.all([params, searchParams]);
+  await exigirVerRuta(empresaId, "/compras/documentos/nuevo");
   const docTipo = DOCUMENTO_COMPRA_TIPO.find((t) => t === docTipoParam) as DocumentoCompraTipo | undefined;
   if (!docTipo) notFound();
   const acceso = await obtenerAccesoEmpresa(empresaId);
   if (!acceso) notFound();
   const meta = COMPRA_TIPO_META[docTipo];
-  if (!puedeEditarFinanzas(acceso.session.user.esAdminFirma, acceso.rol)) redirect(`/panel/${empresaId}/compras/${meta.slug}`);
+  if (!acceso.permisos.has("compras.documentos.crear")) redirect(`/panel/${empresaId}/compras/${meta.slug}`);
 
   const [terceros, tiposDoc, cuentas, categorias, centros, impuestos, monedas, configRaw, productos, facturasReferencia, empresa] =
     await Promise.all([

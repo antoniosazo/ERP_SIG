@@ -1,6 +1,7 @@
 import { listarEntradasPendientesFacturar, listarTerceros } from "@erp/db";
 import { GrIrLista } from "@/components/panel/gr-ir-lista";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function ConciliacionGrIrPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/compras/gr-ir");
   const [entradas, terceros] = await Promise.all([
     listarEntradasPendientesFacturar(empresaId),
     listarTerceros(empresaId),

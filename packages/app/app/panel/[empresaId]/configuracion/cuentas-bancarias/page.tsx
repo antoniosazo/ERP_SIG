@@ -6,6 +6,7 @@ import {
 } from "@erp/db";
 import { CuentasBancariasManager } from "@/components/panel/cuentas-bancarias-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,7 @@ export default async function CuentasBancariasPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/cuentas-bancarias");
   const [cuentas, bancos, monedas, plan] = await Promise.all([
     listarCuentasBancariasEmpresa(empresaId),
     listarBancos(),

@@ -47,7 +47,3 @@ export type CrearCuentaInput = z.infer<typeof crearCuentaSchema>;
 export const editarCuentaSchema = z.object(camposCuentaBase).superRefine(refinarMonedaFija);
 export type EditarCuentaInput = z.infer<typeof editarCuentaSchema>;
 
-export const ROLES_CONFIG_PLAN_CUENTAS: string[] = ["Administrador", "Contador"];
-export function puedeEditarPlanCuentas(esAdminFirma: boolean, rol: string | null) {
-  return esAdminFirma || (rol !== null && ROLES_CONFIG_PLAN_CUENTAS.includes(rol));
-}

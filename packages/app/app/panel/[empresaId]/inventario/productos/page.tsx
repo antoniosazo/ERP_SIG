@@ -1,6 +1,7 @@
 import { listarProductos, listarProductosGrupos } from "@erp/db";
 import { ProductosManager } from "@/components/panel/productos-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function ProductosPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/inventario/productos");
   const [productos, grupos] = await Promise.all([
     listarProductos(empresaId),
     listarProductosGrupos(empresaId),

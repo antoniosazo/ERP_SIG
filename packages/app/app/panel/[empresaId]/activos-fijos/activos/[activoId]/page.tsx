@@ -7,9 +7,8 @@ import {
   listarVidasUtilesSii,
   obtenerActivoFijoConDetalle,
 } from "@erp/db";
-import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
+import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { MapaRelacionesDialog } from "@/components/panel/mapa-relaciones-dialog";
-import { puedeEditarFinanzas } from "@erp/shared";
 import { ActivoFijoFicha } from "@/components/panel/activo-fijo-ficha";
 import { TypographyHeading } from "@/components/ui/typography";
 
@@ -21,6 +20,7 @@ export default async function ActivoFijoFichaPage({
   params: Promise<{ empresaId: string; activoId: string }>;
 }) {
   const { empresaId, activoId } = await params;
+  await exigirVerRuta(empresaId, "/activos-fijos/activos/[activoId]");
   const [detalle, clases, centros, cuentas, periodos, vidasUtilesSii] = await Promise.all([
     obtenerActivoFijoConDetalle(activoId, empresaId),
     listarClasesActivoFijo(empresaId),
@@ -35,7 +35,7 @@ export default async function ActivoFijoFichaPage({
   return (
     <>
       <TypographyHeading title={detalle.activo.descripcion} description={`Activo ${detalle.activo.codigo}`} />
-      {acceso && puedeEditarFinanzas(acceso.session.user.esAdminFirma, acceso.rol) && (
+      {acceso?.permisos.has("contabilidad.relaciones.consultar") && (
         <div><MapaRelacionesDialog empresaId={empresaId} tabla="activos_fijos" id={activoId} /></div>
       )}
       <ActivoFijoFicha

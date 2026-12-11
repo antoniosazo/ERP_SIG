@@ -1,5 +1,5 @@
 import { fechasConsultaCuenta } from "@erp/shared";
-import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
+import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { FiltroFechasCuentas } from "@/components/panel/filtro-fechas-cuentas";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -26,6 +26,7 @@ export default async function LibroMayorPage({
   searchParams: Promise<{ desde?: string | string[]; hasta?: string | string[] }>;
 }) {
   const { empresaId, cuentaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/plan-cuentas/[cuentaId]");
   if (!await obtenerAccesoEmpresa(empresaId)) notFound();
   const { desde, hasta, error } = fechasConsultaCuenta(await searchParams, new Date().toISOString().slice(0, 10));
   if (error) return <>

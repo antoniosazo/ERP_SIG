@@ -1,4 +1,5 @@
 import { VentasListaPage } from "@/components/panel/ventas-lista-page";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ export default async function Page({
   }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/ventas/facturas");
   const filtros = await searchParams;
   return <VentasListaPage empresaId={empresaId} clase="Factura" filtros={filtros} />;
 }

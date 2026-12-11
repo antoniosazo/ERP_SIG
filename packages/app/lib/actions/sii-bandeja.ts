@@ -2,10 +2,8 @@
 
 import { cambiarEstadoDtesBandeja, cargarDtesDeBandeja } from "@erp/db";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 import { descargarXmlABandeja } from "@/lib/sii/descarga-xml";
-
-const ROLES = ["Administrador", "Contador"];
 
 const rutasBandeja = (empresaId: string) => [
   `/panel/${empresaId}/compras/bandeja-sii`,
@@ -25,7 +23,7 @@ export async function descargarXmlAhoraAction(
   empresaId: string,
   dias: number,
 ): Promise<{ ok: true; detalle: string } | { ok: false; error: string }> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "integraciones.sii-bandeja.gestionar");
   const r = await descargarXmlABandeja(empresaId, dias);
   revalidarDocumentos(empresaId);
   return r.ok ? { ok: true, detalle: r.detalle } : { ok: false, error: r.error };
@@ -45,7 +43,7 @@ export async function cargarBandejaAction(
   empresaId: string,
   ids: string[],
 ): Promise<ResultadoCargaBandeja> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "integraciones.sii-bandeja.consultar");
   try {
     const r = await cargarDtesDeBandeja(empresaId, ids, auditCtx(session));
     revalidarDocumentos(empresaId);
@@ -60,7 +58,7 @@ export async function cambiarEstadoBandejaAction(
   ids: string[],
   estado: "pendiente" | "descartado",
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "integraciones.sii-bandeja.gestionar");
   try {
     await cambiarEstadoDtesBandeja(empresaId, ids, estado, auditCtx(session));
     for (const p of rutasBandeja(empresaId)) revalidatePath(p);

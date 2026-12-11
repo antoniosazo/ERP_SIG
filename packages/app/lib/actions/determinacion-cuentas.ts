@@ -6,17 +6,15 @@ import {
   type GuardarReglaDeterminacionInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 export type ReglaResultado = { ok: true } | { ok: false; error: string };
-
-const ROLES = ["Administrador", "Contador"];
 
 export async function guardarReglaDeterminacionAction(
   empresaId: string,
   input: GuardarReglaDeterminacionInput,
 ): Promise<ReglaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "contabilidad.determinacion.editar");
   const parsed = guardarReglaDeterminacionSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };

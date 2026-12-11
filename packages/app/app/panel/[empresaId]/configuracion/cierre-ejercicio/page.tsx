@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,7 @@ export default async function CierreEjercicioPage({
   searchParams: Promise<{ anio?: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/cierre-ejercicio");
   const sp = await searchParams;
   const anio = Number.isInteger(Number(sp.anio)) && sp.anio ? Number(sp.anio) : new Date().getFullYear();
 

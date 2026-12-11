@@ -3,6 +3,7 @@ import { empresaTieneAsientos, listarMonedasDeEmpresa, obtenerEmpresa } from "@e
 import { EmpresaEditForm } from "@/components/panel/empresa-edit-form";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,7 @@ export default async function DetallesEmpresaPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/empresa");
   const [empresa, monedas, tieneAsientos] = await Promise.all([
     obtenerEmpresa(empresaId),
     listarMonedasDeEmpresa(empresaId),

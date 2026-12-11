@@ -7,12 +7,10 @@ import {
   guardarAsientoManual,
   listarAuditoriaDeAsiento,
 } from "@erp/db";
-import { ROLES_FINANZAS, uuid, anularAsientoSchema, asientoManualSchema, type AnularAsientoInput, type AsientoManualInput } from "@erp/shared";
+import { uuid, anularAsientoSchema, asientoManualSchema, type AnularAsientoInput, type AsientoManualInput } from "@erp/shared";
 import { revalidatePath } from "next/cache";
 import type { HistorialResultado } from "@/lib/actions/ventas";
-import { auditCtx, obtenerAccesoEmpresa, requireRolEnEmpresa } from "@/lib/auth-helpers";
-
-const ROLES = ROLES_FINANZAS;
+import { auditCtx, obtenerAccesoEmpresa, requirePermiso } from "@/lib/auth-helpers";
 
 function mensajeError(error: unknown): string {
   return error instanceof Error ? error.message : "Error desconocido";
@@ -37,7 +35,7 @@ export async function guardarAsientoManualAction(
   const parsed = asientoManualSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
-    const session = await requireRolEnEmpresa(empresaId, ROLES);
+    const session = await requirePermiso(empresaId, "contabilidad.asientos.crear");
     if (asientoId !== null) uuid.parse(asientoId);
     const r = await guardarAsientoManual(empresaId, parsed.data, asientoId, auditCtx(session));
     revalidar(empresaId);
@@ -52,7 +50,7 @@ export async function eliminarBorradorAsientoAction(
   asientoId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const session = await requireRolEnEmpresa(empresaId, ROLES);
+    const session = await requirePermiso(empresaId, "contabilidad.asientos.editar");
     uuid.parse(asientoId);
     await eliminarBorradorAsiento(empresaId, asientoId, auditCtx(session));
     revalidar(empresaId);
@@ -71,7 +69,7 @@ export async function anularAsientoAction(
   const parsed = anularAsientoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
-    const session = await requireRolEnEmpresa(empresaId, ROLES);
+    const session = await requirePermiso(empresaId, "contabilidad.asientos.anular");
     uuid.parse(asientoId);
     const reversa = await anularAsientoManual(empresaId, asientoId, parsed.data, auditCtx(session));
     revalidar(empresaId);
@@ -86,7 +84,7 @@ export async function ejecutarReversionesAction(
   empresaId: string,
 ): Promise<{ ok: true; hechas: number; errores: string[] } | { ok: false; error: string }> {
   try {
-    const session = await requireRolEnEmpresa(empresaId, ROLES);
+    const session = await requirePermiso(empresaId, "contabilidad.asientos.anular");
     const hoy = new Date().toISOString().slice(0, 10);
     const r = await ejecutarReversionesPendientes(empresaId, hoy, auditCtx(session));
     revalidar(empresaId);

@@ -13,11 +13,9 @@ import {
   type CrearMetodoPagoInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 export type TesoreriaResultado = { ok: true; id: string } | { ok: false; error: string };
-
-const ROLES_CONFIG = ["Administrador", "Contador"];
 
 function mensajeError(error: unknown): string {
   if (error instanceof Error) {
@@ -43,7 +41,7 @@ export async function guardarCuentaBancariaAction(
   cuentaId: string | null,
   input: CrearCuentaBancariaEmpresaInput,
 ): Promise<TesoreriaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "tesoreria.configuracion.editar");
   const parsed = crearCuentaBancariaEmpresaSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -63,7 +61,7 @@ export async function guardarMetodoPagoAction(
   metodoId: string | null,
   input: CrearMetodoPagoInput,
 ): Promise<TesoreriaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "tesoreria.configuracion.editar");
   const parsed = crearMetodoPagoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {

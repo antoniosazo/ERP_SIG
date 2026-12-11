@@ -23,14 +23,12 @@ import {
   type GuardarDocumentoVentaInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 export type DocVentaResultado =
   | { ok: true; docId: string; contabilizado?: boolean }
   | { ok: false; error: string };
 export type DocVentaAccionResultado = { ok: true } | { ok: false; error: string };
-
-const ROLES = ["Administrador", "Contador"];
 
 function mensajeError(error: unknown): string {
   if (!(error instanceof Error)) return "Error desconocido";
@@ -57,7 +55,7 @@ export async function guardarDocumentoVentaAction(
   input: GuardarDocumentoVentaInput,
   opciones: { finalizar?: boolean } = {},
 ): Promise<DocVentaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "ventas.documentos.crear");
   const parsed = guardarDocumentoVentaSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
@@ -86,7 +84,7 @@ export async function crearYGuardarDocumentoVentaAction(
   input: GuardarDocumentoVentaInput,
   opciones: { finalizar?: boolean } = {},
 ): Promise<DocVentaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "ventas.documentos.crear");
   const claseValida = crearDocumentoVentaSchema.shape.clase.safeParse(clase);
   const parsed = guardarDocumentoVentaSchema.safeParse(input);
   if (!claseValida.success) return { ok: false, error: "Clase de documento inválida" };
@@ -116,7 +114,7 @@ export async function actualizarFechasDocumentoVentaAction(
   docId: string,
   input: { fechaVencimiento: string; fechaContabilizacion: string },
 ): Promise<DocVentaAccionResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "ventas.documentos.editar");
   if (!fechaIso.test(input.fechaVencimiento) || !fechaIso.test(input.fechaContabilizacion)) {
     return { ok: false, error: "Indica fechas válidas." };
   }
@@ -135,7 +133,7 @@ export async function emitirNotaCreditoDesdeFacturaAction(
   tipoDocumentoId: string,
   montoMaximo: number,
 ): Promise<DocVentaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "ventas.documentos.crear");
   const parsed = emitirNotaCreditoSchema.safeParse({ facturaId, tipoDocumentoId, montoMaximo });
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
@@ -183,7 +181,7 @@ export async function verAsientoVentaAction(
   empresaId: string,
   docId: string,
 ): Promise<VerAsientoResultado> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "ventas.documentos.consultar");
   try {
     const detalle = await obtenerDocumentoVentaConLineas(docId, empresaId);
     if (!detalle) return { ok: false, error: "El documento no existe" };
@@ -216,7 +214,7 @@ export async function historialDocumentoVentaAction(
   empresaId: string,
   docId: string,
 ): Promise<HistorialResultado> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "ventas.documentos.consultar");
   try {
     const filas = await listarAuditoriaDeRegistro(empresaId, "documentos_venta", docId);
     return {
@@ -240,7 +238,7 @@ export async function reintentarFacturaPendienteAction(
   empresaId: string,
   docId: string,
 ): Promise<DocVentaAccionResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "ventas.documentos.crear");
   try {
     await contabilizarDocumentoVenta(docId, empresaId, auditCtx(session));
     rev(empresaId, docId);
@@ -254,7 +252,7 @@ export async function descartarFacturaPendienteAction(
   empresaId: string,
   docId: string,
 ): Promise<DocVentaAccionResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "ventas.documentos.editar");
   try {
     await descartarBorradorDocumentoVenta(
       docId,
@@ -274,7 +272,7 @@ export async function anularDocumentoVentaAction(
   docId: string,
   input: AnularDocumentoVentaInput,
 ): Promise<DocVentaAccionResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ["Administrador"]);
+  const session = await requirePermiso(empresaId, "ventas.documentos.anular");
   const parsed = anularDocumentoVentaSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };

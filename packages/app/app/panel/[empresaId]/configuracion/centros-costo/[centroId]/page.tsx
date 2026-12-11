@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { listarCentrosCosto } from "@erp/db";
 import { uuid } from "@erp/shared";
-import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
+import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { EnlaceDetalle } from "@/components/panel/enlace-detalle";
 import { VolverBoton } from "@/components/panel/volver-boton";
 import { TypographyHeading } from "@/components/ui/typography";
@@ -10,6 +10,7 @@ import { Card, CardContent } from "@/components/ui/card";
 export const dynamic = "force-dynamic";
 export default async function Page({ params }: { params: Promise<{ empresaId: string; centroId: string }> }) {
   const { empresaId, centroId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/centros-costo/[centroId]");
   if (!uuid.safeParse(centroId).success || !await obtenerAccesoEmpresa(empresaId)) notFound();
   const centros = await listarCentrosCosto(empresaId);
   const centro = centros.find((c) => c.id === centroId);

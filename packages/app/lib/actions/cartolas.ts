@@ -20,11 +20,9 @@ import {
   type PrevisualizarCartolaInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 import { extraerFilasCrudas } from "@/lib/cartolas-parser";
 import { mapearFila } from "@/lib/cartolas-mapeo";
-
-const ROLES = ["Administrador", "Contador"];
 
 function mensajeError(error: unknown): string {
   return error instanceof Error ? error.message : "Error desconocido";
@@ -48,7 +46,7 @@ export async function previsualizarCartolaAction(
   empresaId: string,
   input: PrevisualizarCartolaInput,
 ): Promise<PrevisualizarCartolaResultado> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "bancos.cartolas.importar");
   const parsed = previsualizarCartolaSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -88,7 +86,7 @@ export async function confirmarImportacionCartolaAction(
   cuentaBancariaId: string,
   input: ConfirmarImportacionCartolaInput,
 ): Promise<ConfirmarImportacionResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "bancos.cartolas.importar");
   const parsed = confirmarImportacionCartolaSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -105,7 +103,7 @@ export async function agregarMovimientoManualAction(
   cuentaBancariaId: string,
   input: AgregarMovimientoManualInput,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "bancos.cartolas.importar");
   const parsed = agregarMovimientoManualSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -130,11 +128,11 @@ export async function agregarMovimientoManualAction(
 }
 
 export async function listarCartolasAction(empresaId: string, cuentaBancariaId?: string) {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "bancos.cartolas.consultar");
   return listarCartolas(empresaId, cuentaBancariaId);
 }
 
 export async function obtenerCartolaAction(empresaId: string, cartolaId: string) {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "bancos.cartolas.consultar");
   return obtenerCartolaConMovimientos(cartolaId, empresaId);
 }

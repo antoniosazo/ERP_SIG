@@ -8,7 +8,6 @@ import {
 } from "@erp/db";
 import {
   CODIGOS_SII_COMPRA_POR_TIPO,
-  puedeEditarFinanzas,
   type DocumentoCompraTipo,
 } from "@erp/shared";
 import { notFound } from "next/navigation";
@@ -72,7 +71,7 @@ export async function ComprasListaPage({
   const tipoNombre = new Map(tiposDoc.map((t) => [t.id, t.nombre]));
   const proveedorNombre = new Map(terceros.map((t) => [t.id, t.razonSocial]));
   const monedaCodigo = new Map(monedas.map((m) => [m.id, m.codigo]));
-  const puedeEditar = puedeEditarFinanzas(acceso.session.user.esAdminFirma, acceso.rol);
+  const puedeEditar = acceso.permisos.has("compras.documentos.crear");
 
   return (
     <>

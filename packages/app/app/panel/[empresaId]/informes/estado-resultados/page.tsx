@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,7 @@ export default async function EstadoResultadosPage({
   searchParams: Promise<{ desde?: string; hasta?: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/informes/estado-resultados");
   const sp = await searchParams;
   const hasta = esFecha(sp.hasta) ? sp.hasta : new Date().toISOString().slice(0, 10);
   const desde = esFecha(sp.desde) ? sp.desde : `${hasta.slice(0, 4)}-01-01`;

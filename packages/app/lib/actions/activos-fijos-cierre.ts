@@ -8,9 +8,7 @@ import {
   type ReabrirEjercicioActivoFijoInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
-
-const ROLES = ["Administrador", "Contador"];
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 type Resultado = { ok: true } | { ok: false; error: string };
 
@@ -27,7 +25,7 @@ export async function cerrarEjercicioActivoFijoAction(
   empresaId: string,
   input: CerrarEjercicioActivoFijoInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.cierre.ejecutar");
   const parsed = cerrarEjercicioActivoFijoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -43,7 +41,7 @@ export async function reabrirEjercicioActivoFijoAction(
   empresaId: string,
   input: ReabrirEjercicioActivoFijoInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "activos-fijos.cierre.ejecutar");
   const parsed = reabrirEjercicioActivoFijoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {

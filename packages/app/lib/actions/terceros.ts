@@ -32,12 +32,10 @@ import {
   type EditarTerceroInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 export type TerceroResultado = { ok: true; terceroId: string } | { ok: false; error: string };
 export type SubResultado = { ok: true } | { ok: false; error: string };
-
-const ROLES_CONFIG = ["Administrador", "Contador"];
 
 function mensajeError(error: unknown): string {
   if (!(error instanceof Error)) return "Error desconocido";
@@ -58,7 +56,7 @@ export async function crearTerceroAction(
   empresaId: string,
   input: CrearTerceroInput,
 ): Promise<TerceroResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.terceros.editar");
   const parsed = crearTerceroSchema.safeParse(input);
   if (!parsed.success) return issue(parsed.error);
   try {
@@ -75,7 +73,7 @@ export async function editarTerceroAction(
   terceroId: string,
   input: EditarTerceroInput,
 ): Promise<TerceroResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.terceros.editar");
   const parsed = editarTerceroSchema.safeParse(input);
   if (!parsed.success) return issue(parsed.error);
   try {
@@ -99,7 +97,7 @@ export async function crearContactoAction(
   terceroId: string,
   input: CrearContactoInput,
 ): Promise<SubResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.terceros.editar");
   const parsed = crearContactoSchema.safeParse(input);
   if (!parsed.success) return issue(parsed.error);
   try {
@@ -117,7 +115,7 @@ export async function editarContactoAction(
   contactoId: string,
   input: EditarContactoInput,
 ): Promise<SubResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.terceros.editar");
   const parsed = editarContactoSchema.safeParse(input);
   if (!parsed.success) return issue(parsed.error);
   try {
@@ -134,7 +132,7 @@ export async function eliminarContactoAction(
   terceroId: string,
   contactoId: string,
 ): Promise<SubResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.terceros.editar");
   try {
     await eliminarContacto(contactoId, terceroId, empresaId, auditCtx(session));
     await revalidarDetalle(empresaId, terceroId);
@@ -149,7 +147,7 @@ export async function crearDireccionAction(
   terceroId: string,
   input: CrearDireccionInput,
 ): Promise<SubResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.terceros.editar");
   const parsed = crearDireccionSchema.safeParse(input);
   if (!parsed.success) return issue(parsed.error);
   try {
@@ -167,7 +165,7 @@ export async function editarDireccionAction(
   direccionId: string,
   input: EditarDireccionInput,
 ): Promise<SubResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.terceros.editar");
   const parsed = editarDireccionSchema.safeParse(input);
   if (!parsed.success) return issue(parsed.error);
   try {
@@ -184,7 +182,7 @@ export async function eliminarDireccionAction(
   terceroId: string,
   direccionId: string,
 ): Promise<SubResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.terceros.editar");
   try {
     await eliminarDireccion(direccionId, terceroId, empresaId, auditCtx(session));
     await revalidarDetalle(empresaId, terceroId);
@@ -199,7 +197,7 @@ export async function crearCuentaBancariaAction(
   terceroId: string,
   input: CrearCuentaBancariaInput,
 ): Promise<SubResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.terceros.editar");
   const parsed = crearCuentaBancariaSchema.safeParse(input);
   if (!parsed.success) return issue(parsed.error);
   try {
@@ -217,7 +215,7 @@ export async function editarCuentaBancariaAction(
   cuentaId: string,
   input: EditarCuentaBancariaInput,
 ): Promise<SubResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.terceros.editar");
   const parsed = editarCuentaBancariaSchema.safeParse(input);
   if (!parsed.success) return issue(parsed.error);
   try {
@@ -234,7 +232,7 @@ export async function eliminarCuentaBancariaAction(
   terceroId: string,
   cuentaId: string,
 ): Promise<SubResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "socios.terceros.editar");
   try {
     await eliminarCuentaBancaria(cuentaId, terceroId, empresaId, auditCtx(session));
     await revalidarDetalle(empresaId, terceroId);

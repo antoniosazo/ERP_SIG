@@ -8,13 +8,11 @@ import {
   type EditarCentroCostoInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 export type CentroCostoResultado =
   | { ok: true; centroCostoId: string }
   | { ok: false; error: string };
-
-const ROLES_CONFIG = ["Administrador", "Contador"];
 
 function mensajeError(error: unknown): string {
   if (!(error instanceof Error)) return "Error desconocido";
@@ -29,7 +27,7 @@ export async function crearCentroCostoAction(
   empresaId: string,
   input: CrearCentroCostoInput,
 ): Promise<CentroCostoResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "contabilidad.centros-costo.editar");
 
   const parsed = crearCentroCostoSchema.safeParse(input);
   if (!parsed.success) {
@@ -50,7 +48,7 @@ export async function editarCentroCostoAction(
   centroCostoId: string,
   input: EditarCentroCostoInput,
 ): Promise<CentroCostoResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "contabilidad.centros-costo.editar");
 
   const parsed = editarCentroCostoSchema.safeParse(input);
   if (!parsed.success) {

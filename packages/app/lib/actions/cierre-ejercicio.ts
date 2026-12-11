@@ -8,9 +8,7 @@ import {
   type ReabrirEjercicioInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
-
-const ROLES = ["Administrador", "Contador"];
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 function mensajeError(error: unknown): string {
   return error instanceof Error ? error.message : "Error desconocido";
@@ -27,7 +25,7 @@ export async function cerrarEjercicioAction(
   empresaId: string,
   input: CerrarEjercicioInput,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await requireRolEnEmpresa(empresaId, ["Administrador"]);
+  const session = await requirePermiso(empresaId, "contabilidad.cierre.ejecutar");
   const parsed = cerrarEjercicioSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -43,7 +41,7 @@ export async function reabrirEjercicioAction(
   empresaId: string,
   input: ReabrirEjercicioInput,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await requireRolEnEmpresa(empresaId, ["Administrador"]);
+  const session = await requirePermiso(empresaId, "contabilidad.cierre.ejecutar");
   const parsed = reabrirEjercicioSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {

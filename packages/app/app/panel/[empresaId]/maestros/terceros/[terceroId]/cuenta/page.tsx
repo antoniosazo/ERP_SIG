@@ -5,6 +5,7 @@ import { VolverBoton } from "@/components/panel/volver-boton";
 import { Button } from "@/components/ui/button";
 import { TypographyHeading } from "@/components/ui/typography";
 import Link from "next/link";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,7 @@ export default async function CuentaTerceroPage({
   params: Promise<{ empresaId: string; terceroId: string }>;
 }) {
   const { empresaId, terceroId } = await params;
+  await exigirVerRuta(empresaId, "/maestros/terceros/[terceroId]/cuenta");
   const detalle = await obtenerTerceroConDetalle(terceroId, empresaId);
   if (!detalle) notFound();
   const { tercero } = detalle;

@@ -7,7 +7,6 @@ import {
   saldosDocumentos,
 } from "@erp/db";
 import {
-  puedeEditarFinanzas,
   type DocumentoVentaClase,
 } from "@erp/shared";
 import { notFound } from "next/navigation";
@@ -74,7 +73,7 @@ export async function VentasListaPage({
   const tipoNombre = new Map(tiposDoc.map((t) => [t.id, t.nombre]));
   const clienteNombre = new Map(terceros.map((t) => [t.id, t.razonSocial]));
   const monedaCodigo = new Map(monedas.map((m) => [m.id, m.codigo]));
-  const puedeEditar = puedeEditarFinanzas(acceso.session.user.esAdminFirma, acceso.rol);
+  const puedeEditar = acceso.permisos.has("ventas.documentos.crear");
 
   return (
     <>

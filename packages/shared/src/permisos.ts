@@ -52,6 +52,7 @@ export const CATALOGO_PERMISOS = [
       { clave: "periodos", nombre: "Períodos contables", acciones: ["ver", "gestionar", "reabrir"] },
       { clave: "cierre", nombre: "Cierre de ejercicio", acciones: ["ver", "ejecutar"] },
       { clave: "relaciones", nombre: "Mapa de relaciones", acciones: ["consultar"] },
+      { clave: "informes", nombre: "Balance y estado de resultados", acciones: ["ver"] },
     ],
   },
   {
@@ -85,6 +86,7 @@ export const CATALOGO_PERMISOS = [
     funciones: [
       { clave: "productos", nombre: "Productos", acciones: ["ver", "editar"] },
       { clave: "grupos", nombre: "Grupos de productos", acciones: ["ver", "editar"] },
+      { clave: "stock", nombre: "Existencias", acciones: ["ver"] },
     ],
   },
   {
@@ -101,7 +103,7 @@ export const CATALOGO_PERMISOS = [
     clave: "integraciones",
     nombre: "Integraciones",
     funciones: [
-      { clave: "sii", nombre: "Conexión SII", acciones: ["consultar", "configurar"] },
+      { clave: "sii", nombre: "Conexión SII", acciones: ["ver", "consultar", "configurar"] },
       { clave: "sii-bandeja", nombre: "Bandeja SII (XML)", acciones: ["ver", "consultar", "gestionar"] },
     ],
   },

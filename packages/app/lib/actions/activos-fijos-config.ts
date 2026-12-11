@@ -10,9 +10,7 @@ import {
   type GuardarCuentasClaseInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
-
-const ROLES_CONFIG = ["Administrador", "Contador"];
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 type Resultado = { ok: true; id: string } | { ok: false; error: string };
 
@@ -33,7 +31,7 @@ export async function crearClaseActivoFijoAction(
   empresaId: string,
   input: CrearClaseActivoFijoInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "activos-fijos.configuracion.editar");
   const parsed = crearClaseActivoFijoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -50,7 +48,7 @@ export async function editarClaseActivoFijoAction(
   claseId: string,
   input: EditarClaseActivoFijoInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "activos-fijos.configuracion.editar");
   const parsed = editarClaseActivoFijoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -67,7 +65,7 @@ export async function guardarCuentasClaseAction(
   claseId: string,
   input: GuardarCuentasClaseInput,
 ): Promise<Resultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES_CONFIG);
+  const session = await requirePermiso(empresaId, "activos-fijos.configuracion.editar");
   const parsed = guardarCuentasClaseSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {

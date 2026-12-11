@@ -10,6 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,7 @@ export default async function CuadroEvolucionActivoFijoPage({
   searchParams: Promise<{ anio?: string; libro?: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/informes/activos-fijos");
   const sp = await searchParams;
   const anio = sp.anio && /^\d{4}$/.test(sp.anio) ? Number(sp.anio) : new Date().getFullYear();
   const libro: LibroContable = (LIBRO_CONTABLE as readonly string[]).includes(sp.libro ?? "")

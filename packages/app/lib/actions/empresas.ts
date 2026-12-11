@@ -14,7 +14,7 @@ import {
   type EditarVisualizacionInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireAdminFirma, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requireAdminFirma, requirePermiso } from "@/lib/auth-helpers";
 
 export type CrearEmpresaResultado =
   | { ok: true; empresaId: string }
@@ -64,7 +64,7 @@ export async function editarEmpresaAction(
   empresaId: string,
   input: EditarEmpresaInput,
 ): Promise<EditarEmpresaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ["Administrador"]);
+  const session = await requirePermiso(empresaId, "config.empresa.editar");
 
   const parsed = editarEmpresaSchema.safeParse(input);
   if (!parsed.success) {
@@ -89,7 +89,7 @@ export async function editarVisualizacionAction(
   empresaId: string,
   input: EditarVisualizacionInput,
 ): Promise<EditarEmpresaResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ["Administrador"]);
+  const session = await requirePermiso(empresaId, "config.empresa.editar");
 
   const parsed = editarVisualizacionSchema.safeParse(input);
   if (!parsed.success) {

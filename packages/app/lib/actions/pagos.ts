@@ -10,10 +10,8 @@ import {
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
 import type { HistorialResultado } from "@/lib/actions/ventas";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 import { PAGO_META } from "@/lib/pagos";
-
-const ROLES = ["Administrador", "Contador"];
 
 export type PagoResultado = { ok: true; pagoId: string } | { ok: false; error: string };
 
@@ -36,7 +34,7 @@ export async function documentosAbiertosAction(
   tipo: PagoTipo,
   terceroId: string,
 ): Promise<{ ok: true; documentos: DocumentoAbierto[] } | { ok: false; error: string }> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "tesoreria.pagos.crear");
   try {
     return { ok: true, documentos: await listarDocumentosAbiertos(empresaId, tipo, terceroId) };
   } catch (error) {
@@ -49,7 +47,7 @@ export async function registrarPagoAction(
   empresaId: string,
   input: RegistrarPagoInput,
 ): Promise<PagoResultado> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "tesoreria.pagos.crear");
   const parsed = registrarPagoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -66,7 +64,7 @@ export async function anularPagoAction(
   pagoId: string,
   input: AnularPagoInput,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "tesoreria.pagos.anular");
   const parsed = anularPagoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -81,7 +79,7 @@ export async function anularPagoAction(
 
 /** Bitácora de modificaciones de este registro de tesorería. */
 export async function historialPagoAction(empresaId: string, registroId: string): Promise<HistorialResultado> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "tesoreria.pagos.consultar");
   try {
     const filas = await listarAuditoriaDeRegistro(empresaId, "pagos", registroId);
     return {

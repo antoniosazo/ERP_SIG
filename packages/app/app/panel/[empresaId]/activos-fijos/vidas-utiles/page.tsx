@@ -1,6 +1,7 @@
 import { listarVidasUtilesSii } from "@erp/db";
 import { VidasUtilesSiiManager } from "@/components/panel/vidas-utiles-sii-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function VidasUtilesSiiPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/activos-fijos/vidas-utiles");
   const filas = await listarVidasUtilesSii(empresaId);
 
   return (

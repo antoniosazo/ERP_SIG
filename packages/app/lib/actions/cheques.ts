@@ -11,9 +11,7 @@ import {
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
 import type { HistorialResultado } from "@/lib/actions/ventas";
-import { auditCtx, requireRolEnEmpresa } from "@/lib/auth-helpers";
-
-const ROLES = ["Administrador", "Contador"];
+import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 
 function mensajeError(error: unknown): string {
   return error instanceof Error ? error.message : "Error desconocido";
@@ -30,7 +28,7 @@ export async function depositarChequesAction(
   empresaId: string,
   input: RegistrarDepositoInput,
 ): Promise<{ ok: true; depositoId: string } | { ok: false; error: string }> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "tesoreria.cheques.gestionar");
   const parsed = registrarDepositoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -47,7 +45,7 @@ export async function anularDepositoAction(
   depositoId: string,
   input: AnularPagoInput,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "tesoreria.cheques.gestionar");
   const parsed = anularPagoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -64,7 +62,7 @@ export async function protestarChequeAction(
   chequeId: string,
   input: ProtestarChequeInput,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await requireRolEnEmpresa(empresaId, ROLES);
+  const session = await requirePermiso(empresaId, "tesoreria.cheques.gestionar");
   const parsed = protestarChequeSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
   try {
@@ -78,7 +76,7 @@ export async function protestarChequeAction(
 
 /** Bitácora de modificaciones de este registro de tesorería. */
 export async function historialDepositoAction(empresaId: string, registroId: string): Promise<HistorialResultado> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "tesoreria.cheques.consultar");
   try {
     const filas = await listarAuditoriaDeRegistro(empresaId, "depositos", registroId);
     return {
@@ -100,7 +98,7 @@ export async function historialDepositoAction(empresaId: string, registroId: str
 
 /** Bitácora de modificaciones de este registro de tesorería. */
 export async function historialChequeAction(empresaId: string, registroId: string): Promise<HistorialResultado> {
-  await requireRolEnEmpresa(empresaId, ROLES);
+  await requirePermiso(empresaId, "tesoreria.cheques.consultar");
   try {
     const filas = await listarAuditoriaDeRegistro(empresaId, "cheques", registroId);
     return {

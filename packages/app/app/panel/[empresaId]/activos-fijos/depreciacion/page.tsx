@@ -1,6 +1,7 @@
 import { listarPeriodos } from "@erp/db";
 import { DepreciacionRunner } from "@/components/panel/depreciacion-runner";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function EjecutarDepreciacionPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/activos-fijos/depreciacion");
   const periodos = await listarPeriodos(empresaId);
 
   return (

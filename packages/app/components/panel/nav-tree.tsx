@@ -12,6 +12,7 @@ import {
 } from "@/components/panel/panel-prefs";
 import { ChevronRightIcon } from "lucide-react";
 import { GRUPOS, RESUMEN, type Item } from "@/components/panel/panel-nav";
+import { usePuedeVerRuta } from "@/components/panel/permisos-context";
 import { cn } from "@/lib/utils";
 
 /**
@@ -23,6 +24,13 @@ export function NavTree({ empresaId, onNavigate }: { empresaId: string; onNaviga
   const pathname = usePathname();
   const base = `/panel/${empresaId}`;
   const abierto = useSyncExternalStore(subscribePanelPrefs, getGrupos, getGruposServer);
+  const puedeVer = usePuedeVerRuta();
+  // Solo lo que la persona puede abrir; un grupo o subgrupo sin opciones visibles no se muestra.
+  const grupos = GRUPOS.map((g) => ({
+    ...g,
+    items: g.items?.filter((i) => puedeVer(i.href)),
+    subgrupos: g.subgrupos?.map((sg) => ({ ...sg, items: sg.items.filter((i) => puedeVer(i.href)) })).filter((sg) => sg.items.length > 0),
+  })).filter((g) => (g.items?.length ?? 0) + (g.subgrupos?.length ?? 0) > 0);
 
   function esActivo(item: Item) {
     const href = `${base}${item.href}`;
@@ -58,7 +66,7 @@ export function NavTree({ empresaId, onNavigate }: { empresaId: string; onNaviga
     <nav className="flex flex-col gap-0.5">
       {renderItem(RESUMEN)}
 
-      {GRUPOS.map((grupo) => {
+      {grupos.map((grupo) => {
         const GrupoIcono = grupo.icon;
         return (
           <Collapsible.Root

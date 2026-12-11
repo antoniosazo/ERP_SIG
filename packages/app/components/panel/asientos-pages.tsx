@@ -10,7 +10,7 @@ import {
   obtenerEmpresa,
   type AsientoDetalle,
 } from "@erp/db";
-import { TIPO_ASIENTO_LABEL, puedeEditarFinanzas, validarFiltrosAsientos, type AsientoManualTipo } from "@erp/shared";
+import { TIPO_ASIENTO_LABEL, validarFiltrosAsientos, type AsientoManualTipo } from "@erp/shared";
 import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
 import { historialAsientoAction } from "@/lib/actions/asientos";
 import { ETIQUETA_ORIGEN } from "@/lib/origen-asiento";
@@ -34,10 +34,15 @@ const TIPOS_MANUALES = new Set<string>(["traspaso", "ingreso", "egreso", "ajuste
 
 export type FiltrosAsientosParams = { desde?: string | string[]; hasta?: string | string[]; estado?: string | string[]; origen?: string | string[]; q?: string | string[] };
 
-async function accesoFinanzas(empresaId: string) {
+/** Qué puede hacer la persona con los asientos de esta empresa. */
+async function permisosAsientos(empresaId: string) {
   const acceso = await obtenerAccesoEmpresa(empresaId);
   if (!acceso) notFound();
-  return puedeEditarFinanzas(acceso.session.user.esAdminFirma, acceso.rol);
+  return {
+    crear: acceso.permisos.has("contabilidad.asientos.crear"),
+    editar: acceso.permisos.has("contabilidad.asientos.editar"),
+    anular: acceso.permisos.has("contabilidad.asientos.anular"),
+  };
 }
 
 function EstadoBadge({ estado, revertido }: { estado: string; revertido?: boolean }) {
@@ -49,7 +54,7 @@ function EstadoBadge({ estado, revertido }: { estado: string; revertido?: boolea
 // ── Lista (libro diario) ────────────────────────────────────────────────────
 
 export async function AsientosListaPage({ empresaId, sp }: { empresaId: string; sp: FiltrosAsientosParams }) {
-  const puedeEditar = await accesoFinanzas(empresaId);
+  const puede = await permisosAsientos(empresaId);
   const base = `/panel/${empresaId}/contabilidad/asientos`;
   const resultado = validarFiltrosAsientos(sp, hoy());
   if (!resultado.success) return <>
@@ -88,7 +93,7 @@ export async function AsientosListaPage({ empresaId, sp }: { empresaId: string; 
                 .join(", ")}
               {pendientes.length > 5 ? "…" : ""}).
             </span>
-            {puedeEditar && <EjecutarReversionesBoton empresaId={empresaId} cantidad={pendientes.length} />}
+            {puede.anular && <EjecutarReversionesBoton empresaId={empresaId} cantidad={pendientes.length} />}
           </CardContent>
         </Card>
       )}
@@ -125,7 +130,7 @@ export async function AsientosListaPage({ empresaId, sp }: { empresaId: string; 
         <Button type="submit" variant="outline" size="sm">
           Filtrar
         </Button>
-        {puedeEditar && <div className="ml-auto">
+        {puede.crear && <div className="ml-auto">
           <Button asChild>
             <Link href={`${base}/nuevo`}>Nuevo asiento</Link>
           </Button>
@@ -236,7 +241,7 @@ function inicialDesde(d: AsientoDetalle, comoCopia: boolean): AsientoInicial {
 }
 
 export async function AsientoNuevoPage({ empresaId, desdeId }: { empresaId: string; desdeId?: string }) {
-  if (!await accesoFinanzas(empresaId)) notFound();
+  if (!(await permisosAsientos(empresaId)).crear) notFound();
   const [opc, origen] = await Promise.all([
     opcionesFormulario(empresaId),
     desdeId ? obtenerAsiento(empresaId, desdeId) : Promise.resolve(null),
@@ -259,7 +264,7 @@ export async function AsientoNuevoPage({ empresaId, desdeId }: { empresaId: stri
 // ── Detalle ─────────────────────────────────────────────────────────────────
 
 export async function AsientoDetallePage({ empresaId, asientoId, lista }: { empresaId: string; asientoId: string; lista?: string | string[] }) {
-  const puedeEditar = await accesoFinanzas(empresaId);
+  const puede = await permisosAsientos(empresaId);
   const d = await obtenerAsiento(empresaId, asientoId);
   if (!d) notFound();
   const { asiento: a, lineas, totales, reversa, original } = d;
@@ -271,7 +276,7 @@ export async function AsientoDetallePage({ empresaId, asientoId, lista }: { empr
   const origen = d.referencias.find((r) => r.id === a.documentoOrigenId && r.tabla === a.documentoOrigenTabla);
   const hayMonedaOrigen = lineas.some((l) => l.monedaId !== d.monedaFuncional?.id || Number(l.tipoCambio) !== 1);
 
-  if (puedeEditar && a.estado === "borrador" && d.esManual) {
+  if (puede.crear && a.estado === "borrador" && d.esManual) {
     const opc = await opcionesFormulario(empresaId);
     return (
       <>
@@ -286,7 +291,7 @@ export async function AsientoDetallePage({ empresaId, asientoId, lista }: { empr
   }
 
   const rutaDoc = origen ? rutaReferenciaAsiento(empresaId, origen) : null;
-  const puedeAnular = puedeEditar && d.esManual && a.estado === "contabilizado" && !reversa;
+  const puedeAnular = puede.anular && d.esManual && a.estado === "contabilizado" && !reversa;
 
   return (
     <>
@@ -299,7 +304,7 @@ export async function AsientoDetallePage({ empresaId, asientoId, lista }: { empr
       <div className="flex flex-wrap items-center gap-3">
         <EstadoBadge estado={a.estado} revertido={!!reversa} />
         {puedeAnular && <AsientoAnularBoton empresaId={empresaId} asientoId={a.id} fechaOriginal={a.fecha} />}
-        {puedeEditar && d.esManual && (
+        {puede.crear && d.esManual && (
           <Button asChild variant="outline">
             <Link href={`${base}/nuevo?desde=${a.id}`}>Duplicar</Link>
           </Button>

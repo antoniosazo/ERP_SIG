@@ -1,6 +1,7 @@
 import { listarCategorias, listarCentrosCosto, listarPlanCuentasDeEmpresa } from "@erp/db";
 import { CategoriasManager } from "@/components/panel/categorias-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function CategoriasPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/configuracion/categorias");
   const [categorias, cuentas, centros] = await Promise.all([
     listarCategorias(empresaId),
     listarPlanCuentasDeEmpresa(empresaId),

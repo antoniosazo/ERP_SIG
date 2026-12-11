@@ -25,9 +25,8 @@ import {
 } from "@erp/db";
 import {
   configFormularioDocSchema,
-  puedeEditarFinanzas,
 } from "@erp/shared";
-import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
+import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { facturaDeDocumento } from "@/lib/factura-documento";
 import { opcionesFormularioVenta } from "@/lib/ventas-catalogos";
 import { cadenaDeDocumentos } from "@/lib/mapa-cadena";
@@ -59,13 +58,16 @@ export default async function DocumentoVentaDetallePage({
   params: Promise<{ empresaId: string; docId: string }>;
 }) {
   const { empresaId, docId } = await params;
+  await exigirVerRuta(empresaId, "/ventas/documentos/[docId]");
   const acceso = await obtenerAccesoEmpresa(empresaId);
   if (!acceso) notFound();
   const detalle = await obtenerDocumentoVentaConLineas(docId, empresaId);
   if (!detalle) notFound();
   const { documento, lineas, asiento, reversa } = detalle;
-  const puedeEditar = puedeEditarFinanzas(acceso.session.user.esAdminFirma, acceso.rol);
-  const puedeAnular = acceso.session.user.esAdminFirma || acceso.rol === "Administrador";
+  const puedeEditar = acceso.permisos.has("ventas.documentos.crear");
+  const puedeAnular = acceso.permisos.has("ventas.documentos.anular");
+  const puedeConsultar = acceso.permisos.has("ventas.documentos.consultar");
+  const puedePagar = acceso.permisos.has("tesoreria.pagos.crear");
 
   const esFactura = documento.clase === "Factura";
   const [
@@ -101,7 +103,7 @@ export default async function DocumentoVentaDetallePage({
     listarUsuariosDeEmpresa(empresaId),
     listarProductosParaDocumento(empresaId),
     pagosDeDocumentoVenta(empresaId, docId),
-    puedeEditar ? cadenaDeDocumentos(empresaId, "documentos_venta", docId) : Promise.resolve(null),
+    puedeConsultar ? cadenaDeDocumentos(empresaId, "documentos_venta", docId) : Promise.resolve(null),
   ]);
 
   const [empresa, productosDoc] = await Promise.all([
@@ -174,7 +176,7 @@ export default async function DocumentoVentaDetallePage({
         docId={docId}
         config={config}
         factura={factura}
-        puedeVerContabilidad={puedeEditar}
+        puedeVerContabilidad={puedeConsultar}
       />
       <DocumentoVentaForm
         empresaId={empresaId}
@@ -252,7 +254,7 @@ export default async function DocumentoVentaDetallePage({
                 Saldo pendiente: {(saldoDoc?.saldo ?? Number(documento.montoTotal)).toLocaleString("es-CL")}
               </p>
             </div>
-            {puedeEditar && documento.estado === "contabilizado" && (saldoDoc?.saldo ?? 0) > 0.005 && (
+            {puedePagar && documento.estado === "contabilizado" && (saldoDoc?.saldo ?? 0) > 0.005 && (
               <Button asChild>
                 <Link href={`/panel/${empresaId}/tesoreria/pagos-recibidos/nuevo?terceroId=${documento.terceroId}&documentoId=${docId}`}>
                   Registrar cobro

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SearchIcon } from "lucide-react";
 import { GRUPOS, RESUMEN } from "@/components/panel/panel-nav";
+import { usePuedeVerRuta } from "@/components/panel/permisos-context";
 import { abrirPestana, alPedirBuscador } from "@/components/panel/workspace";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
@@ -21,6 +22,7 @@ export function GlobalSearch({ empresaId }: { empresaId: string }) {
     setAtajo(esMac ? "⌘K" : "Ctrl K");
   }, []);
 
+  const puedeVer = usePuedeVerRuta();
   const destinos = useMemo<Destino[]>(() => {
     const todos: Destino[] = [{ label: RESUMEN.label, href: RESUMEN.href, grupo: "" }];
     for (const grupo of GRUPOS) {
@@ -33,8 +35,8 @@ export function GlobalSearch({ empresaId }: { empresaId: string }) {
         }
       }
     }
-    return todos;
-  }, []);
+    return todos.filter((d) => puedeVer(d.href));
+  }, [puedeVer]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {

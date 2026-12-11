@@ -1,6 +1,7 @@
 import { listarCuentasBancariasEmpresa, listarFormatosCartola } from "@erp/db";
 import { CartolaImportarForm } from "@/components/panel/cartola-importar-form";
 import { PageHeader } from "@/components/ui/page-header";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function ImportarCartolaPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/tesoreria/cartolas/importar");
   const [cuentas, formatos] = await Promise.all([listarCuentasBancariasEmpresa(empresaId), listarFormatosCartola(empresaId)]);
 
   return (

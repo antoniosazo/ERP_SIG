@@ -13,8 +13,8 @@ import {
   obtenerEmpresa,
   obtenerPreferenciaFormulario,
 } from "@erp/db";
-import { DOCUMENTO_VENTA_CLASE, configFormularioDocSchema, puedeEditarFinanzas, uuid } from "@erp/shared";
-import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
+import { DOCUMENTO_VENTA_CLASE, configFormularioDocSchema, uuid } from "@erp/shared";
+import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { CODIGO_SII_HABITUAL_VENTA, opcionesFormularioVenta } from "@/lib/ventas-catalogos";
 import { VENTA_CLASE_META } from "@/lib/ventas";
 import { CLAVE_FORM_DOC_VENTA } from "@/lib/documento-venta-campos";
@@ -33,12 +33,13 @@ export default async function NuevoDocumentoVentaPage({
   searchParams: Promise<{ clase?: string; terceroId?: string }>;
 }) {
   const [{ empresaId }, { clase: claseParam, terceroId }] = await Promise.all([params, searchParams]);
+  await exigirVerRuta(empresaId, "/ventas/documentos/nuevo");
   const clase = DOCUMENTO_VENTA_CLASE.find((c) => c === claseParam);
   if (!clase) notFound();
   const acceso = await obtenerAccesoEmpresa(empresaId);
   if (!acceso) notFound();
   const meta = VENTA_CLASE_META[clase];
-  if (!puedeEditarFinanzas(acceso.session.user.esAdminFirma, acceso.rol)) redirect(`/panel/${empresaId}/ventas/${meta.slug}`);
+  if (!acceso.permisos.has("ventas.documentos.crear")) redirect(`/panel/${empresaId}/ventas/${meta.slug}`);
 
   const [terceros, tiposDoc, cuentas, categorias, centros, impuestos, monedas, facturas, configRaw, vendedores, productos, empresa] =
     await Promise.all([

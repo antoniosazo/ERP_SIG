@@ -1,6 +1,7 @@
 import { listarFactoresCorreccionMonetaria } from "@erp/db";
 import { CorreccionMonetariaManager } from "@/components/panel/correccion-monetaria-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function CorreccionMonetariaPage({
   params: Promise<{ empresaId: string }>;
 }) {
   const { empresaId } = await params;
+  await exigirVerRuta(empresaId, "/activos-fijos/correccion-monetaria");
   const factores = await listarFactoresCorreccionMonetaria();
 
   return (
