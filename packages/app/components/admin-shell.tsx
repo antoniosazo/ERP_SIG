@@ -37,7 +37,12 @@ export async function AdminShell({
           ? [{ href: "/admin/firmas", label: session.user.firmaVistaNombre ? "Firma seleccionada" : "Mi firma" }]
           : []),
         { href: "/admin/empresas", label: "Empresas cliente" },
-        ...(session.user.esAdminFirma ? [{ href: "/admin/usuarios", label: "Usuarios" }] : []),
+        ...(session.user.esAdminFirma
+          ? [
+              { href: "/admin/usuarios", label: "Usuarios" },
+              { href: "/admin/perfiles", label: "Perfiles" },
+            ]
+          : []),
       ];
   const rolLabel = session.user.esSuperAdmin ? "Superadmin" : session.user.esAdminFirma ? "Admin" : null;
 

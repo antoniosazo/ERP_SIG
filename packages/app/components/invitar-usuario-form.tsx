@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { invitarUsuarioSchema } from "@erp/shared";
 import type { z } from "zod";
 import { invitarUsuarioAction } from "@/lib/actions/usuarios";
-import { AsignacionesEmpresas } from "@/components/asignaciones-empresas";
+import { AsignacionesEmpresas, type PerfilOpcion } from "@/components/asignaciones-empresas";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,7 +17,7 @@ type Opcion = { id: string; label: string };
 
 type FormValues = z.input<typeof invitarUsuarioSchema>;
 
-export function InvitarUsuarioForm({ empresas }: { empresas: Opcion[] }) {
+export function InvitarUsuarioForm({ empresas, perfiles }: { empresas: Opcion[]; perfiles: PerfilOpcion[] }) {
   const [isPending, startTransition] = useTransition();
   const [invitacion, setInvitacion] = useState<{ email: string; token: string | null } | null>(null);
 
@@ -79,6 +79,7 @@ export function InvitarUsuarioForm({ empresas }: { empresas: Opcion[] }) {
 
         <AsignacionesEmpresas
           empresas={empresas}
+          perfiles={perfiles}
           value={watch("empresas")}
           onChange={(v) => setValue("empresas", v, { shouldValidate: true })}
           esAdminFirma={!!esAdminFirma}

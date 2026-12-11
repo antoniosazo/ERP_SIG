@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { PERMISOS, PERMISOS_PERFIL_BASE, PERMISOS_SOLO_ADMINISTRADOR, esPermiso } from "@erp/shared";
+import { PERMISOS, PERMISOS_PERFIL_BASE, PERMISOS_SOLO_ADMINISTRADOR, completarPermisos, esPermiso } from "@erp/shared";
 import { PERMISO_DE_ACCION } from "./permisos-acciones";
 
 const DIR_ACCIONES = path.join(import.meta.dirname, "actions");
@@ -71,4 +71,18 @@ test("el Asistente solo mira: ningún permiso de escritura ni la auditoría", ()
   for (const p of PERMISOS_PERFIL_BASE.Asistente) assert.ok(p.endsWith(".ver"), p);
   assert.ok(!PERMISOS_PERFIL_BASE.Asistente.includes("config.auditoria.ver"));
   assert.equal(PERMISOS_PERFIL_BASE.Administrador.length, PERMISOS.length);
+});
+
+test("un perfil propio se completa con lo que necesita para funcionar", () => {
+  assert.deepEqual(completarPermisos(["contabilidad.asientos.anular"]), ["contabilidad.asientos.ver", "contabilidad.asientos.anular"]);
+  assert.deepEqual(completarPermisos(["ventas.documentos.editar"]), ["ventas.documentos.ver", "ventas.documentos.crear", "ventas.documentos.editar"]);
+  // Pantallas que cargan sus datos con `consultar`.
+  assert.deepEqual(completarPermisos(["bancos.cartolas.ver"]), ["bancos.cartolas.ver", "bancos.cartolas.consultar"]);
+  assert.deepEqual(completarPermisos(["integraciones.sii-bandeja.gestionar"]), ["integraciones.sii-bandeja.ver", "integraciones.sii-bandeja.consultar", "integraciones.sii-bandeja.gestionar"]);
+  // Funciones sin `ver` (el mapa de relaciones) no inventan uno; lo ajeno al catálogo se descarta.
+  assert.deepEqual(completarPermisos(["contabilidad.relaciones.consultar", "x.y.z"]), ["contabilidad.relaciones.consultar"]);
+  // Administrador y Contador ya vienen completos: completarlos no cambia nada.
+  for (const rol of ["Administrador", "Contador"] as const) {
+    assert.deepEqual(completarPermisos(PERMISOS_PERFIL_BASE[rol]), [...PERMISOS_PERFIL_BASE[rol]], rol);
+  }
 });

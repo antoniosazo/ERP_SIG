@@ -189,7 +189,7 @@ describe("gestión de usuarios", { skip: !disponible && "sin Postgres local conf
     await m.editarUsuario(r.usuarioId, firma, { nombre: "Nombre Nuevo", esAdminFirma: false, empresas: [{ empresaId: empresa, rol: "Asistente" }, { empresaId: segunda, rol: "Administrador" }] }, admin);
     const fila = (await m.listarUsuariosDeFirma(firma)).find((u) => u.id === r.usuarioId)!;
     assert.equal(fila.nombre, "Nombre Nuevo");
-    assert.deepEqual(fila.asignaciones.map((a) => `${a.empresaId}:${a.rol}`).sort(), [`${empresa}:Asistente`, `${segunda}:Administrador`].sort());
+    assert.deepEqual(fila.asignaciones.map((a) => `${a.empresaId}:${a.perfil}`).sort(), [`${empresa}:Asistente`, `${segunda}:Administrador`].sort());
     assert.ok(fila.invitacionVenceEn);
     assert.equal(fila.tieneClave, false);
     assert.equal((await m.conFirma(firma, () => m.db.select().from(m.usuarios).where(eq(m.usuarios.id, r.usuarioId))))[0]!.nombre, "Nombre Nuevo");
@@ -216,6 +216,36 @@ describe("gestión de usuarios", { skip: !disponible && "sin Postgres local conf
     assert.deepEqual(await perfilDe(), [{ rol: "Asistente", base: "Asistente" }]);
     const asistente = await m.conFirma(firma, () => m.permisosEnEmpresa(r.usuarioId, empresa));
     assert.ok(asistente.has("ventas.documentos.ver") && !asistente.has("ventas.documentos.crear"));
+  });
+
+  test("perfiles propios: se guardan completos, se asignan y rigen al instante; los base y los usados no se tocan", async () => {
+    const ctx = { usuarioId: admin.id, usuarioNombre: admin.nombre };
+    const enFirma = <T,>(fn: () => Promise<T>) => m.conFirma(firma, fn);
+    const id = await enFirma(() => m.crearPerfil({ nombre: `Facturador ${sufijo}`, permisos: ["ventas.documentos.editar", "inventado.algo.ver"] }, ctx));
+    const perfil = (await enFirma(() => m.listarPerfiles())).find((p) => p.id === id)!;
+    // editar arrastra crear y ver; lo que no es del catálogo se descarta.
+    assert.deepEqual(perfil.permisos, ["ventas.documentos.ver", "ventas.documentos.crear", "ventas.documentos.editar"]);
+    await assert.rejects(() => enFirma(() => m.crearPerfil({ nombre: ` facturador ${sufijo} `.toUpperCase().trim(), permisos: [] }, ctx)), /Ya existe un perfil con ese nombre/);
+
+    const r = await invitar(correo("facturador"), { empresas: [{ empresaId: empresa, perfilId: id }] });
+    const permisos = () => enFirma(() => m.permisosEnEmpresa(r.usuarioId, empresa));
+    assert.ok((await permisos()).has("ventas.documentos.crear"));
+    assert.ok(!(await permisos()).has("compras.documentos.ver"));
+    const [fila] = await enFirma(() => m.db.select().from(m.usuarioEmpresa).where(eq(m.usuarioEmpresa.usuarioId, r.usuarioId)));
+    assert.equal(fila!.rol, null, "un perfil propio no tiene rol");
+
+    await enFirma(() => m.editarPerfil(id, { nombre: `Facturador ${sufijo}`, permisos: ["compras.documentos.ver"] }, ctx));
+    assert.ok((await permisos()).has("compras.documentos.ver") && !(await permisos()).has("ventas.documentos.ver"), "el cambio rige de inmediato");
+
+    await assert.rejects(() => enFirma(() => m.eliminarPerfil(id, ctx)), /está asignado/);
+    const base = (await enFirma(() => m.listarPerfiles())).find((p) => p.base === "Contador")!;
+    await assert.rejects(() => enFirma(() => m.editarPerfil(base.id, { nombre: "X", permisos: [] }, ctx)), /perfiles base no se modifican/);
+    await assert.rejects(() => enFirma(() => m.eliminarPerfil(base.id, ctx)), /perfiles base no se modifican/);
+    await assert.rejects(() => invitar(correo("perfil-ajeno"), { empresas: [{ empresaId: empresa, perfilId: "00000000-0000-4000-8000-000000000000" }] }), /perfiles elegidos ya no existe/);
+
+    await m.editarUsuario(r.usuarioId, firma, { nombre: "Persona", esAdminFirma: false, empresas: [{ empresaId: empresa, rol: "Contador" }] }, admin);
+    await enFirma(() => m.eliminarPerfil(id, ctx));
+    assert.ok(!(await enFirma(() => m.listarPerfiles())).some((p) => p.id === id));
   });
 
   test("editar valida: empresas repetidas o ajenas, email solo si está invitado y nivel de admin", async () => {

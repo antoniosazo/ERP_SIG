@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { ROL } from "../enums";
 import { emailNormalizado, uuid } from "./primitives";
 
 export const loginSchema = z.object({
@@ -9,9 +8,10 @@ export const loginSchema = z.object({
 
 export type LoginInput = z.infer<typeof loginSchema>;
 
+/** Una empresa asignada y el perfil de permisos con que trabaja en ella. */
 const asignacionEmpresaSchema = z.object({
   empresaId: uuid,
-  rol: z.enum(ROL),
+  perfilId: z.uuid("Elige un perfil"),
 });
 
 /** Reglas comunes de las asignaciones de un usuario: una vez por empresa y, si no es admin de firma, al menos una. */

@@ -1,12 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { InvitarUsuarioInput } from "@erp/shared";
+import type { InvitarUsuarioInput, Rol } from "@erp/shared";
 import bcrypt from "bcryptjs";
 import { and, asc, eq, gt, inArray, isNull, max, ne, sql } from "drizzle-orm";
 import { conFirma, db, dbPlataforma } from "../client";
 import { firmasContables, membresias, tokensAcceso, usuarios as cuentas } from "../plataforma/schema";
-import { empresas, usuarioEmpresa, usuarios } from "../schema";
+import { empresas, perfiles, usuarioEmpresa, usuarios } from "../schema";
 import { type AuditoriaCtx, registrarAuditoria } from "./auditoria";
-import { perfilBaseDe } from "./perfiles";
 
 const SALT_ROUNDS = 12;
 export const INVITACION_VIGENCIA_HORAS = 24 * 7;
@@ -18,7 +17,15 @@ export const RESET_VIGENCIA_HORAS = 24;
 // por temporización qué emails están activos en el sistema.
 const HASH_RELLENO = bcrypt.hashSync("relleno-sin-uso-real", SALT_ROUNDS);
 
-export type Asignacion = { empresaId: string; rol: "Administrador" | "Contador" | "Asistente" };
+/**
+ * Una empresa asignada y el perfil con que trabaja en ella. `rol` elige el perfil base de ese rol
+ * (atajo para scripts y pruebas; las pantallas siempre mandan el perfil).
+ */
+export type Asignacion = { empresaId: string; perfilId: string } | { empresaId: string; rol: Rol };
+/** Asignación ya comprobada contra la base de la firma, lista para guardar. */
+export type AsignacionResuelta = { empresaId: string; perfilId: string; rol: Rol | null };
+/** Los datos de invitar o editar, con asignaciones por perfil o por rol. */
+export type ConAsignaciones<T extends { empresas: unknown }> = Omit<T, "empresas"> & { empresas: Asignacion[] };
 
 /** Quién hace la gestión: su identidad queda en la auditoría y decide qué cuentas puede tocar. */
 export type ActorGestion = { id: string; nombre: string; esSuperAdmin: boolean };
@@ -57,12 +64,26 @@ export async function exigirEmailLibre(email: string, exceptoUsuarioId?: string)
 }
 
 /** Cada empresa una sola vez y todas dentro de la base de la firma; si no, un mensaje que se entienda. */
-export async function validarAsignaciones(firmaContableId: string, asignaciones: Asignacion[]) {
+/**
+ * Comprueba las asignaciones contra la base de la firma (cada empresa una vez, empresas y perfiles
+ * de esta firma) y resuelve el perfil de cada una.
+ */
+export async function validarAsignaciones(firmaContableId: string, asignaciones: Asignacion[]): Promise<AsignacionResuelta[]> {
   const ids = asignaciones.map((a) => a.empresaId);
   if (new Set(ids).size !== ids.length) throw new Error("Cada empresa solo puede asignarse una vez.");
-  if (ids.length === 0) return;
-  const existentes = await conFirma(firmaContableId, () => db.select({ id: empresas.id }).from(empresas).where(inArray(empresas.id, ids)));
+  if (ids.length === 0) return [];
+  const [existentes, perfilesFirma] = await conFirma(firmaContableId, () =>
+    Promise.all([
+      db.select({ id: empresas.id }).from(empresas).where(inArray(empresas.id, ids)),
+      db.select({ id: perfiles.id, base: perfiles.base }).from(perfiles),
+    ]),
+  );
   if (existentes.length !== ids.length) throw new Error("Una de las empresas elegidas no pertenece a esta firma.");
+  return asignaciones.map((a) => {
+    const perfil = "perfilId" in a ? perfilesFirma.find((p) => p.id === a.perfilId) : perfilesFirma.find((p) => p.base === a.rol);
+    if (!perfil) throw new Error("Uno de los perfiles elegidos ya no existe. Recarga la página y vuelve a elegirlo.");
+    return { empresaId: a.empresaId, perfilId: perfil.id, rol: perfil.base };
+  });
 }
 
 /** Deja el evento en la bitácora de la firma (sin empresa: es una acción sobre la cuenta, no sobre una empresa). */
@@ -87,14 +108,14 @@ export async function auditarUsuario(
 async function registrarEnFirma(
   firmaContableId: string,
   usuario: { id: string; nombre: string; email: string },
-  asignaciones: Asignacion[],
+  asignaciones: AsignacionResuelta[],
 ) {
   await conFirma(firmaContableId, () =>
     db.transaction(async (tx) => {
       await tx.insert(usuarios).values(usuario).onConflictDoNothing({ target: usuarios.id });
       await tx.delete(usuarioEmpresa).where(eq(usuarioEmpresa.usuarioId, usuario.id));
       if (asignaciones.length > 0) {
-        await tx.insert(usuarioEmpresa).values(asignaciones.map((a) => ({ usuarioId: usuario.id, empresaId: a.empresaId, rol: a.rol, perfilId: perfilBaseDe(a.rol) })));
+        await tx.insert(usuarioEmpresa).values(asignaciones.map((a) => ({ usuarioId: usuario.id, ...a })));
       }
     }),
   );
@@ -136,10 +157,10 @@ async function crearCuenta(
 ): Promise<{ usuarioId: string; token: string | null }> {
   // Se valida antes de crear nada: así los errores comunes no dejan una cuenta a medio crear.
   await exigirEmailLibre(datos.email);
-  await validarAsignaciones(firmaContableId, asignaciones);
+  const resueltas = await validarAsignaciones(firmaContableId, asignaciones);
   const { usuarioId, token: valorToken } = await dbPlataforma.transaction((tx) => crearCuentaPlataforma(tx, firmaContableId, datos, conInvitacion));
   try {
-    await registrarEnFirma(firmaContableId, { id: usuarioId, nombre: datos.nombre, email: normalizarEmail(datos.email) }, asignaciones);
+    await registrarEnFirma(firmaContableId, { id: usuarioId, nombre: datos.nombre, email: normalizarEmail(datos.email) }, resueltas);
   } catch (error) {
     await dbPlataforma.delete(cuentas).where(eq(cuentas.id, usuarioId));
     throw error;
@@ -160,10 +181,10 @@ async function agregarCuentaExistenteAFirma(
   esAdminFirma: boolean,
   asignaciones: Asignacion[],
 ) {
-  await validarAsignaciones(firmaContableId, asignaciones);
+  const resueltas = await validarAsignaciones(firmaContableId, asignaciones);
   await dbPlataforma.insert(membresias).values({ usuarioId: cuenta.id, firmaContableId, esAdminFirma });
   try {
-    await registrarEnFirma(firmaContableId, { id: cuenta.id, nombre: cuenta.nombre, email: cuenta.email }, asignaciones);
+    await registrarEnFirma(firmaContableId, { id: cuenta.id, nombre: cuenta.nombre, email: cuenta.email }, resueltas);
   } catch (error) {
     await dbPlataforma.delete(membresias).where(and(eq(membresias.usuarioId, cuenta.id), eq(membresias.firmaContableId, firmaContableId)));
     throw error;
@@ -177,7 +198,7 @@ async function agregarCuentaExistenteAFirma(
  */
 export async function crearUsuarioInvitado(
   firmaContableId: string,
-  input: InvitarUsuarioInput,
+  input: ConAsignaciones<InvitarUsuarioInput>,
   actor?: ActorGestion,
 ): Promise<{ usuarioId: string; token: string | null; yaTeniaCuenta: boolean }> {
   const email = normalizarEmail(input.email);
@@ -318,7 +339,10 @@ export async function activarCuentaConToken(token: string, password: string): Pr
 }
 
 export type FirmaDeUsuario = { id: string; nombre: string; esAdminFirma: boolean };
-/** Empresa asignada con su rol; nombre y RUT van para listarla sin abrir la base de la firma. */
+/**
+ * Empresa asignada; `rol` es el nombre de su perfil allí (para mostrarlo). Nombre y RUT van para
+ * listarla sin abrir la base de la firma.
+ */
 export type EmpresaConRol = { empresaId: string; rol: string; razonSocial: string; rut: string };
 /** A qué firmas entra una cuenta (membresías vigentes de firmas activas) y con qué rol en cada empresa. */
 export type AccesoDeUsuario = {
@@ -344,9 +368,10 @@ async function rolesPorFirma(usuarioId: string, firmas: FirmaDeUsuario[]): Promi
       try {
         const roles = await conFirma(f.id, () =>
           db
-            .select({ empresaId: usuarioEmpresa.empresaId, rol: usuarioEmpresa.rol, razonSocial: empresas.razonSocial, rut: empresas.rut })
+            .select({ empresaId: usuarioEmpresa.empresaId, rol: perfiles.nombre, razonSocial: empresas.razonSocial, rut: empresas.rut })
             .from(usuarioEmpresa)
             .innerJoin(empresas, eq(empresas.id, usuarioEmpresa.empresaId))
+            .innerJoin(perfiles, eq(perfiles.id, usuarioEmpresa.perfilId))
             .where(eq(usuarioEmpresa.usuarioId, usuarioId))
             .orderBy(asc(empresas.razonSocial)),
         );
@@ -437,9 +462,16 @@ export async function listarUsuariosDeFirma(firmaContableId: string) {
   const [asignaciones, invitaciones] = await Promise.all([
     conFirma(firmaContableId, () =>
       db
-        .select({ usuarioId: usuarioEmpresa.usuarioId, empresaId: usuarioEmpresa.empresaId, empresaNombre: empresas.razonSocial, rol: usuarioEmpresa.rol })
+        .select({
+          usuarioId: usuarioEmpresa.usuarioId,
+          empresaId: usuarioEmpresa.empresaId,
+          empresaNombre: empresas.razonSocial,
+          perfilId: usuarioEmpresa.perfilId,
+          perfil: perfiles.nombre,
+        })
         .from(usuarioEmpresa)
         .innerJoin(empresas, eq(empresas.id, usuarioEmpresa.empresaId))
+        .innerJoin(perfiles, eq(perfiles.id, usuarioEmpresa.perfilId))
         .where(inArray(usuarioEmpresa.usuarioId, ids)),
     ),
     dbPlataforma
@@ -463,7 +495,7 @@ export async function listarUsuariosDeFirma(firmaContableId: string) {
       invitacionVencida: estado === "Invitado" && (!vence || vence.getTime() < ahora),
       asignaciones: asignaciones
         .filter((a) => a.usuarioId === u.id)
-        .map((a) => ({ empresaId: a.empresaId, empresaNombre: a.empresaNombre, rol: a.rol })),
+        .map((a) => ({ empresaId: a.empresaId, empresaNombre: a.empresaNombre, perfilId: a.perfilId, perfil: a.perfil })),
     };
   });
 }

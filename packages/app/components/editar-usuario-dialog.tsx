@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { editarUsuarioSchema } from "@erp/shared";
 import type { z } from "zod";
 import { editarUsuarioAction } from "@/lib/actions/usuarios";
-import { AsignacionesEmpresas } from "@/components/asignaciones-empresas";
+import { AsignacionesEmpresas, type PerfilOpcion } from "@/components/asignaciones-empresas";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -25,17 +25,19 @@ export type UsuarioEditable = {
   esSuperAdmin: boolean;
   /** En cuántas otras firmas trabaja la misma cuenta. */
   otrasFirmas: number;
-  asignaciones: { empresaId: string; rol: string }[];
+  asignaciones: { empresaId: string; perfilId: string }[];
 };
 
-/** Edita nombre, empresas y roles de un usuario; el email solo mientras su invitación está pendiente. */
+/** Edita nombre, empresas y perfiles de un usuario; el email solo mientras su invitación está pendiente. */
 export function EditarUsuarioDialog({
   usuario,
   empresas,
+  perfiles,
   esUnoMismo,
 }: {
   usuario: UsuarioEditable;
   empresas: { id: string; label: string }[];
+  perfiles: PerfilOpcion[];
   esUnoMismo: boolean;
 }) {
   const router = useRouter();
@@ -51,7 +53,7 @@ export function EditarUsuarioDialog({
     nombre: usuario.nombre,
     ...(puedeEditarEmail ? { email: usuario.email } : {}),
     esAdminFirma: usuario.esAdminFirma,
-    empresas: usuario.asignaciones.map((a) => ({ empresaId: a.empresaId, rol: a.rol as FormValues["empresas"][number]["rol"] })),
+    empresas: usuario.asignaciones.map((a) => ({ empresaId: a.empresaId, perfilId: a.perfilId })),
   });
 
   const {
@@ -91,7 +93,7 @@ export function EditarUsuarioDialog({
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>Editar a {usuario.nombre}</DialogTitle>
-            <DialogDescription>Los cambios de empresas y roles rigen en pocos minutos, cuando la persona vuelva a cargar su sesión.</DialogDescription>
+            <DialogDescription>Un cambio de perfil rige de inmediato; agregar o quitar empresas, en pocos minutos, cuando se renueve su sesión.</DialogDescription>
           </DialogHeader>
           <form onSubmit={onSubmit} className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -126,6 +128,7 @@ export function EditarUsuarioDialog({
 
             <AsignacionesEmpresas
               empresas={empresas}
+              perfiles={perfiles}
               value={watch("empresas")}
               onChange={(v) => setValue("empresas", v, { shouldValidate: true })}
               esAdminFirma={watch("esAdminFirma")}

@@ -11,6 +11,7 @@ import {
   resetearPasswordAction,
 } from "@/lib/actions/usuarios";
 import { EditarUsuarioDialog, type UsuarioEditable } from "@/components/editar-usuario-dialog";
+import type { PerfilOpcion } from "@/components/asignaciones-empresas";
 import { HistorialDocumentoDialog } from "@/components/panel/historial-documento-dialog";
 import { LinkGenerado } from "@/components/link-generado";
 import { Badge } from "@/components/ui/badge";
@@ -22,7 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { filtrarUsuarios, type EstadoUsuario } from "@/lib/usuarios-filtro";
 
 export type UsuarioFila = Omit<UsuarioEditable, "asignaciones"> & {
-  asignaciones: { empresaId: string; empresaNombre: string; rol: string }[];
+  asignaciones: { empresaId: string; empresaNombre: string; perfilId: string; perfil: string }[];
   /** Invitación pendiente cuyo link ya venció (o no hay link vigente): hay que reenviarla. */
   invitacionVencida: boolean;
 };
@@ -77,11 +78,13 @@ function SuspenderDialog({ usuario, abierto, onAbierto }: { usuario: UsuarioFila
 function FilaUsuario({
   usuario,
   empresas,
+  perfiles,
   esUnoMismo,
   actorEsSuperAdmin,
 }: {
   usuario: UsuarioFila;
   empresas: { id: string; label: string }[];
+  perfiles: PerfilOpcion[];
   esUnoMismo: boolean;
   actorEsSuperAdmin: boolean;
 }) {
@@ -130,7 +133,7 @@ function FilaUsuario({
         <ul className="text-sm text-muted-foreground">
           {usuario.asignaciones.map((a) => (
             <li key={a.empresaId}>
-              {a.empresaNombre} — {a.rol}
+              {a.empresaNombre} — {a.perfil}
             </li>
           ))}
         </ul>
@@ -140,7 +143,7 @@ function FilaUsuario({
         <p className="text-xs text-muted-foreground">Cuenta de superadmin: solo la gestiona un superadmin.</p>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <EditarUsuarioDialog usuario={usuario} empresas={empresas} esUnoMismo={esUnoMismo} />
+          <EditarUsuarioDialog usuario={usuario} empresas={empresas} perfiles={perfiles} esUnoMismo={esUnoMismo} />
           {usuario.estado === "Invitado" && (
             <Button type="button" variant="outline" size="sm" disabled={isPending} onClick={() => generar(reenviarInvitacionAction)}>
               <SendIcon className="mr-1 size-3.5" aria-hidden /> {isPending ? "Generando…" : "Reenviar invitación"}
@@ -182,7 +185,7 @@ function FilaUsuario({
 
       {usuario.estado === "Activo" && usuario.otrasFirmas > 0 && !actorEsSuperAdmin && !protegida && (
         <p className="text-xs text-muted-foreground">
-          Trabaja en otras firmas: su contraseña la cambia ella misma o un superadmin. Suspender y editar empresas y roles solo afecta a esta firma.
+          Trabaja en otras firmas: su contraseña la cambia ella misma o un superadmin. Suspender y editar empresas y perfiles solo afecta a esta firma.
         </p>
       )}
       {link && <LinkGenerado token={link} />}
@@ -195,11 +198,13 @@ function FilaUsuario({
 export function UsuariosLista({
   usuarios,
   empresas,
+  perfiles,
   yoId,
   actorEsSuperAdmin,
 }: {
   usuarios: UsuarioFila[];
   empresas: { id: string; label: string }[];
+  perfiles: PerfilOpcion[];
   yoId: string;
   actorEsSuperAdmin: boolean;
 }) {
@@ -240,7 +245,7 @@ export function UsuariosLista({
       ) : (
         <div className="space-y-6">
           {visibles.map((u) => (
-            <FilaUsuario key={u.id} usuario={u} empresas={empresas} esUnoMismo={u.id === yoId} actorEsSuperAdmin={actorEsSuperAdmin} />
+            <FilaUsuario key={u.id} usuario={u} empresas={empresas} perfiles={perfiles} esUnoMismo={u.id === yoId} actorEsSuperAdmin={actorEsSuperAdmin} />
           ))}
         </div>
       )}

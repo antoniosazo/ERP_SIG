@@ -2,10 +2,10 @@ import type { EditarUsuarioInput } from "@erp/shared";
 import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { conFirma, db, dbPlataforma } from "../client";
 import { membresias, tokensAcceso, usuarios as cuentas } from "../plataforma/schema";
-import { bitacoraAuditoria, usuarioEmpresa, usuarios } from "../schema";
-import { perfilBaseDe } from "./perfiles";
+import { bitacoraAuditoria, perfiles, usuarioEmpresa, usuarios } from "../schema";
 import {
   type ActorGestion,
+  type ConAsignaciones,
   auditarUsuario,
   crearToken,
   exigirEmailLibre,
@@ -150,7 +150,7 @@ export async function cambiarEstadoUsuario(
  * plataforma y el reflejo en la base de la firma se actualizan juntos; si el segundo falla, la
  * plataforma vuelve a como estaba.
  */
-export async function editarUsuario(usuarioId: string, firmaContableId: string, input: EditarUsuarioInput, actor: ActorGestion): Promise<void> {
+export async function editarUsuario(usuarioId: string, firmaContableId: string, input: ConAsignaciones<EditarUsuarioInput>, actor: ActorGestion): Promise<void> {
   const { cuenta, membresia, otrasFirmas } = await miembroDeFirma(firmaContableId, usuarioId, actor);
   const email = input.email === undefined ? cuenta.email : normalizarEmail(input.email);
   // El nivel de administrador de un superadmin no se toca desde la firma.
@@ -167,10 +167,14 @@ export async function editarUsuario(usuarioId: string, firmaContableId: string, 
     if (usuarioId === actor.id) throw new Error("No puedes cambiar tu propio nivel de administrador.");
     if (membresia.esAdminFirma && membresia.estado === "Activa" && cuenta.estado === "Activo") await exigirOtroAdministradorActivo(firmaContableId, usuarioId);
   }
-  await validarAsignaciones(firmaContableId, input.empresas);
+  const asignaciones = await validarAsignaciones(firmaContableId, input.empresas);
 
   const antesAsignaciones = await conFirma(firmaContableId, () =>
-    db.select({ empresaId: usuarioEmpresa.empresaId, rol: usuarioEmpresa.rol }).from(usuarioEmpresa).where(eq(usuarioEmpresa.usuarioId, usuarioId)),
+    db
+      .select({ empresaId: usuarioEmpresa.empresaId, perfilId: usuarioEmpresa.perfilId, perfil: perfiles.nombre })
+      .from(usuarioEmpresa)
+      .innerJoin(perfiles, eq(perfiles.id, usuarioEmpresa.perfilId))
+      .where(eq(usuarioEmpresa.usuarioId, usuarioId)),
   );
   const antes = { nombre: cuenta.nombre, email: cuenta.email, esAdminFirma: membresia.esAdminFirma, empresas: antesAsignaciones };
 
@@ -184,8 +188,8 @@ export async function editarUsuario(usuarioId: string, firmaContableId: string, 
       db.transaction(async (tx) => {
         await tx.update(usuarios).set({ nombre: input.nombre, email, updatedAt: new Date() }).where(eq(usuarios.id, usuarioId));
         await tx.delete(usuarioEmpresa).where(eq(usuarioEmpresa.usuarioId, usuarioId));
-        if (input.empresas.length > 0) {
-          await tx.insert(usuarioEmpresa).values(input.empresas.map((a) => ({ usuarioId, empresaId: a.empresaId, rol: a.rol, perfilId: perfilBaseDe(a.rol) })));
+        if (asignaciones.length > 0) {
+          await tx.insert(usuarioEmpresa).values(asignaciones.map((a) => ({ usuarioId, ...a })));
         }
       }),
     );
@@ -198,7 +202,7 @@ export async function editarUsuario(usuarioId: string, firmaContableId: string, 
   }
 
   await auditarUsuario(firmaContableId, actor, {
-    usuarioId, etiqueta: email, accion: "editar", antes, despues: { nombre: input.nombre, email, esAdminFirma, empresas: input.empresas },
+    usuarioId, etiqueta: email, accion: "editar", antes, despues: { nombre: input.nombre, email, esAdminFirma, empresas: asignaciones.map(({ empresaId, perfilId }) => ({ empresaId, perfilId })) },
   });
 }
 

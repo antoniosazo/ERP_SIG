@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Rol } from "./enums";
 
 /**
@@ -164,3 +165,55 @@ export const DESCRIPCION_PERFIL_BASE: Record<Rol, string> = {
   Contador: "Todo, salvo anular documentos, editar la empresa, cerrar el ejercicio y reabrir períodos.",
   Asistente: "Solo consulta las pantallas, sin modificar datos.",
 };
+
+/**
+ * Pantallas que se abren con `ver` pero cargan sus datos con acciones `consultar`: con `ver` solo,
+ * la pantalla quedaría rota, así que van juntos.
+ */
+const VER_CARGA_CON_CONSULTAR: readonly Permiso[] = [
+  "bancos.cartolas.ver",
+  "bancos.formatos.ver",
+  "integraciones.sii.ver",
+  "integraciones.sii-bandeja.ver",
+];
+
+/**
+ * Agrega a un conjunto de permisos los que necesita para funcionar, y descarta lo que no es del
+ * catálogo. Reglas:
+ * - cualquier acción de una función necesita poder verla (`ver`, si la función lo tiene);
+ * - `editar` necesita `crear` donde existen ambos (los formularios de documentos y asientos se
+ *   abren con `crear` y desde ahí se edita);
+ * - las pantallas de `VER_CARGA_CON_CONSULTAR` necesitan `consultar`.
+ * La usan la matriz de perfiles (al marcar) y el servidor (al guardar), así un perfil guardado
+ * siempre es coherente.
+ */
+export function completarPermisos(permisos: readonly string[]): Permiso[] {
+  const resultado = new Set<Permiso>(permisos.filter(esPermiso));
+  let cambio = true;
+  while (cambio) {
+    cambio = false;
+    for (const p of [...resultado]) {
+      const [modulo, funcion, accion] = p.split(".");
+      const base = `${modulo}.${funcion}`;
+      const requeridos: string[] = [];
+      if (accion !== "ver") requeridos.push(`${base}.ver`);
+      if (accion === "editar") requeridos.push(`${base}.crear`);
+      if (VER_CARGA_CON_CONSULTAR.includes(p)) requeridos.push(`${base}.consultar`);
+      for (const r of requeridos) {
+        if (esPermiso(r) && !resultado.has(r)) {
+          resultado.add(r);
+          cambio = true;
+        }
+      }
+    }
+  }
+  return PERMISOS.filter((p) => resultado.has(p));
+}
+
+/** Para guardar un perfil propio. */
+export const perfilSchema = z.object({
+  nombre: z.string().trim().min(1, "Ponle un nombre al perfil").max(60, "Máximo 60 caracteres"),
+  descripcion: z.string().trim().max(200, "Máximo 200 caracteres").optional(),
+  permisos: z.array(z.string()).max(500),
+});
+export type PerfilInput = z.infer<typeof perfilSchema>;

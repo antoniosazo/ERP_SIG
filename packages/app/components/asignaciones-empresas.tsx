@@ -1,29 +1,28 @@
 "use client";
 
-import { ROL } from "@erp/shared";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-export type Rol = (typeof ROL)[number];
-export type Asignacion = { empresaId: string; rol: Rol };
+export type Asignacion = { empresaId: string; perfilId: string };
+export type PerfilOpcion = { id: string; nombre: string; descripcion: string | null; base: string | null };
 type Opcion = { id: string; label: string };
 
-const QUE_PUEDE: Record<Rol, string> = {
-  Administrador: "registra y contabiliza, anula documentos y edita los datos de la empresa",
-  Contador: "registra y contabiliza documentos",
-  Asistente: "solo consulta",
-};
+/** Perfil que se propone al agregar una empresa: el Contador base, o el primero que haya. */
+export const perfilPorDefecto = (perfiles: PerfilOpcion[]) => (perfiles.find((p) => p.base === "Contador") ?? perfiles[0])?.id ?? "";
 
-/** Empresas asignadas a un usuario y su rol en cada una; lo comparten la invitación y la edición. */
+/** Empresas asignadas a un usuario y su perfil en cada una; lo comparten la invitación y la edición. */
 export function AsignacionesEmpresas({
   empresas,
+  perfiles,
   value,
   onChange,
   esAdminFirma,
   error,
 }: {
   empresas: Opcion[];
+  perfiles: PerfilOpcion[];
   value: Asignacion[];
   onChange: (v: Asignacion[]) => void;
   esAdminFirma: boolean;
@@ -31,16 +30,17 @@ export function AsignacionesEmpresas({
 }) {
   const libres = empresas.filter((e) => !value.some((a) => a.empresaId === e.id));
   const cambiar = (i: number, parcial: Partial<Asignacion>) => onChange(value.map((a, j) => (j === i ? { ...a, ...parcial } : a)));
+  const usados = perfiles.filter((p) => value.some((a) => a.perfilId === p.id));
 
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <Label>Empresas asignadas y rol en cada una</Label>
+        <Label>Empresas asignadas y perfil en cada una</Label>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => onChange([...value, { empresaId: libres[0]!.id, rol: "Contador" }])}
+          onClick={() => onChange([...value, { empresaId: libres[0]!.id, perfilId: perfilPorDefecto(perfiles) }])}
           disabled={libres.length === 0}
         >
           Agregar empresa
@@ -76,16 +76,16 @@ export function AsignacionesEmpresas({
               </SelectContent>
             </Select>
           </div>
-          <div className="w-40 space-y-1">
-            <Label className="text-xs text-muted-foreground">Rol</Label>
-            <Select value={a.rol} onValueChange={(v) => cambiar(i, { rol: v as Rol })}>
+          <div className="w-44 space-y-1">
+            <Label className="text-xs text-muted-foreground">Perfil</Label>
+            <Select value={a.perfilId} onValueChange={(v) => cambiar(i, { perfilId: v })}>
               <SelectTrigger className="w-full">
-                <SelectValue />
+                <SelectValue placeholder="Elige un perfil" />
               </SelectTrigger>
               <SelectContent>
-                {ROL.map((r) => (
-                  <SelectItem key={r} value={r}>
-                    {r}
+                {perfiles.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.nombre}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -97,13 +97,22 @@ export function AsignacionesEmpresas({
         </div>
       ))}
 
-      <ul className="space-y-0.5 text-xs text-muted-foreground">
-        {ROL.map((r) => (
-          <li key={r}>
-            <span className="font-medium text-foreground">{r}:</span> {QUE_PUEDE[r]}.
-          </li>
-        ))}
-      </ul>
+      {usados.length > 0 && (
+        <ul className="space-y-0.5 text-xs text-muted-foreground">
+          {usados.map((p) => (
+            <li key={p.id}>
+              <span className="font-medium text-foreground">{p.nombre}:</span> {p.descripcion || "perfil propio de la firma"}.
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Qué incluye cada perfil, y cómo crear uno a medida, en{" "}
+        <Link href="/admin/perfiles" className="underline underline-offset-2">
+          Perfiles
+        </Link>
+        .
+      </p>
       {error && <p className="text-sm text-destructive">{error}</p>}
     </div>
   );
