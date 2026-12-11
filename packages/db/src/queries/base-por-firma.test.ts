@@ -112,7 +112,7 @@ describe("base por firma", { skip: !disponible && "sin Postgres local configurad
   test("el login trae los roles desde la base de la firma del usuario", async () => {
     const u = await m.verificarCredenciales(`contador-a-${sufijo}@test.local`, "clave-de-prueba");
     assert.deepEqual(u?.firmas.map((f) => f.id), [firmaA]);
-    assert.deepEqual(u?.empresasPorFirma[firmaA], [{ empresaId: empresaA, rol: "Contador" }]);
+    assert.deepEqual(u?.empresasPorFirma[firmaA]?.map(({ empresaId, rol }) => ({ empresaId, rol })), [{ empresaId: empresaA, rol: "Contador" }]);
     assert.equal(await m.verificarCredenciales(`contador-a-${sufijo}@test.local`, "otra"), null);
   });
 
@@ -178,7 +178,7 @@ describe("base por firma", { skip: !disponible && "sin Postgres local configurad
     const [cuenta] = await m.dbPlataforma.select().from(m.plataforma.usuarios).where(eq(m.plataforma.usuarios.email, `contador-a-${sufijo}@test.local`));
     const vigente = await m.sesionVigente(cuenta!.id);
     assert.deepEqual(vigente?.firmas.map((f) => f.id), [firmaA]);
-    assert.deepEqual(vigente?.empresasPorFirma[firmaA], [{ empresaId: empresaA, rol: "Contador" }]);
+    assert.deepEqual(vigente?.empresasPorFirma[firmaA]?.map(({ empresaId, rol }) => ({ empresaId, rol })), [{ empresaId: empresaA, rol: "Contador" }]);
     assert.equal(await m.sesionVigente("00000000-0000-4000-8000-000000000000"), null);
     const { firmasContables } = m.plataforma;
     await m.dbPlataforma.update(firmasContables).set({ estado: "Suspendida" }).where(eq(firmasContables.id, firmaA));

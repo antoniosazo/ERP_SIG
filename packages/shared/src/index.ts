@@ -34,3 +34,4 @@ export * from "./schemas/auth";
 export * from "./schemas/activo-fijo";
 
 export * from "./consulta-plan-cuentas";
+export * from "./permisos";

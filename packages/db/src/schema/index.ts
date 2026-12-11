@@ -39,6 +39,7 @@ export * from "./sii-credenciales";
 export * from "./sii-dtes-pendientes";
 export * from "./sii-importaciones";
 export * from "./usuarios";
+export * from "./perfiles";
 export * from "./usuario-empresa";
 export * from "./bitacora-auditoria";
 export * from "./preferencias-formulario";

@@ -3,6 +3,7 @@ import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { conFirma, db, dbPlataforma } from "../client";
 import { membresias, tokensAcceso, usuarios as cuentas } from "../plataforma/schema";
 import { bitacoraAuditoria, usuarioEmpresa, usuarios } from "../schema";
+import { perfilBaseDe } from "./perfiles";
 import {
   type ActorGestion,
   auditarUsuario,
@@ -184,7 +185,7 @@ export async function editarUsuario(usuarioId: string, firmaContableId: string, 
         await tx.update(usuarios).set({ nombre: input.nombre, email, updatedAt: new Date() }).where(eq(usuarios.id, usuarioId));
         await tx.delete(usuarioEmpresa).where(eq(usuarioEmpresa.usuarioId, usuarioId));
         if (input.empresas.length > 0) {
-          await tx.insert(usuarioEmpresa).values(input.empresas.map((a) => ({ usuarioId, empresaId: a.empresaId, rol: a.rol })));
+          await tx.insert(usuarioEmpresa).values(input.empresas.map((a) => ({ usuarioId, empresaId: a.empresaId, rol: a.rol, perfilId: perfilBaseDe(a.rol) })));
         }
       }),
     );

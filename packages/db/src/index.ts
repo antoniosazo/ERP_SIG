@@ -36,6 +36,7 @@ export * from "./queries/categorias-contables";
 export * from "./queries/terceros";
 export * from "./queries/periodos";
 export * from "./queries/catalogos";
+export * from "./queries/perfiles";
 export * from "./queries/usuarios";
 export * from "./queries/usuarios-gestion";
 export * from "./queries/preferencias-formulario";

@@ -198,6 +198,26 @@ describe("gestión de usuarios", { skip: !disponible && "sin Postgres local conf
     assert.ok(edicion, "la edición queda en la bitácora con el antes y el después");
   });
 
+  test("cada asignación guarda el perfil base de su rol, y sus permisos son los de ese rol", async () => {
+    const r = await invitar(correo("perfil"));
+    const perfilDe = () =>
+      m.conFirma(firma, () =>
+        m.db
+          .select({ rol: m.usuarioEmpresa.rol, base: m.perfiles.base })
+          .from(m.usuarioEmpresa)
+          .innerJoin(m.perfiles, eq(m.perfiles.id, m.usuarioEmpresa.perfilId))
+          .where(eq(m.usuarioEmpresa.usuarioId, r.usuarioId)),
+      );
+    assert.deepEqual(await perfilDe(), [{ rol: "Contador", base: "Contador" }]);
+    const contador = await m.conFirma(firma, () => m.permisosEnEmpresa(r.usuarioId, empresa));
+    assert.ok(contador.has("ventas.documentos.crear") && !contador.has("ventas.documentos.anular"));
+
+    await m.editarUsuario(r.usuarioId, firma, { nombre: "Persona", esAdminFirma: false, empresas: [{ empresaId: empresa, rol: "Asistente" }] }, admin);
+    assert.deepEqual(await perfilDe(), [{ rol: "Asistente", base: "Asistente" }]);
+    const asistente = await m.conFirma(firma, () => m.permisosEnEmpresa(r.usuarioId, empresa));
+    assert.ok(asistente.has("ventas.documentos.ver") && !asistente.has("ventas.documentos.crear"));
+  });
+
   test("editar valida: empresas repetidas o ajenas, email solo si está invitado y nivel de admin", async () => {
     const r = await invitar(correo("edit2"));
     const base = { nombre: "N", esAdminFirma: false };
@@ -235,8 +255,8 @@ describe("gestión de usuarios", { skip: !disponible && "sin Postgres local conf
 
     const sesion = await m.verificarCredenciales(p.email, "clave-persona-1");
     assert.deepEqual(sesion?.firmas.map((f) => f.id).sort(), [firma, otraFirma].sort());
-    assert.deepEqual(sesion?.empresasPorFirma[firma], [{ empresaId: empresa, rol: "Contador" }]);
-    assert.deepEqual(sesion?.empresasPorFirma[otraFirma], [{ empresaId: empresaAjena, rol: "Asistente" }]);
+    assert.deepEqual(sesion?.empresasPorFirma[firma]?.map(({ empresaId, rol }) => ({ empresaId, rol })), [{ empresaId: empresa, rol: "Contador" }]);
+    assert.deepEqual(sesion?.empresasPorFirma[otraFirma]?.map(({ empresaId, rol }) => ({ empresaId, rol })), [{ empresaId: empresaAjena, rol: "Asistente" }]);
     // Cada firma ve solo lo suyo: nunca los roles de la otra.
     assert.equal((await m.listarUsuariosDeFirma(otraFirma)).find((u) => u.id === p.id)!.asignaciones.length, 1);
     assert.equal((await m.listarUsuariosDeFirma(firma)).find((u) => u.id === p.id)!.otrasFirmas, 1);
@@ -270,7 +290,7 @@ describe("gestión de usuarios", { skip: !disponible && "sin Postgres local conf
     // Lo que es de la firma sí se edita: sus roles y su nivel aquí no tocan a las otras firmas.
     await m.editarUsuario(p.id, firma, { nombre: p.nombre === "compartida" ? "Persona" : p.nombre, esAdminFirma: false, empresas: [{ empresaId: empresa, rol: "Administrador" }] }, admin);
     const sesion = await m.verificarCredenciales(p.email, "clave-persona-1");
-    assert.deepEqual(sesion?.empresasPorFirma[firma], [{ empresaId: empresa, rol: "Administrador" }]);
+    assert.deepEqual(sesion?.empresasPorFirma[firma]?.map(({ empresaId, rol }) => ({ empresaId, rol })), [{ empresaId: empresa, rol: "Administrador" }]);
     assert.equal(sesion?.empresasPorFirma[otraFirma]?.[0]?.rol, "Asistente");
     // Un superadmin sí puede generar el reseteo.
     assert.match(await m.generarTokenReset(p.id, firma, superadmin), /^[0-9a-f]{64}$/);

@@ -6,6 +6,7 @@ import { conFirma, db, dbPlataforma } from "../client";
 import { firmasContables, membresias, tokensAcceso, usuarios as cuentas } from "../plataforma/schema";
 import { empresas, usuarioEmpresa, usuarios } from "../schema";
 import { type AuditoriaCtx, registrarAuditoria } from "./auditoria";
+import { perfilBaseDe } from "./perfiles";
 
 const SALT_ROUNDS = 12;
 export const INVITACION_VIGENCIA_HORAS = 24 * 7;
@@ -93,7 +94,7 @@ async function registrarEnFirma(
       await tx.insert(usuarios).values(usuario).onConflictDoNothing({ target: usuarios.id });
       await tx.delete(usuarioEmpresa).where(eq(usuarioEmpresa.usuarioId, usuario.id));
       if (asignaciones.length > 0) {
-        await tx.insert(usuarioEmpresa).values(asignaciones.map((a) => ({ usuarioId: usuario.id, empresaId: a.empresaId, rol: a.rol })));
+        await tx.insert(usuarioEmpresa).values(asignaciones.map((a) => ({ usuarioId: usuario.id, empresaId: a.empresaId, rol: a.rol, perfilId: perfilBaseDe(a.rol) })));
       }
     }),
   );
