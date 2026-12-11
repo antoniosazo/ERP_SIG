@@ -1,0 +1,2 @@
+ALTER TABLE "usuario_empresa" ADD COLUMN "permisos_extra" text[] DEFAULT '{}'::text[] NOT NULL;--> statement-breakpoint
+ALTER TABLE "usuario_empresa" ADD COLUMN "permisos_quitados" text[] DEFAULT '{}'::text[] NOT NULL;

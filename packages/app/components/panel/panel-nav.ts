@@ -44,6 +44,7 @@ export const GRUPOS: Grupo[] = [
           { href: "/configuracion/empresa", label: "Detalles de la empresa", icon: Building2Icon },
           { href: "/configuracion/visualizacion", label: "Visualización", icon: Settings2Icon },
           { href: "/configuracion/periodos", label: "Períodos contables", icon: CalendarDaysIcon },
+          { href: "/configuracion/usuarios", label: "Usuarios", icon: UsersIcon },
           { href: "/configuracion/auditoria", label: "Auditoría", icon: HistoryIcon },
         ],
       },

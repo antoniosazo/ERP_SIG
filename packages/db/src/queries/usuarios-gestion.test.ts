@@ -209,12 +209,12 @@ describe("gestión de usuarios", { skip: !disponible && "sin Postgres local conf
           .where(eq(m.usuarioEmpresa.usuarioId, r.usuarioId)),
       );
     assert.deepEqual(await perfilDe(), [{ rol: "Contador", base: "Contador" }]);
-    const contador = await m.conFirma(firma, () => m.permisosEnEmpresa(r.usuarioId, empresa));
+    const contador = await m.conFirma(firma, async () => (await m.permisosEnEmpresa(r.usuarioId, empresa))!);
     assert.ok(contador.has("ventas.documentos.crear") && !contador.has("ventas.documentos.anular"));
 
     await m.editarUsuario(r.usuarioId, firma, { nombre: "Persona", esAdminFirma: false, empresas: [{ empresaId: empresa, rol: "Asistente" }] }, admin);
     assert.deepEqual(await perfilDe(), [{ rol: "Asistente", base: "Asistente" }]);
-    const asistente = await m.conFirma(firma, () => m.permisosEnEmpresa(r.usuarioId, empresa));
+    const asistente = await m.conFirma(firma, async () => (await m.permisosEnEmpresa(r.usuarioId, empresa))!);
     assert.ok(asistente.has("ventas.documentos.ver") && !asistente.has("ventas.documentos.crear"));
   });
 
@@ -228,7 +228,7 @@ describe("gestión de usuarios", { skip: !disponible && "sin Postgres local conf
     await assert.rejects(() => enFirma(() => m.crearPerfil({ nombre: ` facturador ${sufijo} `.toUpperCase().trim(), permisos: [] }, ctx)), /Ya existe un perfil con ese nombre/);
 
     const r = await invitar(correo("facturador"), { empresas: [{ empresaId: empresa, perfilId: id }] });
-    const permisos = () => enFirma(() => m.permisosEnEmpresa(r.usuarioId, empresa));
+    const permisos = () => enFirma(async () => (await m.permisosEnEmpresa(r.usuarioId, empresa))!);
     assert.ok((await permisos()).has("ventas.documentos.crear"));
     assert.ok(!(await permisos()).has("compras.documentos.ver"));
     const [fila] = await enFirma(() => m.db.select().from(m.usuarioEmpresa).where(eq(m.usuarioEmpresa.usuarioId, r.usuarioId)));
@@ -246,6 +246,41 @@ describe("gestión de usuarios", { skip: !disponible && "sin Postgres local conf
     await m.editarUsuario(r.usuarioId, firma, { nombre: "Persona", esAdminFirma: false, empresas: [{ empresaId: empresa, rol: "Contador" }] }, admin);
     await enFirma(() => m.eliminarPerfil(id, ctx));
     assert.ok(!(await enFirma(() => m.listarPerfiles())).some((p) => p.id === id));
+  });
+
+  test("excepciones por empresa: suman y quitan sobre el perfil, sobreviven a editar desde la firma con el mismo perfil (no al cambiarlo) y quitar el acceso rige al instante", async () => {
+    const ctx = { usuarioId: admin.id, usuarioNombre: admin.nombre };
+    const enFirma = <T,>(fn: () => Promise<T>) => m.conFirma(firma, fn);
+    const r = await invitar(correo("excepciones"));
+    const contador = (await enFirma(() => m.listarPerfiles())).find((p) => p.base === "Contador")!;
+    await enFirma(() =>
+      m.guardarAccesoEnEmpresa(empresa, r.usuarioId, { perfilId: contador.id, base: "Contador", extra: ["ventas.documentos.anular"], quitados: ["ventas.documentos.crear"] }, ctx, "x"),
+    );
+    const permisos = () => enFirma(() => m.permisosEnEmpresa(r.usuarioId, empresa));
+    const p1 = (await permisos())!;
+    assert.ok(p1.has("ventas.documentos.anular"), "lo dado aparte se suma");
+    assert.ok(!p1.has("ventas.documentos.crear") && !p1.has("ventas.documentos.editar"), "quitar crear se lleva lo que depende de él");
+    assert.ok(p1.has("ventas.documentos.ver"));
+
+    const fila = (await enFirma(() => m.listarAccesosDeEmpresa(firma, empresa))).find((x) => x.usuarioId === r.usuarioId)!;
+    assert.equal(fila.perfil, "Contador");
+    assert.deepEqual(fila.extra, ["ventas.documentos.anular"]);
+    assert.ok(!(await enFirma(() => m.listarAccesosDeEmpresa(firma, empresa))).some((x) => x.usuarioId === admin.id), "solo quien tiene fila en la empresa");
+
+    await m.editarUsuario(r.usuarioId, firma, { nombre: "Otro Nombre", esAdminFirma: false, empresas: [{ empresaId: empresa, rol: "Contador" }] }, admin);
+    const p2 = (await permisos())!;
+    assert.ok(p2.has("ventas.documentos.anular") && !p2.has("ventas.documentos.crear"), "editar desde la firma no borra las excepciones");
+
+    await m.editarUsuario(r.usuarioId, firma, { nombre: "Otro Nombre", esAdminFirma: false, empresas: [{ empresaId: empresa, rol: "Asistente" }] }, admin);
+    const p3 = (await permisos())!;
+    assert.ok(!p3.has("ventas.documentos.anular"), "al cambiar el perfil desde la firma, las excepciones se descartan");
+    const [sinExcepciones] = await enFirma(() => m.db.select().from(m.usuarioEmpresa).where(eq(m.usuarioEmpresa.usuarioId, r.usuarioId)));
+    assert.deepEqual([sinExcepciones!.permisosExtra, sinExcepciones!.permisosQuitados], [[], []]);
+
+    await enFirma(() => m.quitarAccesoDeEmpresa(empresa, r.usuarioId, ctx, "x"));
+    assert.equal(await permisos(), null, "sin fila no hay acceso");
+    const bitacora = await enFirma(() => m.db.select().from(m.bitacoraAuditoria).where(eq(m.bitacoraAuditoria.tablaAfectada, "usuario_empresa")));
+    assert.ok(bitacora.some((b) => b.accion === "eliminar" && b.registroId === r.usuarioId), "queda en la auditoría");
   });
 
   test("editar valida: empresas repetidas o ajenas, email solo si está invitado y nivel de admin", async () => {

@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { PERMISOS, PERMISOS_PERFIL_BASE, PERMISOS_SOLO_ADMINISTRADOR, completarPermisos, esPermiso } from "@erp/shared";
+import {
+  PERMISOS,
+  PERMISOS_PERFIL_BASE,
+  PERMISOS_SOLO_ADMINISTRADOR,
+  PERMISOS_SOLO_PERFIL_PROPIO,
+  completarPermisos,
+  esPermiso,
+  excepcionesPara,
+  permisosEfectivos,
+} from "@erp/shared";
 import { PERMISO_DE_ACCION } from "./permisos-acciones";
 
 const DIR_ACCIONES = path.join(import.meta.dirname, "actions");
@@ -70,7 +79,27 @@ test("el catálogo no repite permisos y todo permiso mapeado existe", () => {
 test("el Asistente solo mira: ningún permiso de escritura ni la auditoría", () => {
   for (const p of PERMISOS_PERFIL_BASE.Asistente) assert.ok(p.endsWith(".ver"), p);
   assert.ok(!PERMISOS_PERFIL_BASE.Asistente.includes("config.auditoria.ver"));
-  assert.equal(PERMISOS_PERFIL_BASE.Administrador.length, PERMISOS.length);
+  assert.equal(PERMISOS_PERFIL_BASE.Administrador.length, PERMISOS.length - PERMISOS_SOLO_PERFIL_PROPIO.length);
+});
+
+test("los permisos nuevos (gestionar usuarios de la empresa) no los trae ningún perfil base", () => {
+  for (const p of PERMISOS_SOLO_PERFIL_PROPIO) {
+    assert.ok(esPermiso(p), p);
+    for (const rol of ["Administrador", "Contador", "Asistente"] as const) assert.ok(!PERMISOS_PERFIL_BASE[rol].includes(p), `${rol}: ${p}`);
+  }
+});
+
+test("las excepciones agregan con lo que necesitan y quitan con lo que depende", () => {
+  const perfil = completarPermisos(["ventas.documentos.crear"]);
+  // Dar anular arrastra lo que necesita; quitar ver se lleva crear.
+  assert.deepEqual(permisosEfectivos(perfil, ["ventas.documentos.anular"], []), ["ventas.documentos.ver", "ventas.documentos.crear", "ventas.documentos.anular"]);
+  assert.deepEqual(permisosEfectivos(perfil, [], ["ventas.documentos.ver"]), []);
+  // Solo se guardan las diferencias con el perfil, y aplicarlas reproduce lo pedido.
+  const deseados = ["ventas.documentos.ver", "compras.documentos.ver"];
+  const { extra, quitados } = excepcionesPara(perfil, deseados);
+  assert.deepEqual(extra, ["compras.documentos.ver"]);
+  assert.deepEqual(quitados, ["ventas.documentos.crear"]);
+  assert.deepEqual(permisosEfectivos(perfil, extra, quitados), ["ventas.documentos.ver", "compras.documentos.ver"]);
 });
 
 test("un perfil propio se completa con lo que necesita para funcionar", () => {

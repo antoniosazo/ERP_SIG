@@ -39,6 +39,7 @@ export * from "./queries/catalogos";
 export * from "./queries/perfiles";
 export * from "./queries/usuarios";
 export * from "./queries/usuarios-gestion";
+export * from "./queries/usuarios-empresa";
 export * from "./queries/preferencias-formulario";
 export * from "./queries/activos-fijos-clases";
 export * from "./queries/activos-fijos";

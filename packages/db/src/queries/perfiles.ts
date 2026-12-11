@@ -1,21 +1,28 @@
-import { completarPermisos, PERMISOS_PERFIL_BASE, type PerfilInput, type Permiso, type Rol } from "@erp/shared";
+import { completarPermisos, permisosEfectivos, PERMISOS_PERFIL_BASE, type PerfilInput, type Permiso, type Rol } from "@erp/shared";
 import { and, count, eq, sql } from "drizzle-orm";
 import { db } from "../client";
 import { perfiles, usuarioEmpresa } from "../schema";
 import { type AuditoriaCtx, registrarAuditoria } from "./auditoria";
 
 /**
- * Permisos de un usuario en una empresa de la firma: los de su perfil allí. Vacío si no tiene la
- * empresa asignada. Se consulta en cada petición (no viaja en la sesión), así un cambio de perfil
- * rige de inmediato. El Administrador de la firma no pasa por aquí: tiene todos los permisos.
+ * Permisos de un usuario en una empresa de la firma: los de su perfil allí, con sus excepciones.
+ * `null` si no tiene la empresa asignada (distinto de un perfil sin permisos). Se consulta en cada
+ * petición (no viaja en la sesión), así un cambio rige de inmediato. El Administrador de la firma no
+ * pasa por aquí: tiene todos los permisos.
  */
-export async function permisosEnEmpresa(usuarioId: string, empresaId: string): Promise<ReadonlySet<Permiso>> {
+export async function permisosEnEmpresa(usuarioId: string, empresaId: string): Promise<ReadonlySet<Permiso> | null> {
   const [fila] = await db
-    .select({ base: perfiles.base, permisos: perfiles.permisos })
+    .select({
+      base: perfiles.base,
+      permisos: perfiles.permisos,
+      extra: usuarioEmpresa.permisosExtra,
+      quitados: usuarioEmpresa.permisosQuitados,
+    })
     .from(usuarioEmpresa)
     .innerJoin(perfiles, eq(perfiles.id, usuarioEmpresa.perfilId))
     .where(and(eq(usuarioEmpresa.usuarioId, usuarioId), eq(usuarioEmpresa.empresaId, empresaId)));
-  return new Set(fila ? permisosDePerfil(fila) : []);
+  if (!fila) return null;
+  return new Set(permisosEfectivos(permisosDePerfil(fila), fila.extra, fila.quitados));
 }
 
 /** Permisos efectivos de un perfil. Un perfil base usa los del código; uno propio, los guardados que sigan en el catálogo. */

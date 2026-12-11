@@ -116,6 +116,7 @@ export const CATALOGO_PERMISOS = [
       { clave: "monedas", nombre: "Monedas y tipos de cambio", acciones: ["ver", "editar"] },
       { clave: "impuestos", nombre: "Impuestos", acciones: ["ver", "editar"] },
       { clave: "auditoria", nombre: "Auditoría", acciones: ["ver"] },
+      { clave: "usuarios", nombre: "Usuarios de la empresa (invitar y dar acceso)", acciones: ["gestionar"] },
     ],
   },
 ] as const satisfies readonly ModuloCatalogo[];
@@ -147,6 +148,12 @@ export const PERMISOS_SOLO_ADMINISTRADOR: readonly Permiso[] = [
 ];
 
 /**
+ * Permisos que ningún perfil base trae: no existían como roles, así que darlos es una decisión
+ * explícita (se marcan en un perfil propio). El Administrador de la firma igual los tiene.
+ */
+export const PERMISOS_SOLO_PERFIL_PROPIO: readonly Permiso[] = ["config.usuarios.gestionar"];
+
+/**
  * Perfiles base: los tres roles de siempre convertidos en perfiles, con exactamente el acceso que
  * daban. Sus permisos salen de aquí (no de la base), así cada permiso nuevo del catálogo les llega
  * solo; para ajustarlos se copia el perfil base y se edita la copia.
@@ -154,10 +161,11 @@ export const PERMISOS_SOLO_ADMINISTRADOR: readonly Permiso[] = [
  * - Contador: todo salvo lo reservado al Administrador.
  * - Asistente: solo mirar las pantallas; la auditoría tampoco la veía.
  */
+const PERMISOS_DE_ROLES = PERMISOS.filter((p) => !PERMISOS_SOLO_PERFIL_PROPIO.includes(p));
 export const PERMISOS_PERFIL_BASE: Record<Rol, readonly Permiso[]> = {
-  Administrador: PERMISOS,
-  Contador: PERMISOS.filter((p) => !PERMISOS_SOLO_ADMINISTRADOR.includes(p)),
-  Asistente: PERMISOS.filter((p) => p.endsWith(".ver") && p !== "config.auditoria.ver"),
+  Administrador: PERMISOS_DE_ROLES,
+  Contador: PERMISOS_DE_ROLES.filter((p) => !PERMISOS_SOLO_ADMINISTRADOR.includes(p)),
+  Asistente: PERMISOS_DE_ROLES.filter((p) => p.endsWith(".ver") && p !== "config.auditoria.ver"),
 };
 
 export const DESCRIPCION_PERFIL_BASE: Record<Rol, string> = {
@@ -210,6 +218,38 @@ export function completarPermisos(permisos: readonly string[]): Permiso[] {
   return PERMISOS.filter((p) => resultado.has(p));
 }
 
+/**
+ * Quita permisos junto con lo que depende de ellos (quitar `ver` quita las demás acciones de esa
+ * función, porque sin ver no se usan).
+ */
+export function quitarConDependientes(permisos: readonly Permiso[], quitar: readonly string[]): Permiso[] {
+  const fuera = new Set(quitar);
+  return permisos.filter((p) => !fuera.has(p) && !completarPermisos([p]).some((r) => fuera.has(r)));
+}
+
+/**
+ * Permisos efectivos de una persona en una empresa: los de su perfil, más los que se le dieron
+ * aparte (con lo que necesitan), menos los que se le quitaron (con lo que depende de ellos).
+ * Es la única regla: la usan los controles del servidor, el menú y las pantallas de usuarios.
+ */
+export function permisosEfectivos(delPerfil: readonly Permiso[], extra: readonly string[], quitados: readonly string[]): Permiso[] {
+  return quitarConDependientes(completarPermisos([...delPerfil, ...extra]), quitados);
+}
+
+/**
+ * Excepciones que hay que guardar para que una persona quede con `deseados` sobre su perfil: lo que
+ * agrega y lo que quita respecto de él. Así se guardan solo las diferencias.
+ */
+export function excepcionesPara(delPerfil: readonly Permiso[], deseados: readonly string[]): { extra: Permiso[]; quitados: Permiso[] } {
+  const objetivo = completarPermisos(deseados);
+  const enObjetivo = new Set(objetivo);
+  const enPerfil = new Set(delPerfil);
+  return { extra: objetivo.filter((p) => !enPerfil.has(p)), quitados: delPerfil.filter((p) => !enObjetivo.has(p)) };
+}
+
+/** Lo de `a` que no está en `b` (vacío si `a` está contenido en `b`). */
+export const permisosFaltantes = (a: Iterable<string>, b: ReadonlySet<string>) => [...a].filter((p) => !b.has(p));
+
 /** Para guardar un perfil propio. */
 export const perfilSchema = z.object({
   nombre: z.string().trim().min(1, "Ponle un nombre al perfil").max(60, "Máximo 60 caracteres"),
@@ -217,3 +257,20 @@ export const perfilSchema = z.object({
   permisos: z.array(z.string()).max(500),
 });
 export type PerfilInput = z.infer<typeof perfilSchema>;
+
+/**
+ * Acceso de una persona en una empresa, desde la pantalla de usuarios de la empresa: su perfil y,
+ * si se ajustó, los permisos que debe terminar teniendo (el servidor calcula las excepciones).
+ */
+export const accesoEmpresaSchema = z.object({
+  perfilId: z.uuid("Elige un perfil"),
+  permisos: z.array(z.string()).max(500).optional(),
+});
+export type AccesoEmpresaInput = z.infer<typeof accesoEmpresaSchema>;
+
+/** Invitar o sumar a una persona a una empresa desde la propia empresa (nunca como admin de firma). */
+export const invitarEnEmpresaSchema = accesoEmpresaSchema.extend({
+  nombre: z.string().trim().min(1, "Nombre requerido").max(200),
+  email: z.string().trim().toLowerCase().min(1, "Ingresa el email").pipe(z.email("Email inválido")),
+});
+export type InvitarEnEmpresaInput = z.infer<typeof invitarEnEmpresaSchema>;

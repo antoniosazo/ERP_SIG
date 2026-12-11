@@ -187,9 +187,20 @@ export async function editarUsuario(usuarioId: string, firmaContableId: string, 
     await conFirma(firmaContableId, () =>
       db.transaction(async (tx) => {
         await tx.update(usuarios).set({ nombre: input.nombre, email, updatedAt: new Date() }).where(eq(usuarios.id, usuarioId));
+        // Las excepciones de una empresa se conservan si sigue con el mismo perfil (este formulario no
+        // las muestra); al cambiarle el perfil se descartan, para que el perfil nuevo rija tal cual.
+        const previas = await tx
+          .select({ empresaId: usuarioEmpresa.empresaId, perfilId: usuarioEmpresa.perfilId, extra: usuarioEmpresa.permisosExtra, quitados: usuarioEmpresa.permisosQuitados })
+          .from(usuarioEmpresa)
+          .where(eq(usuarioEmpresa.usuarioId, usuarioId));
         await tx.delete(usuarioEmpresa).where(eq(usuarioEmpresa.usuarioId, usuarioId));
         if (asignaciones.length > 0) {
-          await tx.insert(usuarioEmpresa).values(asignaciones.map((a) => ({ usuarioId, ...a })));
+          await tx.insert(usuarioEmpresa).values(
+            asignaciones.map((a) => {
+              const previa = previas.find((p) => p.empresaId === a.empresaId && p.perfilId === a.perfilId);
+              return { usuarioId, ...a, permisosExtra: previa?.extra ?? [], permisosQuitados: previa?.quitados ?? [] };
+            }),
+          );
         }
       }),
     );

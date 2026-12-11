@@ -10,6 +10,7 @@ const RUTAS: readonly (readonly [string, Permiso])[] = [
   ["/configuracion/empresa", "config.empresa.ver"],
   ["/configuracion/visualizacion", "config.empresa.ver"],
   ["/configuracion/auditoria", "config.auditoria.ver"],
+  ["/configuracion/usuarios", "config.usuarios.gestionar"],
   ["/configuracion/monedas", "config.monedas.ver"],
   ["/configuracion/tipos-cambio", "config.monedas.ver"],
   ["/configuracion/impuestos", "config.impuestos.ver"],

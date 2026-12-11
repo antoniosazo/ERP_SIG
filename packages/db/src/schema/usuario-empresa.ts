@@ -1,4 +1,5 @@
-import { pgTable, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { idColumn, timestampsColumns } from "./columns.helpers";
 import { rolEnum } from "./enums";
 import { empresas } from "./empresas";
@@ -25,6 +26,12 @@ export const usuarioEmpresa = pgTable(
      * vacío con un perfil propio. Los controles usan el perfil.
      */
     rol: rolEnum("rol"),
+    /**
+     * Excepciones a su perfil en esta empresa: permisos que se le dan aparte y que se le quitan.
+     * Se guardan solo las diferencias; lo efectivo lo calcula `permisosEfectivos` (@erp/shared).
+     */
+    permisosExtra: text("permisos_extra").array().notNull().default(sql`'{}'::text[]`),
+    permisosQuitados: text("permisos_quitados").array().notNull().default(sql`'{}'::text[]`),
     ...timestampsColumns,
   },
   (t) => [uniqueIndex("usuario_empresa_usuario_empresa_unique").on(t.usuarioId, t.empresaId)],

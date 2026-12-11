@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ACCIONES_PERMISO, CATALOGO_PERMISOS, completarPermisos, type Permiso } from "@erp/shared";
+import type { Permiso } from "@erp/shared";
 import { crearPerfilAction, editarPerfilAction, eliminarPerfilAction } from "@/lib/actions/perfiles";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { MatrizPermisos } from "@/components/matriz-permisos";
 
 export type PerfilFila = {
   id: string;
@@ -24,71 +25,6 @@ export type PerfilFila = {
 
 /** Qué se edita: un perfil propio existente, uno nuevo (quizá copia de otro) o uno base para mirar. */
 type Edicion = { modo: "editar" | "crear" | "ver"; id?: string; nombre: string; descripcion: string; permisos: Permiso[] };
-
-/**
- * Quita un permiso y lo que dependa de él (p. ej. quitar `ver` quita las demás acciones de esa
- * función, porque sin ver no se usan).
- */
-function quitarPermiso(actuales: readonly Permiso[], permiso: Permiso): Permiso[] {
-  return actuales.filter((p) => p !== permiso && !completarPermisos([p]).includes(permiso));
-}
-
-/** Matriz de permisos por módulo y función: cada fila es una función y sus acciones son casillas. */
-function MatrizPermisos({ permisos, onChange, soloLectura }: { permisos: Permiso[]; onChange: (p: Permiso[]) => void; soloLectura: boolean }) {
-  const marcados = useMemo(() => new Set(permisos), [permisos]);
-  const alternar = (p: Permiso, marcar: boolean) => onChange(marcar ? completarPermisos([...permisos, p]) : quitarPermiso(permisos, p));
-
-  return (
-    <div className="space-y-4">
-      {CATALOGO_PERMISOS.map((modulo) => {
-        const delModulo = modulo.funciones.flatMap((f) => f.acciones.map((a) => `${modulo.clave}.${f.clave}.${a}` as Permiso));
-        const todos = delModulo.every((p) => marcados.has(p));
-        const ninguno = !delModulo.some((p) => marcados.has(p));
-        return (
-          <section key={modulo.clave} className="rounded-lg border border-border">
-            <header className="flex items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-2">
-              <h3 className="text-sm font-semibold">{modulo.nombre}</h3>
-              {!soloLectura && (
-                <div className="flex gap-1">
-                  <Button type="button" variant="ghost" size="sm" disabled={todos} onClick={() => onChange(completarPermisos([...permisos, ...delModulo]))}>
-                    Todo
-                  </Button>
-                  <Button type="button" variant="ghost" size="sm" disabled={ninguno} onClick={() => onChange(permisos.filter((p) => !delModulo.includes(p)))}>
-                    Nada
-                  </Button>
-                </div>
-              )}
-            </header>
-            <ul className="divide-y divide-border">
-              {modulo.funciones.map((funcion) => (
-                <li key={funcion.clave} className="flex flex-col gap-2 px-3 py-2 sm:flex-row sm:items-center">
-                  <span className="text-sm sm:w-64 sm:shrink-0">{funcion.nombre}</span>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1">
-                    {funcion.acciones.map((accion) => {
-                      const permiso = `${modulo.clave}.${funcion.clave}.${accion}` as Permiso;
-                      return (
-                        <label key={accion} className="flex items-center gap-1.5 text-sm">
-                          <input
-                            type="checkbox"
-                            className="size-4 accent-primary"
-                            checked={marcados.has(permiso)}
-                            disabled={soloLectura}
-                            onChange={(e) => alternar(permiso, e.target.checked)}
-                          />
-                          {ACCIONES_PERMISO[accion]}
-                        </label>
-                      );
-                    })}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-        );
-      })}
-    </div>
-  );
-}
 
 function EditorPerfil({ edicion, onCerrar }: { edicion: Edicion; onCerrar: () => void }) {
   const router = useRouter();

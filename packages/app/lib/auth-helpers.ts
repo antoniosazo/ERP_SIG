@@ -56,10 +56,11 @@ const TODOS_LOS_PERMISOS: ReadonlySet<Permiso> = new Set(PERMISOS);
 
 /**
  * Permisos de la sesión en una empresa. El Administrador de la firma (y el superadmin dentro de
- * ella) tiene todos; el resto, los de su perfil en esa empresa, leídos de la base en cada petición
- * para que un cambio de perfil rija de inmediato. Memorizado por petición.
+ * ella) tiene todos; el resto, los de su perfil y excepciones en esa empresa, leídos de la base en
+ * cada petición para que un cambio rija de inmediato. `null`: ya no tiene la empresa asignada.
+ * Memorizado por petición.
  */
-const permisosDeSesion = cache(async (usuarioId: string, esAdminFirma: boolean, empresaId: string): Promise<ReadonlySet<Permiso>> =>
+const permisosDeSesion = cache(async (usuarioId: string, esAdminFirma: boolean, empresaId: string): Promise<ReadonlySet<Permiso> | null> =>
   esAdminFirma ? TODOS_LOS_PERMISOS : permisosEnEmpresa(usuarioId, empresaId),
 );
 
@@ -92,7 +93,9 @@ export const obtenerAccesoEmpresa = cache(async (empresaId: string): Promise<Acc
   const asignacion = session.user.empresas.find((e) => e.empresaId === empresaId);
   if (!session.user.esAdminFirma && !asignacion) return null;
 
+  // La sesión puede tardar unos minutos en enterarse de que le quitaron la empresa; la base no.
   const permisos = await permisosDeSesion(session.user.id, session.user.esAdminFirma, empresaId);
+  if (!permisos) return null;
   return { session, empresa, rol: asignacion?.rol ?? null, permisos };
 });
 
@@ -120,7 +123,7 @@ export async function requirePermiso(empresaId: string, permiso: Permiso): Promi
     return session;
   }
   const permisos = await permisosDeSesion(session.user.id, false, empresaId);
-  if (!permisos.has(permiso)) throw new Error("No tienes permiso para esta acción en esta empresa");
+  if (!permisos?.has(permiso)) throw new Error("No tienes permiso para esta acción en esta empresa");
   return session;
 }
 
