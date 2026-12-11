@@ -1,6 +1,8 @@
 import type { DefaultSession } from "next-auth";
 
-type EmpresaAsignada = { empresaId: string; rol: string };
+type EmpresaAsignada = { empresaId: string; rol: string; razonSocial?: string; rut?: string };
+/** Empresa asignada al usuario en cualquiera de sus firmas. */
+type MiEmpresa = { empresaId: string; firmaId: string; firmaNombre: string; rol: string; razonSocial: string; rut: string };
 type FirmaAcceso = { id: string; nombre: string; esAdminFirma: boolean };
 
 declare module "next-auth" {
@@ -27,6 +29,13 @@ declare module "next-auth" {
       esSuperAdmin: boolean;
       /** Rol por empresa en la firma activa. */
       empresas: EmpresaAsignada[];
+      /** Empresas asignadas en todas sus firmas (para entrar directo sin pasar por la firma). */
+      misEmpresas: MiEmpresa[];
+      /**
+       * No es superadmin ni administra ninguna firma: trabaja solo en empresas asignadas, así que
+       * entra directo a ellas y la firma se elige sola según la empresa.
+       */
+      soloEmpresas: boolean;
     } & DefaultSession["user"];
   }
 }

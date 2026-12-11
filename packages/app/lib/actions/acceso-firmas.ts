@@ -5,19 +5,10 @@ import { uuid } from "@erp/shared";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireSession, requireSuperAdmin } from "@/lib/auth-helpers";
-import { COOKIE_FIRMA_ACTIVA, crearFirmaActiva, VIGENCIA_FIRMA_ACTIVA_SEG } from "@/lib/firma-activa";
+import { COOKIE_FIRMA_ACTIVA } from "@/lib/firma-activa";
+import { fijarFirmaActiva } from "@/lib/firma-activa-cookie";
 
 export type EntrarFirmaResultado = { ok: true } | { ok: false; error: string };
-
-async function fijarFirmaActiva(usuarioId: string, firmaId: string) {
-  (await cookies()).set(COOKIE_FIRMA_ACTIVA, crearFirmaActiva(usuarioId, firmaId), {
-    path: "/",
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    maxAge: VIGENCIA_FIRMA_ACTIVA_SEG,
-  });
-}
 
 /**
  * Abre una firma lista con la identidad real del superadmin, sin usar credenciales del cliente.

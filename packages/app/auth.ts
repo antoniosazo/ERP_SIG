@@ -15,7 +15,7 @@ import { COOKIE_FIRMA_ACTIVA, verificarFirmaActiva } from "@/lib/firma-activa";
 const VERIFICAR_SESION_CADA_MS = 5 * 60 * 1000;
 
 type FirmaAcceso = { id: string; nombre: string; esAdminFirma: boolean };
-type EmpresaAsignada = { empresaId: string; rol: string };
+type EmpresaAsignada = { empresaId: string; rol: string; razonSocial?: string; rut?: string };
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
@@ -101,7 +101,25 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           }
         }
       }
+      const misEmpresas = firmas.flatMap((f) =>
+        (empresasPorFirma[f.id] ?? []).map((e) => ({
+          empresaId: e.empresaId,
+          firmaId: f.id,
+          firmaNombre: f.nombre,
+          rol: e.rol,
+          razonSocial: e.razonSocial ?? "Empresa",
+          rut: e.rut ?? "",
+        })),
+      );
+      const soloEmpresas = !esSuperAdmin && !firmas.some((f) => f.esAdminFirma);
       if (!activa && !esSuperAdmin && firmas.length === 1) activa = { id: firmas[0]!.id, nombre: firmas[0]!.nombre };
+      // Quien solo trabaja en empresas asignadas no elige firma: si todas sus empresas están en
+      // una misma firma, esa queda activa; si están en varias, la fija `/entrar/[empresaId]`.
+      if (!activa && soloEmpresas) {
+        const firmaIds = new Set(misEmpresas.map((e) => e.firmaId));
+        const unica = firmaIds.size === 1 ? firmas.find((f) => firmaIds.has(f.id)) : undefined;
+        if (unica) activa = { id: unica.id, nombre: unica.nombre };
+      }
 
       const membresia = activa ? firmas.find((f) => f.id === activa.id) : undefined;
       u.esSuperAdmin = esSuperAdmin;
@@ -111,6 +129,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       u.firmaVistaNombre = esSuperAdmin && activa ? activa.nombre : null;
       u.esAdminFirma = !!activa && (esSuperAdmin || !!membresia?.esAdminFirma);
       u.empresas = activa ? (empresasPorFirma[activa.id] ?? []) : [];
+      u.misEmpresas = misEmpresas;
+      u.soloEmpresas = soloEmpresas;
       return session;
     },
   },

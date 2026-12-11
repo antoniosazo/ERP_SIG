@@ -22,6 +22,7 @@ export function PanelHeader({
   scheme,
   puedeVerFirma,
   puedeCambiarFirma,
+  soloEmpresas = false,
 }: {
   empresaId: string;
   empresas: EmpresaOpcion[];
@@ -34,6 +35,7 @@ export function PanelHeader({
   scheme: ColorScheme;
   puedeVerFirma: boolean;
   puedeCambiarFirma: boolean;
+  soloEmpresas?: boolean;
 }) {
   const { toggleTree } = usePanelShell();
 
@@ -49,7 +51,7 @@ export function PanelHeader({
         <PanelLeftIcon className="size-4" />
       </button>
       <Image src="/login.png" alt="Tessora ERP" width={28} height={28} className="shrink-0" />
-      <EmpresaSwitcher empresas={empresas} actual={empresaActual} puedeVerFirma={puedeVerFirma} puedeCambiarFirma={puedeCambiarFirma} />
+      <EmpresaSwitcher empresas={empresas} actual={empresaActual} puedeVerFirma={puedeVerFirma} puedeCambiarFirma={puedeCambiarFirma} soloEmpresas={soloEmpresas} />
 
       {periodoLabel && (
         <div className="hidden items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground sm:flex">

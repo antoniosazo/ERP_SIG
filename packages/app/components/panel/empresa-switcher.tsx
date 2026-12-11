@@ -12,7 +12,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-export type EmpresaOpcion = { id: string; razonSocial: string; rut: string };
+/** `firmaNombre` solo cuando la lista mezcla empresas de varias firmas. */
+export type EmpresaOpcion = { id: string; razonSocial: string; rut: string; firmaNombre?: string };
 
 /** Selector de empresa en el header del panel — cambia de empresa o vuelve a la cartera. */
 export function EmpresaSwitcher({
@@ -20,6 +21,7 @@ export function EmpresaSwitcher({
   actual,
   puedeVerFirma = false,
   puedeCambiarFirma = false,
+  soloEmpresas = false,
 }: {
   empresas: EmpresaOpcion[];
   actual: EmpresaOpcion;
@@ -27,6 +29,8 @@ export function EmpresaSwitcher({
   puedeVerFirma?: boolean;
   /** Pertenece a varias firmas: ofrece volver a elegir con cuál trabajar. */
   puedeCambiarFirma?: boolean;
+  /** Trabaja solo en empresas asignadas: la lista trae las de todas sus firmas y cambiar de empresa puede cambiar de firma. */
+  soloEmpresas?: boolean;
 }) {
   return (
     <DropdownMenu>
@@ -42,24 +46,32 @@ export function EmpresaSwitcher({
       <DropdownMenuContent align="start" className="w-64">
         {empresas.map((e) => (
           <DropdownMenuItem key={e.id} asChild>
-            <Link href={`/panel/${e.id}`} className="flex flex-col items-start gap-0">
-              <span className="truncate text-sm">{e.razonSocial}</span>
-              <span className="truncate text-xs text-muted-foreground tabular-nums">
-                {formatearRut(e.rut)}
-              </span>
-            </Link>
+            {soloEmpresas ? (
+              // `/entrar` es un Route Handler: fija la firma de la empresa y recuerda la última usada.
+              <a href={`/entrar/${e.id}`} className="flex flex-col items-start gap-0">
+                <OpcionTexto empresa={e} />
+              </a>
+            ) : (
+              <Link href={`/panel/${e.id}`} className="flex flex-col items-start gap-0">
+                <OpcionTexto empresa={e} />
+              </Link>
+            )}
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
-          <Link href="/admin/empresas">Ver todas las empresas</Link>
+          {soloEmpresas ? (
+            <Link href="/mis-empresas?elegir">Ver todas mis empresas</Link>
+          ) : (
+            <Link href="/admin/empresas">Ver todas las empresas</Link>
+          )}
         </DropdownMenuItem>
         {puedeVerFirma && (
           <DropdownMenuItem asChild>
             <Link href="/admin/firmas">Ir a la firma</Link>
           </DropdownMenuItem>
         )}
-        {puedeCambiarFirma && (
+        {puedeCambiarFirma && !soloEmpresas && (
           <DropdownMenuItem asChild>
             <form action={cambiarDeFirmaAction}>
               <button type="submit" className="w-full text-left">Cambiar de firma</button>
@@ -68,5 +80,17 @@ export function EmpresaSwitcher({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function OpcionTexto({ empresa }: { empresa: EmpresaOpcion }) {
+  return (
+    <>
+      <span className="truncate text-sm">{empresa.razonSocial}</span>
+      <span className="truncate text-xs text-muted-foreground tabular-nums">
+        {formatearRut(empresa.rut)}
+        {empresa.firmaNombre && ` · ${empresa.firmaNombre}`}
+      </span>
+    </>
   );
 }

@@ -24,6 +24,8 @@ export async function AdminShell({
   // Antes de ver empresas, usuarios o datos hay que haber elegido firma: el superadmin en Firmas
   // y quien pertenece a varias en su selector (ver `rutaInicial`).
   if (!soloSuperAdmin && !session.user.firmaContableId) redirect(rutaInicial(session.user));
+  // Quien solo trabaja en empresas asignadas no ve la administración de la firma: entra a sus empresas.
+  if (session.user.soloEmpresas) redirect(rutaInicial(session.user));
 
   const itemFirmas: AdminNavItem = { href: "/superadmin/firmas", label: "Firmas", icon: <LockIcon className="size-3.5" /> };
   // El menú sigue el recorrido: firma primero y, desde ella, sus empresas.

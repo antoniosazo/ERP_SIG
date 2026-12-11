@@ -44,12 +44,22 @@ export default async function PanelEmpresaLayout({
     : null;
   const periodoAbierto = periodo?.estado === "Desbloqueado";
 
-  // Mismo criterio que /admin/empresas: admin de firma ve toda la cartera, el resto solo lo asignado.
-  const empresasVisibles = session.user.esAdminFirma
-    ? todasLasEmpresas
-    : todasLasEmpresas.filter((e) =>
-        session.user.empresas.some((asignacion) => asignacion.empresaId === e.id),
-      );
+  // Mismo criterio que /admin/empresas: admin de firma ve toda la cartera de su firma. Quien solo
+  // trabaja en empresas asignadas ve las de todas sus firmas (con la firma si son varias).
+  const { soloEmpresas, misEmpresas } = session.user;
+  const variasFirmas = new Set(misEmpresas.map((e) => e.firmaId)).size > 1;
+  const empresasVisibles = soloEmpresas
+    ? misEmpresas.map((e) => ({
+        id: e.empresaId,
+        razonSocial: e.razonSocial,
+        rut: e.rut,
+        ...(variasFirmas ? { firmaNombre: e.firmaNombre } : {}),
+      }))
+    : session.user.esAdminFirma
+      ? todasLasEmpresas
+      : todasLasEmpresas.filter((e) =>
+          session.user.empresas.some((asignacion) => asignacion.empresaId === e.id),
+        );
 
   return (
     <PanelShell
@@ -67,6 +77,7 @@ export default async function PanelEmpresaLayout({
           scheme={scheme}
           puedeVerFirma={session.user.esAdminFirma}
           puedeCambiarFirma={session.user.firmas.length > 1 && !session.user.esSuperAdmin}
+          soloEmpresas={soloEmpresas}
         />
       }
       sidebar={<PanelSidebar empresaId={empresaId} />}

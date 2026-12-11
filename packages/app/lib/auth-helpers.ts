@@ -60,6 +60,10 @@ export async function obtenerAccesoEmpresa(
 ): Promise<{ session: Session; empresa: Empresa; rol: string | null } | null> {
   const session = await auth();
   if (!session?.user) return null;
+  // Empresa asignada en otra firma (o sin firma activa todavía): `/entrar` deja activa la firma
+  // que corresponde y vuelve aquí. Así un link directo a la empresa siempre funciona.
+  const enOtraFirma = session.user.misEmpresas.find((e) => e.empresaId === empresaId && e.firmaId !== session.user.firmaContableId);
+  if (session.user.soloEmpresas && enOtraFirma) redirect(`/entrar/${empresaId}`);
   if (!session.user.firmaContableId) redirect(rutaInicial(session.user));
 
   // La consulta va a la base de la firma de la sesión: una empresa de otra firma no existe ahí.

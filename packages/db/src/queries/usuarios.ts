@@ -317,7 +317,8 @@ export async function activarCuentaConToken(token: string, password: string): Pr
 }
 
 export type FirmaDeUsuario = { id: string; nombre: string; esAdminFirma: boolean };
-export type EmpresaConRol = { empresaId: string; rol: string };
+/** Empresa asignada con su rol; nombre y RUT van para listarla sin abrir la base de la firma. */
+export type EmpresaConRol = { empresaId: string; rol: string; razonSocial: string; rut: string };
 /** A qué firmas entra una cuenta (membresías vigentes de firmas activas) y con qué rol en cada empresa. */
 export type AccesoDeUsuario = {
   esSuperAdmin: boolean;
@@ -341,7 +342,12 @@ async function rolesPorFirma(usuarioId: string, firmas: FirmaDeUsuario[]): Promi
     firmas.map(async (f) => {
       try {
         const roles = await conFirma(f.id, () =>
-          db.select({ empresaId: usuarioEmpresa.empresaId, rol: usuarioEmpresa.rol }).from(usuarioEmpresa).where(eq(usuarioEmpresa.usuarioId, usuarioId)),
+          db
+            .select({ empresaId: usuarioEmpresa.empresaId, rol: usuarioEmpresa.rol, razonSocial: empresas.razonSocial, rut: empresas.rut })
+            .from(usuarioEmpresa)
+            .innerJoin(empresas, eq(empresas.id, usuarioEmpresa.empresaId))
+            .where(eq(usuarioEmpresa.usuarioId, usuarioId))
+            .orderBy(asc(empresas.razonSocial)),
         );
         return [f.id, roles] as const;
       } catch {

@@ -23,7 +23,8 @@ export default {
         pathname.startsWith("/admin") ||
         pathname.startsWith("/panel") ||
         pathname.startsWith("/superadmin") ||
-        pathname.startsWith("/elegir-firma");
+        pathname.startsWith("/elegir-firma") ||
+        pathname.startsWith("/mis-empresas");
       if (!requiereSesion) return true;
       return logueado;
     },

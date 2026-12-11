@@ -19,6 +19,14 @@ test("con firma elegida, el admin parte en su firma y el resto en sus empresas",
   assert.equal(rutaInicial(u({ firmaContableId: "f1" })), "/admin/empresas");
 });
 
+test("quien solo trabaja en empresas asignadas entra directo a ellas, sin pasar por la firma", () => {
+  const e = (id: string) => ({ empresaId: id });
+  assert.equal(rutaInicial(u({ soloEmpresas: true, misEmpresas: [e("e1")] })), "/entrar/e1");
+  assert.equal(rutaInicial(u({ soloEmpresas: true, firmaContableId: "f1", misEmpresas: [e("e1")] })), "/entrar/e1");
+  assert.equal(rutaInicial(u({ soloEmpresas: true, misEmpresas: [e("e1"), e("e2")] })), "/mis-empresas");
+  assert.equal(rutaInicial(u({ soloEmpresas: true, misEmpresas: [] })), "/mis-empresas");
+});
+
 test("solo un superadmin sin firma elegida queda fuera de las páginas de firma", () => {
   assert.equal(superadminSinFirma(u({ esSuperAdmin: true })), true);
   assert.equal(superadminSinFirma(u({ esSuperAdmin: true, firmaContableId: "f1" })), false);

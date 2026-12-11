@@ -11,8 +11,9 @@ export const dynamic = "force-dynamic";
 export default async function ElegirFirmaPage() {
   const session = await obtenerSesion();
   if (!session?.user) redirect("/login");
-  // El superadmin elige en Firmas; quien ya tiene firma activa no pasa por aquí.
-  if (session.user.esSuperAdmin || session.user.firmaContableId) redirect(rutaInicial(session.user));
+  // El superadmin elige en Firmas, quien solo trabaja en empresas asignadas entra directo a ellas
+  // y quien ya tiene firma activa no pasa por aquí.
+  if (session.user.esSuperAdmin || session.user.soloEmpresas || session.user.firmaContableId) redirect(rutaInicial(session.user));
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12">
