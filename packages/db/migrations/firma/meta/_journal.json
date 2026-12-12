@@ -64,6 +64,13 @@
       "when": 1797106152492,
       "tag": "0008_quick_franklin_storm",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797107137226,
+      "tag": "0009_clear_mister_sinister",
+      "breakpoints": true
     }
   ]
 }

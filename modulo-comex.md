@@ -1,6 +1,6 @@
 # Módulo de Comercio Exterior (importaciones) — Análisis
 
-**Estado:** etapas 1, 2 y 3 publicadas; etapa 4 construida en local, sin publicar. Las secciones 1 a 5 son el análisis original.
+**Estado:** las 4 etapas publicadas. Las secciones 1 a 5 son el análisis original.
 **Fecha de la revisión:** 12 de diciembre de 2026.
 **Referencia:** SAP Business One (factura de anticipo de acreedores y «precios de entrega»).
 **Alcance:** importaciones, dentro del módulo de Compras. No incluye exportaciones.
@@ -177,7 +177,7 @@ Publicada en producción (migración `0007_huge_nextwave`).
 
 ## Estado de la etapa 4 (precios de entrega)
 
-Construida en local; falta publicar (migración `0008_quick_franklin_storm`).
+Publicada en producción (migración `0008_quick_franklin_storm`).
 
 **Cómo funciona:** en la carpeta → «Repartir costos» → se marcan las facturas y la DIN, se elige el criterio y la fecha → «Calcular» muestra el reparto por producto → «Contabilizar reparto».
 

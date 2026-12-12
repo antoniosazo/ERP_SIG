@@ -42,6 +42,7 @@ const MODULOS: Record<string, string> = {
   plan_cuentas: "Plan de cuentas",
   reglas_determinacion_cuenta: "Determinación de cuentas",
   centros_costo: "Centros de costo",
+  almacenes: "Almacenes",
   categorias_contables: "Categorías contables",
   terceros: "Socios de negocio",
   terceros_grupos: "Grupos de socios",

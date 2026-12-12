@@ -88,6 +88,7 @@ export const CATALOGO_PERMISOS = [
       { clave: "productos", nombre: "Productos", acciones: ["ver", "editar"] },
       { clave: "grupos", nombre: "Grupos de productos", acciones: ["ver", "editar"] },
       { clave: "stock", nombre: "Existencias", acciones: ["ver"] },
+      { clave: "almacenes", nombre: "Almacenes", acciones: ["ver", "editar"] },
     ],
   },
   {

@@ -18,6 +18,7 @@ import {
   sembrarSeriesTercero,
   sembrarSeriesVenta,
 } from "./series";
+import { sembrarAlmacenPrincipal } from "./almacenes";
 import { rangoDelMes } from "./periodos";
 
 /**
@@ -87,6 +88,7 @@ export async function crearEmpresaConInicializacion(
     await sembrarSeriesVenta(tx, empresa.id);
     await sembrarSeriesProducto(tx, empresa.id);
     await sembrarSeriesCompra(tx, empresa.id);
+    await sembrarAlmacenPrincipal(tx, empresa.id);
 
     await clonarPlanDeCuentas(tx, input.planCuentasPlantillaId, empresa.id);
     await completarReglasSugeridas(tx, empresa.id, ctx);
