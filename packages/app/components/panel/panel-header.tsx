@@ -40,7 +40,7 @@ export function PanelHeader({
   const { toggleTree } = usePanelShell();
 
   return (
-    <header className="flex h-16 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
+    <header className="flex h-16 shrink-0 items-center gap-3 border-b border-border bg-toolbar px-4">
       <button
         type="button"
         onClick={toggleTree}

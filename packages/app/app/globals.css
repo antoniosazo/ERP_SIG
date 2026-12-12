@@ -121,17 +121,17 @@
   --radius: 0.5rem;
   --radius-card: 0.75rem;
   /* Cromo del header/sidebar mobile — superficie blanca neutra. */
-  --chrome: #ffffff;
+  --chrome: #f8fafb;
   --chrome-foreground: #111827;
   --chrome-muted: #55606e;
-  --toolbar: #ffffff;
+  --toolbar: #f8fafb;
   --toolbar-border: #d9dfe6;
   --tree: #eef1f4;
   --tree-active-bar: #0d9488;
   --grid-header: #eef1f4;
   --grid-line: #d9dfe6;
   --field-readonly: #f3f4f6;
-  --sidebar: #ffffff;
+  --sidebar: #f8fafb;
   --sidebar-foreground: #111827;
   --sidebar-primary: #0d9488;
   --sidebar-primary-foreground: #ffffff;
@@ -204,10 +204,10 @@
   --text-sm: 0.8125rem;
   --text-xs: 0.6875rem;
 
-  --chrome: #ffffff;
+  --chrome: #f8fafb;
   --chrome-foreground: #111827;
   --chrome-muted: #55606e;
-  --toolbar: #ffffff;
+  --toolbar: #f8fafb;
   --toolbar-border: #d9dfe6;
   --tree: #eef1f4;
   --tree-active-bar: #0d9488;
