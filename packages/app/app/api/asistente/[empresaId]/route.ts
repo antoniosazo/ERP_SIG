@@ -7,7 +7,7 @@ import {
   reservarConsultaAsistente,
 } from "@erp/db";
 import { GRUPOS } from "@/components/panel/panel-nav";
-import { INSTRUCCIONES } from "@/lib/asistente/conocimiento";
+import { detalleDelSistema, INSTRUCCIONES } from "@/lib/asistente/conocimiento";
 import { leerMensajes, nombreDePantalla, pantallasVisibles } from "@/lib/asistente/contexto";
 import { herramientasPara } from "@/lib/asistente/herramientas";
 import { fueraDeHorario } from "@/lib/asistente/horario";
@@ -63,6 +63,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ emp
       try {
         await responder({
           instrucciones: INSTRUCCIONES,
+          detalle: `Empresa abierta: ${acceso.empresa.razonSocial}.\n${detalleDelSistema(acceso.session.user.esSuperAdmin)}`,
           mensajes,
           pantalla: nombreDePantalla(cuerpo?.ruta, empresaId, pantallas),
           pantallas: pantallas.map((p) => p.nombre),

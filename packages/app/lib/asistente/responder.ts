@@ -9,6 +9,7 @@ export type HerramientaLista = { nombre: string; descripcion: string; consultar:
 /** Conversa con Claude, ejecutando las consultas que pida, y entrega el texto a medida que llega. */
 export async function responder({
   instrucciones,
+  detalle = "",
   mensajes,
   pantalla,
   pantallas,
@@ -18,6 +19,8 @@ export async function responder({
   cliente = new Anthropic(),
 }: {
   instrucciones: string;
+  /** Lo que depende de quién pregunta: va fuera del bloque en caché. */
+  detalle?: string;
   mensajes: Mensaje[];
   pantalla: string;
   pantallas: string[];
@@ -43,7 +46,7 @@ export async function responder({
           { type: "text", text: instrucciones, cache_control: { type: "ephemeral" } },
           {
             type: "text",
-            text: `Fecha de hoy en Chile: ${new Date().toLocaleDateString("es-CL", { timeZone: "America/Santiago", dateStyle: "long" })}.\nPantallas que esta persona puede abrir:\n${pantallas.join("\n")}`,
+            text: `Fecha de hoy en Chile: ${new Date().toLocaleDateString("es-CL", { timeZone: "America/Santiago", dateStyle: "long" })}.\nPantallas que esta persona puede abrir:\n${pantallas.join("\n")}\n\n${detalle}`,
           },
         ],
         tools: herramientas.map((h) => ({

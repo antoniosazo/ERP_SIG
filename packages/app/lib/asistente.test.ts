@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
+import { detalleDelSistema, INSTRUCCIONES } from "./asistente/conocimiento";
 import { leerMensajes, limpiarError, nombreDePantalla, pantallasVisibles } from "./asistente/contexto";
 import { fueraDeHorario } from "./asistente/horario";
 import { responder } from "./asistente/responder";
@@ -121,5 +122,15 @@ describe("horario del asistente", () => {
     // Diciembre: UTC-3.
     assert.equal(fuera("2026-12-09T09:59:00Z"), true); // 06:59
     assert.equal(fuera("2026-12-09T10:00:00Z"), false); // 07:00
+  });
+});
+
+describe("lo que Teo cuenta del sistema", () => {
+  test("el detalle técnico es solo para el superadministrador", () => {
+    for (const tecnico of ["Next.js", "Drizzle", "Vercel", "Neon"]) {
+      assert.ok(detalleDelSistema(true).includes(tecnico));
+      assert.ok(!detalleDelSistema(false).includes(tecnico));
+      assert.ok(!INSTRUCCIONES.includes(tecnico));
+    }
   });
 });
