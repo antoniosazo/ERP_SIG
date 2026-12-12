@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { MAX_PREGUNTA, type Mensaje } from "@/lib/asistente/contexto";
 import { cn } from "@/lib/utils";
 
-const SALUDO = "Hola, soy Teo, tu asistente de Tesela. ¿En qué te ayudo?";
+const SALUDO = "Hola, soy Teo, tu asistente de Tesela, tu asistente contable. ¿En qué te ayudo?";
 
 /**
  * Botón flotante y panel de chat de Teo. Las consultas son sobre la empresa abierta: sin clave de
