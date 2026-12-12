@@ -2,15 +2,19 @@
 
 import { useRef, useState, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
-import { SendIcon } from "lucide-react";
+import { SendIcon, ThumbsDownIcon, ThumbsUpIcon } from "lucide-react";
 import { modoEmbebido, suscribirModo } from "@/components/panel/workspace";
 import { TeoAvatar, type TeoEstado } from "@/components/teo/teo-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { votarRespuestaTeoAction } from "@/lib/actions/teo";
 import { MAX_PREGUNTA, type Mensaje } from "@/lib/asistente/contexto";
 import { cn } from "@/lib/utils";
+
+/** `id`: la consulta guardada, para poder valorar la respuesta. */
+type MensajeChat = Mensaje & { id?: string; voto?: 1 | -1 };
 
 const SALUDO = "Hola, soy Teo, tu asistente de Tesela, tu asistente contable. ¿En qué te ayudo?";
 
@@ -22,7 +26,7 @@ const SALUDO = "Hola, soy Teo, tu asistente de Tesela, tu asistente contable. ¿
  */
 export function TeoChat({ activo }: { activo: boolean }) {
   const [abierto, setAbierto] = useState(false);
-  const [chat, setChat] = useState<{ empresaId: string; mensajes: Mensaje[] }>({ empresaId: "", mensajes: [] });
+  const [chat, setChat] = useState<{ empresaId: string; mensajes: MensajeChat[] }>({ empresaId: "", mensajes: [] });
   const [pregunta, setPregunta] = useState("");
   const [estado, setEstado] = useState<TeoEstado>("reposo");
   const fin = useRef<HTMLDivElement>(null);
@@ -40,13 +44,14 @@ export function TeoChat({ activo }: { activo: boolean }) {
   async function enviar() {
     const texto = pregunta.trim();
     if (!texto || respondiendo || !empresaId) return;
-    const historial: Mensaje[] = [...mensajes, { rol: "usuario", texto }];
+    const historial: MensajeChat[] = [...mensajes, { rol: "usuario", texto }];
     setPregunta("");
     setEstado("pensando");
     let respuesta = "";
+    let id: string | undefined;
     let final: TeoEstado = "listo";
     const mostrar = () => {
-      setChat({ empresaId, mensajes: [...historial, { rol: "asistente", texto: respuesta.trim() || "…" }] });
+      setChat({ empresaId, mensajes: [...historial, { rol: "asistente", texto: respuesta.trim() || "…", id }] });
       requestAnimationFrame(() => fin.current?.scrollIntoView({ block: "end" }));
     };
     mostrar();
@@ -60,6 +65,7 @@ export function TeoChat({ activo }: { activo: boolean }) {
       // En texto plano llegan la respuesta y también los rechazos (límite u horario), que se muestran.
       if (!r.body || r.redirected || !r.headers.get("content-type")?.toLowerCase().startsWith("text/plain")) throw new Error();
       if (!r.ok) final = "revisar";
+      id = r.headers.get("x-consulta-id") ?? undefined;
       const lector = r.body.pipeThrough(new TextDecoderStream()).getReader();
       for (;;) {
         const { done, value } = await lector.read();
@@ -73,6 +79,14 @@ export function TeoChat({ activo }: { activo: boolean }) {
       mostrar();
     }
     setEstado(final);
+  }
+
+  async function votar(consultaId: string, voto: 1 | -1) {
+    const marcar = (valor?: 1 | -1) =>
+      setChat((c) => ({ ...c, mensajes: c.mensajes.map((m) => (m.id === consultaId ? { ...m, voto: valor } : m)) }));
+    marcar(voto);
+    const r = await votarRespuestaTeoAction(consultaId, voto).catch(() => ({ ok: false }));
+    if (!r.ok) marcar(undefined);
   }
 
   return (
@@ -98,15 +112,34 @@ export function TeoChat({ activo }: { activo: boolean }) {
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
           <p className="w-fit max-w-[90%] rounded-lg bg-muted px-3 py-2 text-sm">{SALUDO}</p>
           {mensajes.map((m, i) => (
-            <p
-              key={i}
-              className={cn(
-                "w-fit max-w-[90%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap",
-                m.rol === "usuario" ? "ml-auto bg-primary/10" : "bg-muted",
+            <div key={i} className="space-y-1">
+              <p
+                className={cn(
+                  "w-fit max-w-[90%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap",
+                  m.rol === "usuario" ? "ml-auto bg-primary/10" : "bg-muted",
+                )}
+              >
+                {m.texto}
+              </p>
+              {m.id && !(respondiendo && i === mensajes.length - 1) && (
+                <div className="flex gap-1">
+                  {([1, -1] as const).map((voto) => (
+                    <Button
+                      key={voto}
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => void votar(m.id!, voto)}
+                      aria-label={voto === 1 ? "Me sirvió" : "No me sirvió"}
+                      aria-pressed={m.voto === voto}
+                      className={cn("size-7", m.voto === voto ? "text-primary" : "text-muted-foreground")}
+                    >
+                      {voto === 1 ? <ThumbsUpIcon className="size-3.5" aria-hidden="true" /> : <ThumbsDownIcon className="size-3.5" aria-hidden="true" />}
+                    </Button>
+                  ))}
+                </div>
               )}
-            >
-              {m.texto}
-            </p>
+            </div>
           ))}
           <div ref={fin} />
         </div>
@@ -147,7 +180,7 @@ export function TeoChat({ activo }: { activo: boolean }) {
               ? "Próximamente"
               : !empresaId
                 ? "Abre una empresa para preguntarme."
-                : "Respondo sobre contabilidad, norma chilena y Tesela ERP. No cambio datos y puedo equivocarme: confirma lo tributario con tu contador. Hasta 20 consultas al día y 100 a la semana, de 7:00 a 24:00. Lo que escribas y la configuración que consulte se envían a Claude (Anthropic): no escribas claves."}
+                : "Respondo sobre contabilidad, norma chilena y Tesela ERP. No cambio datos y puedo equivocarme: confirma lo tributario con tu contador. Hasta 20 consultas al día y 100 a la semana, de 7:00 a 24:00. Lo que escribas y la configuración que consulte se envían a Claude (Anthropic). Tus preguntas se guardan 90 días para mejorar a Teo: no escribas claves."}
           </p>
         </div>
       </SheetContent>

@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import {
   conFirma,
   devolverConsultaAsistente,
+  guardarRespuestaAsistente,
   LIMITE_CONSULTAS_DIA,
   LIMITE_CONSULTAS_SEMANA,
   reservarConsultaAsistente,
@@ -56,8 +57,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ emp
   const cuerpoRespuesta = new ReadableStream<Uint8Array>({
     async start(control) {
       let respondio = false;
+      let respuesta = "";
+      const pantalla = nombreDePantalla(cuerpo?.ruta, empresaId, pantallas);
       const escribir = (texto: string) => {
         respondio = true;
+        respuesta += texto;
         control.enqueue(codificador.encode(texto));
       };
       try {
@@ -65,26 +69,36 @@ export async function POST(request: Request, { params }: { params: Promise<{ emp
           instrucciones: INSTRUCCIONES,
           detalle: `Empresa abierta: ${acceso.empresa.razonSocial}.\n${detalleDelSistema(acceso.session.user.esSuperAdmin)}`,
           mensajes,
-          pantalla: nombreDePantalla(cuerpo?.ruta, empresaId, pantallas),
+          pantalla,
           pantallas: pantallas.map((p) => p.nombre),
           herramientas,
           escribir,
           senal: request.signal,
         });
       } catch (error) {
-        if (request.signal.aborted) return;
-        console.error("asistente:", error instanceof Anthropic.APIError ? `${error.status} ${error.message}` : error);
-        if (!respondio) await devolverConsultaAsistente(cupo.id).catch(() => {});
-        escribir(
+        if (!request.signal.aborted) console.error("asistente:", error instanceof Anthropic.APIError ? `${error.status} ${error.message}` : error);
+        if (!respondio && !request.signal.aborted) await devolverConsultaAsistente(cupo.id).catch(() => {});
+        if (!request.signal.aborted) escribir(
           error instanceof Anthropic.RateLimitError
             ? "Hay muchas consultas en este momento. Intenta en un minuto."
             : "El asistente no está disponible en este momento.",
         );
       }
+      // Se guarda antes de cerrar para que la persona ya pueda valorarla.
+      if (respondio) {
+        await guardarRespuestaAsistente(cupo.id, {
+          firmaContableId: firmaId,
+          empresa: acceso.empresa.razonSocial,
+          pantalla,
+          pregunta: mensajes.at(-1)!.texto,
+          respuesta,
+        }).catch((error) => console.error("asistente: no se guardó la consulta:", error instanceof Error ? error.name : error));
+      }
+      if (request.signal.aborted) return;
       control.close();
     },
   });
   return new Response(cuerpoRespuesta, {
-    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Consulta-Id": cupo.id },
   });
 }

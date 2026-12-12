@@ -53,6 +53,22 @@ describe("límites del asistente", { skip: !disponible && "sin Postgres local co
     assert.equal(await probar(id, "2026-06-15T15:00:00Z"), "ok");
   });
 
+  test("guarda la pregunta, deja votar solo a quien la hizo y la borra a los 90 días", async () => {
+    const [id, otra] = [await nuevaCuenta(), await nuevaCuenta()];
+    const r = await m.reservarConsultaAsistente(id);
+    assert.ok(r.ok);
+    const [firma] = await m.dbPlataforma.select({ id: m.plataforma.firmasContables.id }).from(m.plataforma.firmasContables).limit(1);
+    const datos = { firmaContableId: firma!.id, empresa: "E", pantalla: "Resumen", pregunta: "¿Hay conciliación?", respuesta: "Hoy no está disponible." };
+    await m.guardarRespuestaAsistente(r.id, datos);
+    assert.equal(await m.votarConsultaAsistente(r.id, otra, -1), false);
+    assert.equal(await m.votarConsultaAsistente(r.id, id, -1), true);
+    for (const filtro of ["todas", "no-sirvieron", "posible-falta"] as const) {
+      assert.ok((await m.listarConsultasAsistente(filtro)).some((c) => c.id === r.id && c.voto === -1), filtro);
+    }
+    await m.guardarRespuestaAsistente(r.id, datos, new Date(Date.now() + 91 * 86_400_000));
+    assert.ok(!(await m.listarConsultasAsistente()).some((c) => c.id === r.id));
+  });
+
   test("las preguntas simultáneas no pasan del límite, y una devuelta libera el cupo", async () => {
     const id = await nuevaCuenta();
     const ahora = new Date("2026-06-09T15:00:00Z");

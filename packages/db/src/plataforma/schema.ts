@@ -1,6 +1,6 @@
 import { FIRMA_ESTADO, PLAN_CONTRATADO, TOKEN_TIPO, USUARIO_ESTADO } from "@erp/shared";
 import { sql } from "drizzle-orm";
-import { boolean, index, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, pgEnum, pgTable, smallint, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { idColumn, timestampsColumns } from "../schema/columns.helpers";
 
 /**
@@ -111,7 +111,10 @@ export const tokensAcceso = pgTable(
   (t) => [unique("tokens_acceso_token_unique").on(t.token)],
 );
 
-/** Una fila por pregunta aceptada por el asistente: con ellas se aplican los límites por cuenta. */
+/**
+ * Una fila por pregunta aceptada por el asistente: con ellas se aplican los límites por cuenta y se
+ * revisa qué le preguntan, para mejorarlo. Se borran a los 90 días.
+ */
 export const consultasAsistente = pgTable(
   "consultas_asistente",
   {
@@ -120,6 +123,13 @@ export const consultasAsistente = pgTable(
       .notNull()
       .references(() => usuarios.id, { onDelete: "cascade" }),
     creadaEn: timestamp("creada_en", { withTimezone: true }).notNull().defaultNow(),
+    firmaContableId: uuid("firma_contable_id").references(() => firmasContables.id, { onDelete: "cascade" }),
+    empresa: text("empresa"),
+    pantalla: text("pantalla"),
+    pregunta: text("pregunta"),
+    respuesta: text("respuesta"),
+    /** 1: le sirvió; -1: no le sirvió. */
+    voto: smallint("voto"),
   },
   (t) => [index("consultas_asistente_usuario_fecha_idx").on(t.usuarioId, t.creadaEn)],
 );

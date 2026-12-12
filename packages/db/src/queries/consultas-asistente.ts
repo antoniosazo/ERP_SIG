@@ -1,6 +1,6 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, isNotNull, lt, or, sql } from "drizzle-orm";
 import { dbPlataforma } from "../client";
-import { consultasAsistente } from "../plataforma/schema";
+import { consultasAsistente, firmasContables, usuarios } from "../plataforma/schema";
 
 export const LIMITE_CONSULTAS_DIA = 20;
 export const LIMITE_CONSULTAS_SEMANA = 100;
@@ -44,4 +44,63 @@ export async function reservarConsultaAsistente(usuarioId: string, ahora = new D
 /** Devuelve el cupo cuando el asistente falló sin llegar a responder. */
 export async function devolverConsultaAsistente(id: string): Promise<void> {
   await dbPlataforma.delete(consultasAsistente).where(eq(consultasAsistente.id, id));
+}
+
+export const DIAS_CONSULTAS_GUARDADAS = 90;
+
+const borrarAntiguas = (ahora: Date) =>
+  dbPlataforma.delete(consultasAsistente).where(lt(consultasAsistente.creadaEn, new Date(ahora.getTime() - DIAS_CONSULTAS_GUARDADAS * 86_400_000)));
+
+/** Completa la consulta ya reservada con lo que se preguntó y se respondió. */
+export async function guardarRespuestaAsistente(
+  id: string,
+  datos: { firmaContableId: string; empresa: string; pantalla: string; pregunta: string; respuesta: string },
+  ahora = new Date(),
+): Promise<void> {
+  await dbPlataforma.update(consultasAsistente).set(datos).where(eq(consultasAsistente.id, id));
+  await borrarAntiguas(ahora);
+}
+
+/** Cada persona solo puede valorar sus propias consultas. */
+export async function votarConsultaAsistente(id: string, usuarioId: string, voto: 1 | -1): Promise<boolean> {
+  const filas = await dbPlataforma
+    .update(consultasAsistente)
+    .set({ voto })
+    .where(and(eq(consultasAsistente.id, id), eq(consultasAsistente.usuarioId, usuarioId)))
+    .returning({ id: consultasAsistente.id });
+  return filas.length > 0;
+}
+
+export type FiltroConsultas = "todas" | "no-sirvieron" | "posible-falta";
+
+/** Frases con las que Teo suele decir que algo no está: es una pista, no una clasificación. */
+const FRASES_DE_FALTA = ["no está disponible", "no existe", "no tengo esa información", "no lo sé", "todavía no"];
+
+/** Para el superadministrador: lo que se le ha preguntado a Teo, lo más nuevo primero. */
+export async function listarConsultasAsistente(filtro: FiltroConsultas = "todas", limite = 100) {
+  await borrarAntiguas(new Date());
+  const condicion =
+    filtro === "no-sirvieron"
+      ? eq(consultasAsistente.voto, -1)
+      : filtro === "posible-falta"
+        ? or(...FRASES_DE_FALTA.map((f) => ilike(consultasAsistente.respuesta, `%${f}%`)))
+        : undefined;
+  return dbPlataforma
+    .select({
+      id: consultasAsistente.id,
+      creadaEn: consultasAsistente.creadaEn,
+      usuario: usuarios.nombre,
+      firma: firmasContables.razonSocial,
+      empresa: consultasAsistente.empresa,
+      pantalla: consultasAsistente.pantalla,
+      pregunta: consultasAsistente.pregunta,
+      respuesta: consultasAsistente.respuesta,
+      voto: consultasAsistente.voto,
+    })
+    .from(consultasAsistente)
+    .innerJoin(usuarios, eq(usuarios.id, consultasAsistente.usuarioId))
+    .leftJoin(firmasContables, eq(firmasContables.id, consultasAsistente.firmaContableId))
+    .where(and(isNotNull(consultasAsistente.pregunta), condicion))
+    .orderBy(desc(consultasAsistente.creadaEn))
+    .limit(limite);
 }

@@ -29,6 +29,13 @@
       "when": 1797092914948,
       "tag": "0003_consultas_asistente",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797098329691,
+      "tag": "0004_consultas_asistente_detalle",
+      "breakpoints": true
     }
   ]
 }

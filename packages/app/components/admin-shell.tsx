@@ -28,11 +28,12 @@ export async function AdminShell({
   if (session.user.soloEmpresas) redirect(rutaInicial(session.user));
 
   const itemFirmas: AdminNavItem = { href: "/superadmin/firmas", label: "Firmas", icon: <Building2Icon className="size-3.5" /> };
+  const itemTeo: AdminNavItem = { href: "/superadmin/teo", label: "Preguntas a Teo" };
   // El menú sigue el recorrido: firma primero y, desde ella, sus empresas.
   const nav: AdminNavItem[] = superadminSinFirma(session.user)
-    ? [itemFirmas]
+    ? [itemFirmas, itemTeo]
     : [
-        ...(session.user.esSuperAdmin ? [itemFirmas] : []),
+        ...(session.user.esSuperAdmin ? [itemFirmas, itemTeo] : []),
         ...(session.user.esAdminFirma
           ? [{ href: "/admin/firmas", label: session.user.firmaVistaNombre ? "Firma seleccionada" : "Mi firma" }]
           : []),
