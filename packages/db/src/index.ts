@@ -3,6 +3,7 @@ export * from "./client";
 export * from "./plataforma/bases";
 export * as plataforma from "./plataforma/schema";
 export * from "./queries/firmas";
+export * from "./queries/consultas-asistente";
 export * from "./queries/empresas";
 export * from "./queries/asientos";
 export * from "./queries/asientos-manuales";

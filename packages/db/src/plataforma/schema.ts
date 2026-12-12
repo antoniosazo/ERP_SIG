@@ -110,3 +110,16 @@ export const tokensAcceso = pgTable(
   },
   (t) => [unique("tokens_acceso_token_unique").on(t.token)],
 );
+
+/** Una fila por pregunta aceptada por el asistente: con ellas se aplican los límites por cuenta. */
+export const consultasAsistente = pgTable(
+  "consultas_asistente",
+  {
+    id: idColumn(),
+    usuarioId: uuid("usuario_id")
+      .notNull()
+      .references(() => usuarios.id, { onDelete: "cascade" }),
+    creadaEn: timestamp("creada_en", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("consultas_asistente_usuario_fecha_idx").on(t.usuarioId, t.creadaEn)],
+);

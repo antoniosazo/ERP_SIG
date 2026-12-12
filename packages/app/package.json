@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "@erp/db": "workspace:*",
     "@erp/shared": "workspace:*",
     "@hookform/resolvers": "^5.9.1",

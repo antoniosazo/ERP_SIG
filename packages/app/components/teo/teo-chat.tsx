@@ -1,26 +1,79 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 import { SendIcon } from "lucide-react";
 import { modoEmbebido, suscribirModo } from "@/components/panel/workspace";
-import { TeoAvatar } from "@/components/teo/teo-avatar";
+import { TeoAvatar, type TeoEstado } from "@/components/teo/teo-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
+import { MAX_PREGUNTA, type Mensaje } from "@/lib/asistente/contexto";
 import { cn } from "@/lib/utils";
 
+const SALUDO = "Hola, soy Teo, tu asistente de Tesela. ¿En qué te ayudo?";
+
 /**
- * Botón flotante y panel de chat de Teo. Por ahora es solo interfaz: no consulta ningún modelo
- * ni datos. Las pantallas reservan espacio abajo (`pb-24`) para que el botón no tape acciones.
+ * Botón flotante y panel de chat de Teo. Las consultas son sobre la empresa abierta: sin clave de
+ * la API (`activo`) o fuera de una empresa, el campo queda deshabilitado. La conversación vive
+ * mientras no se recargue la página. Las pantallas reservan espacio abajo (`pb-24`) para que el
+ * botón no tape acciones.
  */
-export function TeoChat() {
+export function TeoChat({ activo }: { activo: boolean }) {
   const [abierto, setAbierto] = useState(false);
+  const [chat, setChat] = useState<{ empresaId: string; mensajes: Mensaje[] }>({ empresaId: "", mensajes: [] });
+  const [pregunta, setPregunta] = useState("");
+  const [estado, setEstado] = useState<TeoEstado>("reposo");
+  const fin = useRef<HTMLDivElement>(null);
   // Dentro de una pestaña del panel (iframe) no se repite: lo dibuja la ventana principal.
   const embebido = useSyncExternalStore(suscribirModo, modoEmbebido, () => true);
-  // El panel de una empresa tiene barra de pestañas abajo en celular y tablet.
-  const conBarraInferior = usePathname().startsWith("/panel/");
+  const ruta = usePathname();
+  const empresaId = /^\/panel\/([^/]+)/.exec(ruta)?.[1];
   if (embebido) return null;
+
+  // Cada conversación es de una empresa: en otra no se muestra ni se reenvía.
+  const mensajes = chat.empresaId === empresaId ? chat.mensajes : [];
+  const disponible = activo && !!empresaId;
+  const respondiendo = estado === "pensando";
+
+  async function enviar() {
+    const texto = pregunta.trim();
+    if (!texto || respondiendo || !empresaId) return;
+    const historial: Mensaje[] = [...mensajes, { rol: "usuario", texto }];
+    setPregunta("");
+    setEstado("pensando");
+    let respuesta = "";
+    let final: TeoEstado = "listo";
+    const mostrar = () => {
+      setChat({ empresaId, mensajes: [...historial, { rol: "asistente", texto: respuesta.trim() || "…" }] });
+      requestAnimationFrame(() => fin.current?.scrollIntoView({ block: "end" }));
+    };
+    mostrar();
+    try {
+      const r = await fetch(`/api/asistente/${empresaId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mensajes: historial, ruta: window.location.pathname }),
+      });
+      // Sesión o firma vencida redirige a una página: eso no es una respuesta del asistente.
+      // En texto plano llegan la respuesta y también los rechazos (límite u horario), que se muestran.
+      if (!r.body || r.redirected || !r.headers.get("content-type")?.toLowerCase().startsWith("text/plain")) throw new Error();
+      if (!r.ok) final = "revisar";
+      const lector = r.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (;;) {
+        const { done, value } = await lector.read();
+        if (done) break;
+        respuesta += value;
+        mostrar();
+      }
+    } catch {
+      final = "revisar";
+      respuesta ||= "No se pudo consultar a Teo. Vuelve a intentarlo.";
+      mostrar();
+    }
+    setEstado(final);
+  }
 
   return (
     <Sheet open={abierto} onOpenChange={setAbierto}>
@@ -29,30 +82,70 @@ export function TeoChat() {
         title="Teo"
         className={cn(
           "fixed right-4 z-30 flex size-14 items-center justify-center rounded-full border border-border bg-card shadow-lg outline-none transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-          conBarraInferior ? "bottom-20 lg:bottom-4" : "bottom-4",
+          // El panel de una empresa tiene barra de pestañas abajo en celular y tablet.
+          empresaId ? "bottom-20 lg:bottom-4" : "bottom-4",
         )}
       >
-        <TeoAvatar tamaño={40} />
+        <TeoAvatar estado={estado} tamaño={40} />
       </SheetTrigger>
       <SheetContent side="right" aria-describedby={undefined} className="w-full max-w-full gap-0 p-0 sm:w-[26rem]">
         <SheetHeader className="flex-row items-center gap-3 border-b border-border p-4 pr-14">
-          <TeoAvatar tamaño={40} />
+          <TeoAvatar estado={estado} tamaño={40} />
           <SheetTitle>Teo</SheetTitle>
         </SheetHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          <p className="w-fit max-w-[90%] rounded-lg bg-muted px-3 py-2 text-sm">
-            Hola, soy Teo, tu asistente de Tesela. ¿En qué te ayudo?
-          </p>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
+          <p className="w-fit max-w-[90%] rounded-lg bg-muted px-3 py-2 text-sm">{SALUDO}</p>
+          {mensajes.map((m, i) => (
+            <p
+              key={i}
+              className={cn(
+                "w-fit max-w-[90%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap",
+                m.rol === "usuario" ? "ml-auto bg-primary/10" : "bg-muted",
+              )}
+            >
+              {m.texto}
+            </p>
+          ))}
+          <div ref={fin} />
         </div>
         <div className="space-y-2 border-t border-border p-4">
-          <div className="flex items-center gap-2">
-            <Input disabled placeholder="Escribe tu pregunta" aria-label="Tu pregunta" aria-describedby="teo-pronto" />
-            <Button type="button" size="icon" disabled aria-label="Enviar">
+          <form
+            className="flex items-end gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void enviar();
+            }}
+          >
+            {disponible ? (
+              <Textarea
+                value={pregunta}
+                onChange={(e) => setPregunta(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void enviar();
+                  }
+                }}
+                maxLength={MAX_PREGUNTA}
+                rows={2}
+                placeholder="Escribe tu pregunta"
+                aria-label="Tu pregunta"
+                aria-describedby="teo-nota"
+                className="min-h-0 flex-1 resize-none"
+              />
+            ) : (
+              <Input disabled placeholder="Escribe tu pregunta" aria-label="Tu pregunta" aria-describedby="teo-nota" />
+            )}
+            <Button type="submit" size="icon" disabled={!disponible || respondiendo || !pregunta.trim()} aria-label="Enviar">
               <SendIcon className="size-4" aria-hidden="true" />
             </Button>
-          </div>
-          <p id="teo-pronto" className="text-xs text-muted-foreground">
-            Próximamente
+          </form>
+          <p id="teo-nota" className="text-xs text-muted-foreground">
+            {!activo
+              ? "Próximamente"
+              : !empresaId
+                ? "Abre una empresa para preguntarme."
+                : "Solo respondo sobre Tesela ERP y no cambio datos; puedo equivocarme. Hasta 20 consultas al día y 100 a la semana, de 7:00 a 24:00. Lo que escribas y la configuración que consulte se envían a Claude (Anthropic): no escribas claves."}
           </p>
         </div>
       </SheetContent>

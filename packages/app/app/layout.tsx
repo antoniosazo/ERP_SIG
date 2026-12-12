@@ -54,7 +54,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <SalidaDeMarco />
         <Toaster scheme={scheme} />
         <AvisoFirmaPendiente />
-        {session?.user && <TeoChat />}
+        {session?.user && <TeoChat activo={Boolean(process.env.ANTHROPIC_API_KEY)} />}
       </body>
     </html>
   );

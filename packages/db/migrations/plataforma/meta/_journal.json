@@ -22,6 +22,13 @@
       "when": 1791055054610,
       "tag": "0002_membresias_por_firma",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797092914948,
+      "tag": "0003_consultas_asistente",
+      "breakpoints": true
     }
   ]
 }
