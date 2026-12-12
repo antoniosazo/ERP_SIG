@@ -169,7 +169,7 @@ export function DataTable<T>({
 
       <div className="overflow-x-auto rounded-xl border border-border">
         <table className="w-full text-sm">
-          <thead className="sticky top-0 z-10 bg-gray-50 dark:bg-muted">
+          <thead className="sticky top-0 z-10 bg-grid-header dark:bg-muted">
             <tr>
               {selectable && (
                 <th className="w-10 px-4 py-2.5">
@@ -226,7 +226,7 @@ export function DataTable<T>({
                   key={id}
                   onClick={() => onRowClick?.(row)}
                   className={cn(
-                    "h-11 border-t border-border first:border-t-0 hover:bg-gray-50 dark:hover:bg-muted/50",
+                    "h-11 border-t border-border first:border-t-0 hover:bg-muted dark:hover:bg-muted/50",
                     onRowClick && "cursor-pointer",
                   )}
                 >

@@ -78,13 +78,13 @@
 }
 
 /*
- * Sistema de diseño unificado del panel (sep 2026): primario teal-600, fondos
- * gray-50/white, texto gray-900/500/400, radios 8px (inputs/botones) y 12px
+ * Sistema de diseño unificado del panel (sep 2026): primario teal-600, fondo gris
+ * #eef1f4 con superficies blancas, texto #111827/#55606e, radios 8px (inputs/botones) y 12px
  * (tarjetas). Ver /dev/ui para el catálogo de componentes construidos sobre
  * estos tokens.
  */
 :root {
-  --background: #f9fafb;
+  --background: #eef1f4;
   --foreground: #111827;
   --card: #ffffff;
   --card-foreground: #111827;
@@ -96,9 +96,9 @@
   --secondary: #f3f4f6;
   --secondary-foreground: #111827;
   --muted: #f3f4f6;
-  --muted-foreground: #6b7280;
+  --muted-foreground: #55606e;
   --disabled-foreground: #9ca3af;
-  --accent: #f0fdfa;
+  --accent: #ddf2ef;
   --accent-foreground: #0f766e;
   --destructive: #dc2626;
   --destructive-foreground: #ffffff;
@@ -110,8 +110,8 @@
   --danger-foreground: #ffffff;
   --info: #0284c7;
   --info-foreground: #ffffff;
-  --border: #e5e7eb;
-  --input: #e5e7eb;
+  --border: #d9dfe6;
+  --input: #d9dfe6;
   --ring: #14b8a6;
   --chart-1: #0d9488;
   --chart-2: #0284c7;
@@ -123,21 +123,21 @@
   /* Cromo del header/sidebar mobile — superficie blanca neutra. */
   --chrome: #ffffff;
   --chrome-foreground: #111827;
-  --chrome-muted: #6b7280;
+  --chrome-muted: #55606e;
   --toolbar: #ffffff;
-  --toolbar-border: #e5e7eb;
-  --tree: #f9fafb;
+  --toolbar-border: #d9dfe6;
+  --tree: #eef1f4;
   --tree-active-bar: #0d9488;
-  --grid-header: #f9fafb;
-  --grid-line: #e5e7eb;
+  --grid-header: #eef1f4;
+  --grid-line: #d9dfe6;
   --field-readonly: #f3f4f6;
-  --sidebar: #f9fafb;
+  --sidebar: #ffffff;
   --sidebar-foreground: #111827;
   --sidebar-primary: #0d9488;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f0fdfa;
+  --sidebar-accent: #ddf2ef;
   --sidebar-accent-foreground: #0f766e;
-  --sidebar-border: #e5e7eb;
+  --sidebar-border: #d9dfe6;
   --sidebar-ring: #14b8a6;
 }
 
@@ -199,20 +199,20 @@
 /* ── Vista Clásica (ERP de escritorio) ───────────────────────────────────── */
 :root[data-ui="classic"] {
   --radius: 0.25rem;
-  --border: #dde1e6;
-  --input: #dde1e6;
+  --border: #d9dfe6;
+  --input: #d9dfe6;
   --text-sm: 0.8125rem;
   --text-xs: 0.6875rem;
 
-  --chrome: #333844;
-  --chrome-foreground: #f3f5f7;
-  --chrome-muted: #b9c0cc;
-  --toolbar: #f5f6f8;
-  --toolbar-border: #e5e7eb;
-  --tree: #f8f9fa;
+  --chrome: #ffffff;
+  --chrome-foreground: #111827;
+  --chrome-muted: #55606e;
+  --toolbar: #ffffff;
+  --toolbar-border: #d9dfe6;
+  --tree: #eef1f4;
   --tree-active-bar: #0d9488;
-  --grid-header: #f3f4f6;
-  --grid-line: #e5e7eb;
+  --grid-header: #eef1f4;
+  --grid-line: #d9dfe6;
   --field-readonly: #f3f4f6;
 }
 
@@ -291,6 +291,38 @@
 }
 :root[data-ui="classic"] .doc-hdr input:disabled {
   background: var(--field-readonly);
+}
+
+/*
+ * Tarjetas en tema claro: superficie blanca, borde visible y sombra suave. Incluye los
+ * contenedores de tablas (`rounded-xl` con `border` o `ring-1`). En `components` para que
+ * cualquier utilidad `bg-*` o `shadow-*` del componente siga mandando. Oscuro no se toca.
+ */
+@layer components {
+  :root:not(.dark) :is([data-slot="card"], .rounded-xl.border, .rounded-xl.ring-1) {
+    background-color: var(--card);
+    --tw-shadow: 0 1px 3px rgb(16 24 40 / 0.08);
+    box-shadow: var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
+  }
+}
+/* Fuera de capas: tienen que ganarle a `ring-foreground/10` y a `border-transparent`
+   (salvo en hover, donde la tarjeta clicable pinta su borde de color). */
+:root:not(.dark) .rounded-xl.ring-1 {
+  --tw-ring-color: var(--border);
+}
+:root:not(.dark) [data-slot="card"].border-transparent:not(:hover) {
+  border-color: var(--border);
+}
+/* Botones secundarios y selectores usan `bg-background`: sobre tarjetas blancas quedarían
+   grises, como deshabilitados. */
+:root:not(.dark) :is(button, select, input, a[data-slot="button"]).bg-background:not(:hover, [aria-expanded="true"]) {
+  background-color: var(--card);
+}
+
+/* Texto e íconos de marca: #0f766e, que se lee bien sobre blanco y gris. `--primary` queda
+   como relleno de botones. */
+:root:not(.dark) .text-primary {
+  color: var(--accent-foreground);
 }
 
 @layer base {

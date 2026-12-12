@@ -47,11 +47,11 @@ export function MobileTabBar({ empresaId, razonSocial }: { empresaId: string; ra
   const itemCls = (activo: boolean) =>
     cn(
       "flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px]",
-      activo ? "text-primary" : "text-muted-foreground",
+      activo ? "text-accent-foreground dark:text-primary" : "text-muted-foreground",
     );
 
   return (
-    <nav className="flex h-16 shrink-0 items-stretch border-t border-border bg-background pb-[env(safe-area-inset-bottom)]">
+    <nav className="flex h-16 shrink-0 items-stretch border-t border-border bg-card pb-[env(safe-area-inset-bottom)] dark:bg-background">
       {tabs.map((t) => (
         <Link key={t.href} href={t.href} className={itemCls(t.activo)}>
           <t.icon className="size-5" />

@@ -445,8 +445,8 @@ function BarraPestanas({
               className={cn(
                 "group flex max-w-56 min-w-28 shrink-0 items-center border-r border-t-2 border-r-border text-sm",
                 esActiva
-                  ? "border-t-teal-500 bg-background font-medium text-foreground"
-                  : "border-t-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+                  ? "border-t-accent-foreground bg-card font-medium text-foreground dark:border-t-teal-500 dark:bg-background"
+                  : "border-t-transparent text-muted-foreground hover:bg-card/60 hover:text-foreground dark:hover:bg-muted",
                 arrastrando === p.id && "opacity-50",
                 arrastrando && arrastrando !== p.id && sobre === p.id && "bg-teal-500/15",
               )}
