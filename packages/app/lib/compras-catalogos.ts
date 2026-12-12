@@ -35,7 +35,13 @@ export function opcionesFormularioCompra(
   return {
     proveedores: c.terceros
       .filter((t) => t.tipoTercero === "Proveedor" && ((t.activo && !t.bloqueado) || t.id === opciones.proveedorActualId))
-      .map((t) => ({ id: t.id, label: t.razonSocial, condicionPagoDias: t.condicionPagoDias })),
+      .map((t) => ({
+        id: t.id,
+        label: t.razonSocial,
+        condicionPagoDias: t.condicionPagoDias,
+        monedaId: t.monedaId,
+        esExtranjero: t.esExtranjero,
+      })),
     tiposDocumento: c.tiposDoc
       .filter((t) => (codigosPermitidos ? codigosPermitidos.has(t.codigoSii) : t.tipoOperacion === "Compra" || t.tipoOperacion === "Ambos"))
       .map((t) => ({ id: t.id, label: `${t.codigoSii} — ${t.nombre}`, codigoSii: t.codigoSii })),

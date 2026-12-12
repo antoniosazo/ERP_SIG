@@ -1,0 +1,275 @@
+/** Compra en dólares de punta a punta con una base real (necesita el Postgres local); sin él se omite. */
+import assert from "node:assert/strict";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import { crearProductoGrupoSchema, crearProductoSchema, guardarDocumentoCompraSchema } from "@erp/shared";
+import { config } from "dotenv";
+import { and, asc, eq, isNull } from "drizzle-orm";
+import pg from "pg";
+
+config({ path: path.resolve(import.meta.dirname, "../../../../.env"), quiet: true });
+process.env.FIRMAS_PROVEEDOR = "servidor";
+const disponible = !!process.env.PLATAFORMA_DATABASE_URL && !!process.env.FIRMAS_DATABASE_URL;
+
+describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres local configurado" }, () => {
+  const sufijo = Date.now().toString().slice(-7);
+  const ctx = { usuarioId: "00000000-0000-4000-8000-000000000001", usuarioNombre: "Prueba" } as never;
+  let m: typeof import("../index");
+  let firma: string;
+  let empresa: string;
+  let clp: string;
+  let usd: string;
+  let proveedor: string;
+  let producto: string;
+  let metodoBanco: string;
+  const cta = {} as Record<"existencias" | "grir" | "proveedores" | "precio" | "cambio" | "banco" | "gasto", string>;
+  const tipoDoc = {} as Record<string, string>;
+
+  before(async () => {
+    m = await import("../index");
+    await m.migrarPlataforma();
+    firma = (await m.crearFirmaContable({ rut: `7${sufijo}-1`, razonSocial: "Comex", planContratado: "Basico", estado: "Activa" })).id;
+    await m.conFirma(firma, async () => {
+      const [moneda] = await m.db.select().from(m.monedas).where(and(isNull(m.monedas.empresaId), eq(m.monedas.codigo, "CLP")));
+      await m.db.insert(m.usuarios).values({ id: (ctx as { usuarioId: string }).usuarioId, nombre: "Prueba", email: "prueba@example.com" });
+      const [plantilla] = await m.db.select().from(m.planCuentasPlantillas).limit(1);
+      empresa = (await m.crearEmpresaConInicializacion({ rut: "76000000-0", razonSocial: "Importadora", giro: "x", regimenTributario: "General", monedaFuncionalId: moneda!.id, permiteMultimoneda: true, aplicaIfrs: false, planCuentasPlantillaId: plantilla!.id, fechaPrimerPeriodoContable: "2026-01-01", estado: "Activa" } as never)).id;
+      await m.generarEjercicio(empresa, 2026);
+      await m.db.update(m.periodosContables).set({ estado: "Desbloqueado" }).where(eq(m.periodosContables.empresaId, empresa));
+      const monedas = await m.db.select().from(m.monedas).where(eq(m.monedas.empresaId, empresa));
+      clp = monedas.find((x) => x.codigo === "CLP")!.id;
+      usd = monedas.find((x) => x.codigo === "USD")!.id;
+
+      // Cuentas propias de la prueba, copiadas de una cuenta imputable de la plantilla.
+      const plan = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.empresaId, empresa));
+      const base = plan.find((c) => c.codigoCuenta === "2.1.1")!;
+      const nueva = async (codigoCuenta: string, cambios: Partial<typeof m.planCuentas.$inferInsert>) => {
+        const { id: _id, createdAt: _c, updatedAt: _u, ...resto } = base;
+        const [c] = await m.db.insert(m.planCuentas).values({ ...resto, codigoCuenta, nombreCuenta: codigoCuenta, ...cambios }).returning();
+        return c!.id;
+      };
+      const activo = { clase: "Activo", tipoCuenta: "Otra" } as never;
+      cta.existencias = await nueva("T.1", activo);
+      cta.grir = await nueva("T.2", { tipoCuenta: "Otra" } as never);
+      cta.proveedores = await nueva("T.3", { modoMoneda: "Cualquiera" });
+      cta.precio = await nueva("T.4", { clase: "Costos y Gastos", tipoCuenta: "Otra" } as never);
+      cta.cambio = await nueva("T.5", { clase: "Costos y Gastos", tipoCuenta: "Otra" } as never);
+      cta.banco = await nueva("T.6", activo);
+      cta.gasto = await nueva("T.7", { clase: "Costos y Gastos", tipoCuenta: "Otra" } as never);
+      await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "gr_ir", cuentaId: cta.grir });
+      await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "diferencia_cambio", cuentaId: cta.cambio });
+
+      const grupo = await m.crearProductoGrupo(empresa, crearProductoGrupoSchema.parse({ codigo: "IMP", nombre: "Importados", cuentaDiferenciaPrecioDefaultId: cta.precio }));
+      producto = (await m.crearProducto(empresa, crearProductoSchema.parse({ nombre: "Repuesto", grupoId: grupo.id, esCompra: true, esInventario: true }))).id;
+      proveedor = (await m.crearTercero(empresa, { rut: "55555555-5", razonSocial: "Acme Inc", tipoTercero: "Proveedor", esExtranjero: true })).id;
+      // Varios proveedores extranjeros comparten el RUT genérico.
+      await m.crearTercero(empresa, { rut: "55555555-5", razonSocial: "Otro Ltd", tipoTercero: "Proveedor", esExtranjero: true });
+      await m.db.update(m.terceros).set({ cuentaContableAsociadaId: cta.proveedores, monedaId: usd }).where(eq(m.terceros.id, proveedor));
+      const [metodo] = await m.db.insert(m.metodosPago).values({ empresaId: empresa, nombre: "Transferencia USD", tipo: "Transferencia", sentido: "Efectuado", cuentaContableId: cta.banco }).returning();
+      metodoBanco = metodo!.id;
+      for (const t of await m.db.select().from(m.tiposDocumento)) tipoDoc[t.codigoSii] = t.id;
+    });
+  });
+
+  after(async () => {
+    if (!m) return;
+    const { firmasContables } = m.plataforma;
+    const [fila] = await m.dbPlataforma.select().from(firmasContables).where(eq(firmasContables.id, firma));
+    await m.dbPlataforma.delete(firmasContables).where(eq(firmasContables.id, firma));
+    await m.cerrarConexiones();
+    const base = (fila as { baseDatos?: string } | undefined)?.baseDatos;
+    if (!base) return;
+    const servidor = new pg.Client({ connectionString: process.env.FIRMAS_DATABASE_URL });
+    await servidor.connect();
+    await servidor.query(`drop database if exists "${base}" with (force)`);
+    await servidor.end();
+  });
+
+  const lineasDe = (id: string) =>
+    m.db.select().from(m.documentosCompraLineas).where(eq(m.documentosCompraLineas.documentoCompraId, id)).orderBy(asc(m.documentosCompraLineas.numeroLinea));
+
+  /** Saldo (debe − haber) en pesos de cada cuenta de la prueba. */
+  async function saldos() {
+    const lineas = await m.db.select().from(m.asientosLineas);
+    return Object.fromEntries(
+      Object.entries(cta).map(([nombre, id]) => [
+        nombre,
+        lineas.filter((l) => l.cuentaId === id).reduce((a, l) => a + Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional), 0),
+      ]),
+    ) as Record<keyof typeof cta, number>;
+  }
+  /** Cambio en los saldos que produjo una operación. */
+  async function delta<T>(operacion: () => Promise<T>) {
+    const antes = await saldos();
+    const resultado = await operacion();
+    const despues = await saldos();
+    const cambio = Object.fromEntries(
+      Object.entries(despues).map(([k, v]) => [k, v - antes[k as keyof typeof cta]]).filter(([, v]) => v !== 0),
+    );
+    return { resultado, cambio };
+  }
+
+  async function guardar(
+    id: string,
+    docTipo: "pedido" | "entrada_mercaderia" | "factura" | "nota_credito",
+    datos: { fecha: string; tc: number; precio: number; cantidad: number; folio?: string; tipo?: string; base?: string; servicio?: boolean },
+  ) {
+    const lineas = await lineasDe(id);
+    const input = guardarDocumentoCompraSchema.parse({
+      docTipo,
+      modalidad: datos.servicio ? "Servicio" : "Artículo",
+      terceroId: proveedor,
+      tipoDocumentoId: datos.tipo ? tipoDoc[datos.tipo] : null,
+      folio: datos.folio ?? null,
+      fechaEmision: datos.fecha,
+      fechaVencimiento: datos.fecha,
+      fechaContabilizacion: datos.fecha,
+      monedaId: usd,
+      tipoCambio: datos.tc,
+      documentoBaseId: datos.base ?? null,
+      lineas: (lineas.length ? lineas : [null]).map((l) => ({
+        glosa: "Repuesto",
+        productoId: datos.servicio ? null : (l?.productoId ?? producto),
+        cuentaImputacionId: l?.cuentaImputacionId ?? (datos.servicio ? cta.gasto : cta.existencias),
+        cantidad: datos.cantidad,
+        precioUnitario: datos.precio,
+        esExento: true,
+      })),
+    });
+    await m.guardarDocumentoCompraYFinalizar(id, empresa, input, ctx, true);
+    return id;
+  }
+
+  async function recibir(cantidad: number, precio: number, tc: number) {
+    const pedido = await m.crearDocumentoCompra(empresa, { docTipo: "pedido", terceroId: proveedor } as never, ctx);
+    await guardar(pedido.id, "pedido", { fecha: "2026-03-01", tc: 880, precio, cantidad });
+    const [linea] = await lineasDe(pedido.id);
+    const entrada = await m.traerDesdeDocumento(empresa, { documentoBaseId: pedido.id, docTipoDestino: "entrada_mercaderia", lineas: [{ lineaBaseId: linea!.id, cantidad }] }, ctx);
+    return { id: entrada.id, contabilizar: () => guardar(entrada.id, "entrada_mercaderia", { fecha: "2026-03-02", tc, precio, cantidad, tipo: "EXT" }) };
+  }
+
+  async function facturar(entradaId: string, cantidad: number, precio: number, tc: number, folio: string) {
+    const [linea] = await lineasDe(entradaId);
+    const factura = await m.traerDesdeDocumento(empresa, { documentoBaseId: entradaId, docTipoDestino: "factura", tipoDocumentoId: tipoDoc.EXT, lineas: [{ lineaBaseId: linea!.id, cantidad }] }, ctx);
+    return { id: factura.id, contabilizar: () => guardar(factura.id, "factura", { fecha: "2026-03-10", tc, precio, cantidad, folio, tipo: "EXT" }) };
+  }
+
+  const pagar = (documentoId: string, monto: number, tipoCambio: number) =>
+    m.registrarPago(empresa, {
+      tipo: "Efectuado",
+      terceroId: proveedor,
+      fechaPago: "2026-04-01",
+      fechaContabilizacion: "2026-04-01",
+      tipoCambio,
+      medios: [{ metodoPagoId: metodoBanco, monto }],
+      aplicaciones: [{ documentoId, monto }],
+    }, ctx);
+
+  test("recepción, factura y pago a tasas distintas", async () => {
+    await m.conFirma(firma, async () => {
+      // 100 USD recibidos a 900, facturados como 110 USD a 950 y pagados a 980.
+      const entrada = await recibir(100, 1, 900);
+      const recepcion = await delta(entrada.contabilizar);
+      assert.deepEqual(recepcion.cambio, { existencias: 90000, grir: -90000 });
+      const [stock] = await m.db.select().from(m.productoStock).where(eq(m.productoStock.productoId, producto));
+      assert.equal(Number(stock!.costoPromedio), 900);
+
+      const factura = await facturar(entrada.id, 100, 1.1, 950, "INV-1");
+      const registro = await delta(factura.contabilizar);
+      assert.deepEqual(registro.cambio, { grir: 90000, precio: 9500, cambio: 5000, proveedores: -104500 });
+
+      const [abierto] = await m.listarDocumentosAbiertos(empresa, "Efectuado", proveedor);
+      assert.equal(abierto!.monedaExtranjera, "USD");
+      assert.equal(abierto!.saldo, 110);
+
+      const pago = await delta(() => pagar(factura.id, 110, 980));
+      assert.deepEqual(pago.cambio, { proveedores: 104500, cambio: 3300, banco: -107800 });
+      const final = await saldos();
+      assert.equal(final.grir, 0);
+      assert.equal(final.proveedores, 0);
+      assert.equal(final.existencias, 90000);
+
+      const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.documentoReferenciaId, factura.id));
+      const deProveedor = lineas.find((l) => l.cuentaId === cta.proveedores)!;
+      assert.equal(deProveedor.monedaOrigenId, usd);
+      assert.equal(Number(deProveedor.montoHaberOrigen), 110);
+      const deGrir = lineas.find((l) => l.cuentaId === cta.grir)!;
+      assert.equal(deGrir.monedaOrigenId, clp);
+    });
+  });
+
+  test("facturas parciales, abono, nota de crédito y saldo final sin pesos sueltos", async () => {
+    await m.conFirma(firma, async () => {
+      const antes = await saldos();
+      const entrada = await recibir(3, 33.33, 907.35);
+      await entrada.contabilizar();
+      const primera = await facturar(entrada.id, 1, 33.33, 951.77, "INV-2");
+      await primera.contabilizar();
+      const segunda = await facturar(entrada.id, 2, 33.33, 951.77, "INV-3");
+      await segunda.contabilizar();
+      assert.equal((await saldos()).grir, antes.grir, "GR-IR queda en cero tras facturar todo");
+
+      await pagar(segunda.id, 10.01, 966.43);
+      const nota = await m.crearDocumentoCompra(empresa, { docTipo: "nota_credito", terceroId: proveedor, tipoDocumentoId: tipoDoc["EXT-NC"], documentoBaseId: segunda.id } as never, ctx);
+      // Se indica otra tasa: la nota usa igual la de su factura.
+      await guardar(nota.id, "nota_credito", { fecha: "2026-03-20", tc: 999, precio: 5.55, cantidad: 1, folio: "NC-1", tipo: "EXT-NC", base: segunda.id, servicio: true });
+      const [guardada] = await m.db.select().from(m.documentosCompra).where(eq(m.documentosCompra.id, nota.id));
+      assert.equal(Number(guardada!.tipoCambio), 951.77);
+      await pagar(segunda.id, 51.1, 940.02);
+      assert.equal((await saldos()).proveedores, antes.proveedores - Math.round(33.33 * 951.77), "solo queda la primera factura");
+      await pagar(primera.id, 33.33, 933.1);
+      assert.equal((await saldos()).proveedores, antes.proveedores);
+
+      // Todo asiento cuadra en pesos.
+      const porAsiento = new Map<string, number>();
+      for (const l of await m.db.select().from(m.asientosLineas)) {
+        porAsiento.set(l.asientoId, (porAsiento.get(l.asientoId) ?? 0) + Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional));
+      }
+      assert.deepEqual([...porAsiento.values()].filter((v) => v !== 0), []);
+    });
+  });
+
+  test("las anulaciones devuelven los saldos en pesos sin dejar diferencias", async () => {
+    await m.conFirma(firma, async () => {
+      const antes = await saldos();
+      const entrada = await recibir(3, 33.33, 907.35);
+      await entrada.contabilizar();
+      const recibido = await saldos();
+      const factura = await facturar(entrada.id, 3, 33.33, 951.77, "INV-5");
+      await factura.contabilizar();
+      const facturado = await saldos();
+
+      const abono = await pagar(factura.id, 10.01, 966.43);
+      const cuenta = await m.cuentaCorrienteTercero(empresa, proveedor, "2026-12-31");
+      assert.equal(cuenta!.anticiposPorPagar, 0);
+      await m.anularPago(abono.pago.id, empresa, "Prueba", ctx);
+      assert.deepEqual(await saldos(), facturado);
+
+      const total = await pagar(factura.id, 99.99, 940.02);
+      assert.equal((await saldos()).proveedores, antes.proveedores);
+      await m.anularPago(total.pago.id, empresa, "Prueba", ctx);
+
+      await m.anularDocumentoCompra(factura.id, empresa, "Prueba", "2026-04-02", ctx);
+      assert.deepEqual(await saldos(), recibido);
+      await m.anularDocumentoCompra(entrada.id, empresa, "Prueba", "2026-04-02", ctx);
+      assert.deepEqual(await saldos(), antes);
+    });
+  });
+
+  test("avisa qué falta: anticipo, tasa y cuenta del proveedor", async () => {
+    await m.conFirma(firma, async () => {
+      const entrada = await recibir(10, 1, 900);
+      await entrada.contabilizar();
+      const factura = await facturar(entrada.id, 10, 1, 900, "INV-4");
+      await m.db.update(m.terceros).set({ cuentaContableAsociadaId: null }).where(eq(m.terceros.id, proveedor));
+      await assert.rejects(factura.contabilizar(), /Cualquiera/);
+      await m.db.update(m.terceros).set({ cuentaContableAsociadaId: cta.proveedores }).where(eq(m.terceros.id, proveedor));
+      await factura.contabilizar();
+      await assert.rejects(pagar(factura.id, 10, 1), /tipo de cambio/);
+      await assert.rejects(
+        m.registrarPago(empresa, { tipo: "Efectuado", terceroId: proveedor, fechaPago: "2026-04-01", fechaContabilizacion: "2026-04-01", tipoCambio: 950, medios: [{ metodoPagoId: metodoBanco, monto: 15 }], aplicaciones: [{ documentoId: factura.id, monto: 10 }] }, ctx),
+        /anticipos en moneda extranjera/,
+      );
+    });
+  });
+});

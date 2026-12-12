@@ -1,5 +1,5 @@
 import type { RegistrarPagoInput } from "@erp/shared";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "../client";
 import {
   asientosContables,
@@ -11,6 +11,7 @@ import {
   documentosVenta,
   empresas,
   metodosPago,
+  monedas,
   pagos,
   pagosDocumentos,
   pagosMedios,
@@ -22,6 +23,7 @@ import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { obtenerAsientoCompraContabilizado } from "./documentos-compra";
 import { periodoDe } from "./periodos";
+import { contextoMoneda, redondearA, valorLibroCompra } from "./moneda-extranjera";
 import { saldosDocumentos } from "./pagos-saldos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 import { sembrarSeriesPago, siguienteCodigo } from "./series";
@@ -60,6 +62,10 @@ export type DocumentoAbierto = {
   fechaVencimiento: string | null;
   total: number;
   saldo: number;
+  /** Código de la moneda si el documento no está en la moneda funcional. */
+  monedaExtranjera: string | null;
+  /** Tasa a la que se contabilizó el documento. */
+  tipoCambio: number;
 };
 
 /** Facturas y notas de débito contabilizadas con saldo pendiente (ventas para cobros, compras para pagos). */
@@ -92,6 +98,9 @@ export async function listarDocumentosAbiertos(
         fechaVencimiento: d.fechaVencimiento,
         total: Number(d.montoTotal),
         saldo: saldos.get(d.id)?.saldo ?? 0,
+        // Ventas en moneda extranjera: aún no se pueden cobrar.
+        monedaExtranjera: null,
+        tipoCambio: Number(d.tipoCambio),
       }))
       .filter((d) => d.saldo > TOLERANCIA);
   }
@@ -108,6 +117,15 @@ export async function listarDocumentosAbiertos(
     .orderBy(asc(documentosCompra.fechaVencimiento), asc(documentosCompra.fechaEmision));
   const pagables = docs.filter((d) => TIPO_DOC_PAGABLE_COMPRA.has(d.docTipo));
   const saldos = await saldosDocumentos(db, empresaId, "compra", pagables.map((d) => d.id));
+  const extranjeras = new Map(
+    (
+      await db
+        .select({ id: monedas.id, codigo: monedas.codigo })
+        .from(monedas)
+        .innerJoin(empresas, eq(empresas.id, monedas.empresaId))
+        .where(and(eq(monedas.empresaId, empresaId), ne(monedas.id, empresas.monedaFuncionalId)))
+    ).map((m) => [m.id, m.codigo]),
+  );
   return pagables
     .map((d) => ({
       id: d.id,
@@ -118,6 +136,8 @@ export async function listarDocumentosAbiertos(
       fechaVencimiento: d.fechaVencimiento,
       total: Number(d.montoTotal),
       saldo: saldos.get(d.id)?.saldo ?? 0,
+      monedaExtranjera: extranjeras.get(d.monedaId) ?? null,
+      tipoCambio: Number(d.tipoCambio),
     }))
     .filter((d) => d.saldo > TOLERANCIA);
 }
@@ -208,6 +228,10 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
     }
 
     // ── Documentos a los que se aplica (bloqueados para evitar pagos simultáneos) ──
+    // La moneda del pago es la de los documentos que salda.
+    let monedaPagoId: string | null = null;
+    /** Valor en libros (funcional) que descarga cada documento en moneda extranjera. */
+    const funcionalPorDoc = new Map<string, number>();
     const docIds = input.aplicaciones.map((a) => a.documentoId);
     if (docIds.length) {
       const docs =
@@ -246,9 +270,13 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
         if (d.estado !== "contabilizado") throw new Error(`El documento ${etiqueta} no está contabilizado`);
         const pagable = esRecibido ? TIPO_DOC_PAGABLE_VENTA.has(d.tipo) : TIPO_DOC_PAGABLE_COMPRA.has(d.tipo);
         if (!pagable) throw new Error(`El documento ${etiqueta} no admite pagos (solo facturas y notas de débito)`);
-        if (d.monedaId !== empresa.monedaFuncionalId) {
-          throw new Error(`El documento ${etiqueta} está en moneda extranjera: los pagos en moneda extranjera aún no están habilitados`);
+        if (esRecibido && d.monedaId !== empresa.monedaFuncionalId) {
+          throw new Error(`El documento ${etiqueta} está en moneda extranjera: los cobros en moneda extranjera aún no están habilitados`);
         }
+        if (monedaPagoId && d.monedaId !== monedaPagoId) {
+          throw new Error("Un pago solo puede aplicarse a documentos de una misma moneda.");
+        }
+        monedaPagoId = d.monedaId;
         const saldo = saldos.get(a.documentoId)?.saldo ?? 0;
         if (a.monto > saldo + TOLERANCIA) {
           throw new Error(`El monto aplicado al documento ${etiqueta} (${a.monto}) supera su saldo (${saldo})`);
@@ -282,6 +310,63 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
     // ── Encabezado, medios y aplicaciones ──
     const totalMedios = redondear(mediosResueltos.reduce((a, m) => a + m.monto, 0));
     const totalAplicado = redondear(input.aplicaciones.reduce((a, m) => a + m.monto, 0));
+
+    // ── Moneda extranjera ──
+    const moneda = await contextoMoneda(tx, empresaId, monedaPagoId ?? empresa.monedaFuncionalId!);
+    const extranjera = moneda.extranjera;
+    const tc = extranjera ? Number(input.tipoCambio ?? 0) : 1;
+    let cuentaDiferenciaCambio: string | null = null;
+    const soloFuncional = new Set<string>();
+    if (extranjera) {
+      if (tc <= 0 || Math.abs(tc - 1) < 0.000001) {
+        throw new Error(`Indica el tipo de cambio del ${moneda.codigo} en la fecha del pago.`);
+      }
+      if (totalMedios - totalAplicado > 0.005) {
+        throw new Error("Los anticipos en moneda extranjera aún no están habilitados: el pago debe ser igual a lo aplicado a documentos.");
+      }
+      if (mediosResueltos.some((m) => m.metodo.tipo === "Cheque")) {
+        throw new Error("Los pagos en moneda extranjera no se pueden hacer con cheque: usa una transferencia.");
+      }
+      const cuentas = await tx
+        .select({ id: planCuentas.id, codigo: planCuentas.codigoCuenta, modo: planCuentas.modoMoneda, fija: planCuentas.monedaFijaId })
+        .from(planCuentas)
+        .where(and(
+          eq(planCuentas.empresaId, empresaId),
+          inArray(planCuentas.id, [cuentaTercero, ...mediosResueltos.map((m) => m.cuentaId)]),
+        ));
+      for (const m of mediosResueltos) {
+        const banco = m.metodo.cuentaBancariaId ? cbPorId.get(m.metodo.cuentaBancariaId) : undefined;
+        if (banco && banco.monedaId !== empresa.monedaFuncionalId && banco.monedaId !== monedaPagoId) {
+          throw new Error(`El método "${m.metodo.nombre}" usa una cuenta bancaria en otra moneda.`);
+        }
+      }
+      for (const c of cuentas) {
+        const funcional = c.modo === "Funcional" || c.modo === "Local";
+        if (funcional) soloFuncional.add(c.id);
+        if (funcional && c.id === cuentaTercero) {
+          throw new Error(`La cuenta ${c.codigo} del proveedor solo admite la moneda funcional: asígnale al proveedor una cuenta por pagar con modo de moneda "Cualquiera".`);
+        }
+        if (c.modo === "Extranjera fija" && c.fija !== monedaPagoId) {
+          throw new Error(`La cuenta ${c.codigo} está fijada a otra moneda.`);
+        }
+      }
+      const saldos = await saldosDocumentos(tx, empresaId, "compra", docIds);
+      for (const a of input.aplicaciones) {
+        const [doc] = await tx
+          .select({ tc: documentosCompra.tipoCambio })
+          .from(documentosCompra)
+          .where(eq(documentosCompra.id, a.documentoId));
+        // El último pago descarga exactamente lo que queda en libros, sin residuos.
+        const saldaTodo = a.monto >= (saldos.get(a.documentoId)?.saldo ?? 0) - 0.005;
+        funcionalPorDoc.set(
+          a.documentoId,
+          saldaTodo
+            ? await valorLibroCompra(tx, empresaId, a.documentoId, moneda.decimales)
+            : redondearA(a.monto * Number(doc!.tc), moneda.decimales),
+        );
+      }
+      cuentaDiferenciaCambio = await resolverCuentaGeneral(tx, empresaId, "compra", "diferencia_cambio");
+    }
     await sembrarSeriesPago(tx, empresaId);
     const numeroInterno = await siguienteCodigo(tx, empresaId, "pago", esRecibido ? "recibido" : "efectuado");
 
@@ -294,8 +379,8 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
         terceroId: input.terceroId,
         fechaPago: input.fechaPago,
         fechaContabilizacion: input.fechaContabilizacion,
-        monedaId: empresa.monedaFuncionalId,
-        tipoCambio: "1",
+        monedaId: monedaPagoId ?? empresa.monedaFuncionalId!,
+        tipoCambio: tc.toString(),
         montoTotal: totalMedios.toString(),
         montoAplicado: totalAplicado.toString(),
         glosa: input.glosa || null,
@@ -349,6 +434,7 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
           documentoCompraId: esRecibido ? null : a.documentoId,
           documentoVentaId: esRecibido ? a.documentoId : null,
           montoAplicado: a.monto.toString(),
+          montoAplicadoFuncional: (funcionalPorDoc.get(a.documentoId) ?? a.monto).toString(),
         })),
       );
     }
@@ -374,28 +460,73 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
       .returning();
     if (!asiento) throw new Error("No se pudo crear el asiento del pago");
 
-    const linea = (cuentaId: string, debe: number, haber: number, terceroId: string | null, texto: string) => ({
-      asientoId: asiento.id,
-      cuentaId,
-      terceroId,
-      glosa: texto,
-      montoDebeOrigen: debe.toString(),
-      montoHaberOrigen: haber.toString(),
-      monedaOrigenId: empresa.monedaFuncionalId,
-      tipoCambioAplicado: "1",
-      montoDebeFuncional: debe.toString(),
-      montoHaberFuncional: haber.toString(),
-      documentoReferenciaId: pago.id,
-    });
+    // `origen` va en la moneda del pago; si la cuenta solo admite la funcional, se registra convertido.
+    const linea = (
+      cuentaId: string,
+      debe: number,
+      haber: number,
+      terceroId: string | null,
+      texto: string,
+      funcional?: { debe: number; haber: number },
+    ) => {
+      const f = funcional ?? {
+        debe: extranjera ? redondearA(debe * tc, moneda.decimales) : debe,
+        haber: extranjera ? redondearA(haber * tc, moneda.decimales) : haber,
+      };
+      const enFuncional = !extranjera || soloFuncional.has(cuentaId);
+      return {
+        asientoId: asiento.id,
+        cuentaId,
+        terceroId,
+        glosa: texto,
+        montoDebeOrigen: (enFuncional ? f.debe : debe).toString(),
+        montoHaberOrigen: (enFuncional ? f.haber : haber).toString(),
+        monedaOrigenId: enFuncional ? empresa.monedaFuncionalId! : monedaPagoId!,
+        // La cuenta del tercero sale a la tasa de sus documentos, no a la del pago.
+        tipoCambioAplicado: enFuncional ? "1" : ((f.debe + f.haber) / (debe + haber)).toFixed(6),
+        montoDebeFuncional: f.debe.toString(),
+        montoHaberFuncional: f.haber.toString(),
+        documentoReferenciaId: pago.id,
+      };
+    };
     const lineasMedios = mediosResueltos.map((m) =>
       esRecibido
         ? linea(m.cuentaId, m.monto, 0, null, `${m.metodo.nombre}${m.referencia ? ` ${m.referencia}` : m.chequeNumero ? ` cheque ${m.chequeNumero}` : ""}`)
         : linea(m.cuentaId, 0, m.monto, null, `${m.metodo.nombre}${m.referencia ? ` ${m.referencia}` : m.chequeNumero ? ` cheque ${m.chequeNumero}` : ""}`),
     );
+    const libros = [...funcionalPorDoc.values()].reduce((a, v) => a + v, 0);
     const lineaTercero = esRecibido
       ? linea(cuentaTercero, 0, totalMedios, tercero.id, glosa)
-      : linea(cuentaTercero, totalMedios, 0, tercero.id, glosa);
-    await tx.insert(asientosLineas).values(esRecibido ? [...lineasMedios, lineaTercero] : [lineaTercero, ...lineasMedios]);
+      : linea(cuentaTercero, totalMedios, 0, tercero.id, glosa, extranjera ? { debe: libros, haber: 0 } : undefined);
+    const lineasAsiento = esRecibido ? [...lineasMedios, lineaTercero] : [lineaTercero, ...lineasMedios];
+    if (extranjera) {
+      // Lo que se pagó de más o de menos en pesos respecto de los libros.
+      const diferencia = redondearA(
+        lineasAsiento.reduce((a, l) => a + Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional), 0),
+        moneda.decimales,
+      );
+      if (diferencia !== 0) {
+        if (!cuentaDiferenciaCambio) {
+          throw new Error("Configura la cuenta de diferencia de cambio en Determinación de cuentas.");
+        }
+        const debe = diferencia < 0 ? -diferencia : 0;
+        const haber = diferencia > 0 ? diferencia : 0;
+        lineasAsiento.push({
+          asientoId: asiento.id,
+          cuentaId: cuentaDiferenciaCambio,
+          terceroId: null,
+          glosa: "Diferencia de cambio",
+          montoDebeOrigen: debe.toString(),
+          montoHaberOrigen: haber.toString(),
+          monedaOrigenId: empresa.monedaFuncionalId!,
+          tipoCambioAplicado: "1",
+          montoDebeFuncional: debe.toString(),
+          montoHaberFuncional: haber.toString(),
+          documentoReferenciaId: pago.id,
+        });
+      }
+    }
+    await tx.insert(asientosLineas).values(lineasAsiento);
     await registrarAuditoriaCreacionAsiento(tx, empresaId, asiento.id, ctx);
 
     const [final] = await tx
@@ -558,9 +689,13 @@ export async function listarPagos(empresaId: string, tipo: "Recibido" | "Efectua
       montoAplicado: pagos.montoAplicado,
       estado: pagos.estado,
       referencia: pagos.referencia,
+      /** Código de la moneda si el pago no es en moneda funcional. */
+      monedaExtranjera: sql<string | null>`case when ${pagos.monedaId} <> ${empresas.monedaFuncionalId} then ${monedas.codigo} end`,
     })
     .from(pagos)
     .innerJoin(terceros, eq(terceros.id, pagos.terceroId))
+    .innerJoin(empresas, eq(empresas.id, pagos.empresaId))
+    .innerJoin(monedas, eq(monedas.id, pagos.monedaId))
     .where(and(eq(pagos.empresaId, empresaId), eq(pagos.tipo, tipo)))
     .orderBy(desc(pagos.fechaPago), desc(pagos.numeroInterno));
   if (rows.length === 0) return [];
@@ -628,5 +763,7 @@ export async function obtenerPagoConDetalle(pagoId: string, empresaId: string) {
   const reversa = pago.asientoReversaId
     ? await obtenerAsientoCompraContabilizado(pago.asientoReversaId, empresaId)
     : null;
-  return { pago, tercero: tercero ?? null, medios, aplicaciones, asiento, reversa };
+  const moneda = await contextoMoneda(db, empresaId, pago.monedaId);
+  const monedaExtranjera = moneda.extranjera ? moneda.codigo : null;
+  return { pago, monedaExtranjera, tercero: tercero ?? null, medios, aplicaciones, asiento, reversa };
 }

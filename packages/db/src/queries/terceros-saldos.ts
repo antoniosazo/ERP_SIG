@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, lte, sql } from "drizzle-orm";
 import { db } from "../client";
 import { asientosContables, asientosLineas, pagos, planCuentas, terceros } from "../schema";
+import { valorLibroCompra } from "./moneda-extranjera";
 import { listarDocumentosAbiertos } from "./pagos";
 import type { MovimientoMayor } from "./libro-mayor";
 
@@ -131,7 +132,11 @@ export async function cuentaCorrienteTercero(empresaId: string, terceroId: strin
     listarDocumentosAbiertos(empresaId, "Efectuado", terceroId),
   ]);
   const docsPorCobrar = redondear(abiertosVenta.reduce((a, d) => a + d.saldo, 0));
-  const docsPorPagar = redondear(abiertosCompra.reduce((a, d) => a + d.saldo, 0));
+  // Los documentos en moneda extranjera se suman por su valor en libros.
+  const enPesos = await Promise.all(
+    abiertosCompra.map((d) => (d.monedaExtranjera ? valorLibroCompra(db, empresaId, d.id, 0) : d.saldo)),
+  );
+  const docsPorPagar = redondear(enPesos.reduce((a, v) => a + v, 0));
 
   return {
     saldo,

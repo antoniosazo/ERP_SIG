@@ -53,7 +53,19 @@ import {
 
 export type Opcion = { id: string; label: string };
 export type DocReferenciaOpcion = Opcion & { terceroId: string; monedaId: string };
-export type ProveedorOpcion = Opcion & { condicionPagoDias?: number };
+export type ProveedorOpcion = Opcion & {
+  condicionPagoDias?: number;
+  monedaId?: string | null;
+  esExtranjero?: boolean;
+};
+
+/** Tipo de documento de un proveedor extranjero (no emite DTE). */
+const CODIGO_EXTRANJERO: Partial<Record<DocumentoCompraTipo, string>> = {
+  factura: "EXT",
+  entrada_mercaderia: "EXT",
+  nota_credito: "EXT-NC",
+  nota_debito: "EXT-ND",
+};
 export type ProductoCompraOpcion = Opcion & {
   cuentaImputacionId: string | null;
   impuestoId: string | null;
@@ -102,6 +114,7 @@ export function DocumentoCompraForm({
   docsReferencia,
   lineasPendientes,
   lineasFijas,
+  monedaFuncionalId,
 }: {
   empresaId: string;
   /** null = documento nuevo: se crea recién al guardar. */
@@ -127,6 +140,7 @@ export function DocumentoCompraForm({
   /** Saldo pendiente por línea (cuando este documento viene de un pedido). */
   lineasPendientes?: Record<number, number>;
   lineasFijas?: boolean;
+  monedaFuncionalId: string;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -193,6 +207,10 @@ export function DocumentoCompraForm({
   const descGlobal = watch("descuentoGlobalPct");
   const terceroActual = watch("terceroId");
   const monedaActual = watch("monedaId");
+  function cambiarMoneda(monedaId: string) {
+    setValue("monedaId", monedaId);
+    if (monedaId === monedaFuncionalId) setValue("tipoCambio", 1);
+  }
   const facturasQueSePuedenCorregir = useMemo(
     () => docsReferencia.filter((f) => f.terceroId === terceroActual && f.monedaId === monedaActual),
     [docsReferencia, terceroActual, monedaActual],
@@ -344,6 +362,11 @@ export function DocumentoCompraForm({
               const prov = proveedores.find((p) => p.id === pid);
               setValue("condicionPagoDias", prov?.condicionPagoDias ?? 0);
               recomputarVencimiento(prov?.condicionPagoDias ?? 0);
+              cambiarMoneda(prov?.monedaId ?? monedaFuncionalId);
+              const extranjero = prov?.esExtranjero
+                ? tiposDocumento.find((t) => (t as { codigoSii?: string }).codigoSii === CODIGO_EXTRANJERO[docTipo])
+                : undefined;
+              if (extranjero) setValue("tipoDocumentoId", extranjero.id as never);
             }}
             opciones={proveedores}
             placeholder="Selecciona un proveedor"
@@ -409,7 +432,7 @@ export function DocumentoCompraForm({
           "Moneda",
           <Select
             value={watch("monedaId")}
-            onValueChange={(v) => setValue("monedaId", v)}
+            onValueChange={cambiarMoneda}
             disabled={cabeceraOrigenFija}
           >
             <SelectTrigger className="w-full">
@@ -442,7 +465,7 @@ export function DocumentoCompraForm({
         );
       case "tipoCambio":
         return campo(
-          "Tipo de cambio",
+          monedaActual === monedaFuncionalId ? "Tipo de cambio" : "Tipo de cambio a la fecha contable (pesos por 1 unidad)",
           <Input
             type="number"
             step="0.000001"
@@ -684,6 +707,7 @@ export function DocumentoCompraForm({
   const masAbierto =
     readOnly ||
     !!(valoresIniciales.glosa || valoresIniciales.numAtCard || Number(valoresIniciales.descuentoGlobalPct) > 0 || Number(valoresIniciales.tipoCambio) !== 1) ||
+    monedaActual !== monedaFuncionalId ||
     secundarios.some((c) => (errors as Record<string, unknown>)[c.id]);
   const paso = pasoSiguienteCompra(docTipo, estado, esNuevo);
   const permiteBorrador = !esFactura;

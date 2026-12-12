@@ -56,8 +56,8 @@ function TablaAbiertos({ titulo, docs, base }: { titulo: string; docs: Documento
                     {d.fechaVencimiento ?? "—"}
                     {vencido ? " (vencido)" : ""}
                   </td>
-                  <td className="text-right tabular-nums">{fmt(d.total)}</td>
-                  <td className="text-right tabular-nums">{fmt(d.saldo)}</td>
+                  <td className="text-right tabular-nums">{d.monedaExtranjera && `${d.monedaExtranjera} `}{fmt(d.total)}</td>
+                  <td className="text-right tabular-nums">{d.monedaExtranjera && `${d.monedaExtranjera} `}{fmt(d.saldo)}</td>
                 </tr>
               );
             })}

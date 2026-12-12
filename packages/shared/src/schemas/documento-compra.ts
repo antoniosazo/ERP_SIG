@@ -19,9 +19,10 @@ export type CrearDocumentoCompraInput = z.infer<typeof crearDocumentoCompraSchem
 
 /** Tipos SII válidos para documentos tributarios de compra. */
 export const CODIGOS_SII_COMPRA_POR_TIPO: Partial<Record<DocumentoCompraTipo, readonly string[]>> = {
-  factura: ["33", "34", "46", "HON"],
-  nota_credito: ["61"],
-  nota_debito: ["56"],
+  // EXT*: documentos de proveedores extranjeros (no son DTE).
+  factura: ["33", "34", "46", "HON", "EXT"],
+  nota_credito: ["61", "EXT-NC"],
+  nota_debito: ["56", "EXT-ND"],
 };
 
 export function codigoSiiPermitidoParaCompra(tipo: DocumentoCompraTipo, codigoSii: string) {

@@ -38,6 +38,9 @@ const camposTerceroBase = {
   esEmisorBoletaHonorarios: z.boolean().default(false),
   esReceptorBoletaHonorarios: z.boolean().default(false),
   pendienteCompletar: z.boolean().default(false),
+  /** Proveedor o cliente del extranjero: usa el RUT genérico, que puede repetirse. */
+  esExtranjero: z.boolean().default(false),
+  identificacionExtranjera: z.string().trim().max(60).nullish(),
   activo: z.boolean().default(true),
   bloqueado: z.boolean().default(false),
   motivoBloqueo: z.string().trim().max(500).nullish(),
@@ -48,6 +51,7 @@ export const crearTerceroSchema = z.object({
   rut: camposTerceroBase.rut,
   razonSocial: camposTerceroBase.razonSocial,
   tipoTercero: camposTerceroBase.tipoTercero,
+  esExtranjero: camposTerceroBase.esExtranjero.optional(),
 });
 export type CrearTerceroInput = z.infer<typeof crearTerceroSchema>;
 

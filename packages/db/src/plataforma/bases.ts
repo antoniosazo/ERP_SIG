@@ -5,7 +5,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { sembrarCatalogos } from "../catalogos";
 import { conexionesDeFirma, dbDeUrl, dbPlataforma, olvidarConexionFirma, poolDeUrl, urlConBase, VERSION_ESQUEMA_FIRMA } from "../client";
-import { tiposDocumento } from "../schema";
+import { monedas } from "../schema";
 import { cifrarConexiones, type ConexionesFirma } from "./cripto";
 import { crearProyectoNeon } from "./neon";
 import { firmasContables } from "./schema";
@@ -172,7 +172,8 @@ export async function prepararBaseFirma(firmaId: string) {
   const r = await migrarBaseFirma(firmaId, {
     // Antes de marcarla "lista": la app no debe ver una base sin catálogos.
     despuesDeMigrar: async (base) => {
-      const yaSembrada = await base.select({ id: tiposDocumento.id }).from(tiposDocumento).limit(1);
+      // Se mira monedas: algunas migraciones ya insertan tipos de documento.
+      const yaSembrada = await base.select({ id: monedas.id }).from(monedas).limit(1);
       if (yaSembrada.length === 0) await sembrarCatalogos(base);
     },
   });

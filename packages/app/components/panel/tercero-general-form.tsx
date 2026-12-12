@@ -177,6 +177,19 @@ export function TerceroGeneralForm({
               <input type="checkbox" className="size-4" {...register("activo")} /> Activo
             </label>
             <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4"
+                {...register("esExtranjero", {
+                  // El RUT genérico de extranjeros evita tener que buscarlo.
+                  onChange: (e) => {
+                    if (e.target.checked && !getValues("rut")?.trim()) setValue("rut", "55555555-5");
+                  },
+                })}
+              />{" "}
+              Extranjero (usa RUT 55.555.555-5)
+            </label>
+            <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" className="size-4" {...register("bloqueado")} /> Bloqueado
             </label>
             <label className="flex items-center gap-2 text-sm">
@@ -184,6 +197,12 @@ export function TerceroGeneralForm({
               pendiente
             </label>
           </div>
+          {watch("esExtranjero") && (
+            <div className="space-y-2">
+              <Label htmlFor="idExtranjera">Identificación tributaria en su país</Label>
+              <Input id="idExtranjera" {...register("identificacionExtranjera")} />
+            </div>
+          )}
           {bloqueado && (
             <div className="space-y-2">
               <Label htmlFor="motivoBloqueo">Motivo del bloqueo</Label>

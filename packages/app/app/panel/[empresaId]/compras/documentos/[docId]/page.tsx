@@ -192,6 +192,7 @@ export default async function DocumentoCompraDetallePage({
           documento.docTipo !== "nota_debito"
         }
         {...opciones}
+        monedaFuncionalId={empresa?.monedaFuncionalId ?? ""}
         valoresIniciales={{
           modalidad: documento.modalidad,
           docTipo: documento.docTipo,

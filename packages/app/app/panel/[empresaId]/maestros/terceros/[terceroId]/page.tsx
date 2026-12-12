@@ -121,6 +121,8 @@ export default async function TerceroDetallePage({
           esEmisorBoletaHonorarios: tercero.esEmisorBoletaHonorarios,
           esReceptorBoletaHonorarios: tercero.esReceptorBoletaHonorarios,
           pendienteCompletar: tercero.pendienteCompletar,
+          esExtranjero: tercero.esExtranjero,
+          identificacionExtranjera: tercero.identificacionExtranjera ?? "",
           activo: tercero.activo,
           bloqueado: tercero.bloqueado,
           motivoBloqueo: tercero.motivoBloqueo ?? "",

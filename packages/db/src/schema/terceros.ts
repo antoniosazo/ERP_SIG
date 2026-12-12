@@ -58,13 +58,17 @@ export const terceros = pgTable(
     esEmisorBoletaHonorarios: boolean("es_emisor_boleta_honorarios").notNull().default(false),
     esReceptorBoletaHonorarios: boolean("es_receptor_boleta_honorarios").notNull().default(false),
     pendienteCompletar: boolean("pendiente_completar").notNull().default(false),
+    esExtranjero: boolean("es_extranjero").notNull().default(false),
+    /** Número de identificación tributaria en su país. */
+    identificacionExtranjera: text("identificacion_extranjera"),
     activo: boolean("activo").notNull().default(true),
     bloqueado: boolean("bloqueado").notNull().default(false),
     motivoBloqueo: text("motivo_bloqueo"),
     ...timestampsColumns,
   },
   (t) => [
-    uniqueIndex("terceros_empresa_rut_unique").on(t.empresaId, t.rut),
+    // Los proveedores extranjeros comparten el RUT genérico 55.555.555-5.
+    uniqueIndex("terceros_empresa_rut_unique").on(t.empresaId, t.rut).where(sql`not ${t.esExtranjero}`),
     uniqueIndex("terceros_empresa_codigo_unique")
       .on(t.empresaId, t.codigo)
       .where(sql`${t.codigo} is not null`),

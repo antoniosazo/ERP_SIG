@@ -26,6 +26,8 @@ type DocAbierto = {
   fechaVencimiento: string | null;
   total: number;
   saldo: number;
+  monedaExtranjera: string | null;
+  tipoCambio: number;
 };
 type MedioForm = {
   clave: number;
@@ -69,6 +71,7 @@ export function PagoForm({
   const [fechaContab, setFechaContab] = useState(hoy());
   const [glosa, setGlosa] = useState("");
   const [referencia, setReferencia] = useState("");
+  const [tipoCambio, setTipoCambio] = useState("");
   const [docs, setDocs] = useState<DocAbierto[]>([]);
   const [cargandoDocs, setCargandoDocs] = useState(!!terceroInicialId);
   const [seleccion, setSeleccion] = useState<Record<string, string>>({}); // documentoId → monto
@@ -127,6 +130,15 @@ export function PagoForm({
 
   const anticipo = Math.max(totalMedios - totalAplicado, 0);
   const faltante = totalAplicado - totalMedios;
+  // La moneda del pago es la de los documentos seleccionados.
+  const marcados = docs.filter((d) => d.id in seleccion);
+  const moneda = marcados[0]?.monedaExtranjera ?? null;
+  const monedasMezcladas = marcados.some((d) => d.monedaExtranjera !== moneda);
+  const tc = num(tipoCambio);
+  const enPesos = moneda ? Math.round(totalMedios * tc) : 0;
+  const enLibros = moneda
+    ? marcados.reduce((a, d) => a + Math.round(num(seleccion[d.id] ?? "") * d.tipoCambio), 0)
+    : 0;
 
   function alternarDoc(d: DocAbierto) {
     setSeleccion((prev) => {
@@ -147,6 +159,7 @@ export function PagoForm({
       const r = await registrarPagoAction(empresaId, {
         tipo,
         terceroId,
+        tipoCambio: moneda ? tc : null,
         fechaPago,
         fechaContabilizacion: fechaContab,
         glosa: glosa || null,
@@ -264,8 +277,12 @@ export function PagoForm({
                         <td className="px-3 py-2 font-mono">{d.folio ?? "—"}</td>
                         <td className="px-3 py-2">{d.fechaEmision}</td>
                         <td className={`px-3 py-2 ${vencido ? "text-destructive" : ""}`}>{d.fechaVencimiento ?? "—"}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{fmt(d.total)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{fmt(d.saldo)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {d.monedaExtranjera && `${d.monedaExtranjera} `}{fmt(d.total)}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {d.monedaExtranjera && `${d.monedaExtranjera} `}{fmt(d.saldo)}
+                        </td>
                         <td className="px-3 py-2 text-right">
                           {marcado && (
                             <MontoInput
@@ -384,6 +401,34 @@ export function PagoForm({
         </CardContent>
       </Card>
 
+      {moneda && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Pago en {moneda}</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="space-y-2">
+              <Label htmlFor="tipoCambio">Tipo de cambio del pago (pesos por 1 {moneda})</Label>
+              <Input id="tipoCambio" type="number" step="0.000001" min="0" value={tipoCambio} onChange={(e) => setTipoCambio(e.target.value)} />
+            </div>
+            {tc > 0 && (
+              <div className="space-y-1 text-sm sm:col-span-2 lg:col-span-3">
+                <p>Salen del banco: <span className="tabular-nums">$ {fmt(enPesos)}</span></p>
+                <p>Registrado en libros: <span className="tabular-nums">$ {fmt(enLibros)}</span></p>
+                <p className="text-muted-foreground">
+                  {enPesos === enLibros
+                    ? "Sin diferencia de cambio."
+                    : `${enPesos > enLibros ? "Pérdida" : "Ganancia"} por diferencia de cambio: $ ${fmt(Math.abs(enPesos - enLibros))}`}
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+      {monedasMezcladas && (
+        <p role="alert" className="text-sm text-destructive">Un pago solo puede incluir documentos de una misma moneda.</p>
+      )}
+
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1 text-sm">
           <div className="flex justify-between gap-8">
@@ -409,7 +454,7 @@ export function PagoForm({
         </div>
         <div className="flex gap-2">
           <VolverBoton fallbackHref={`/panel/${empresaId}/tesoreria/${meta.slug}`} />
-          <Button onClick={registrar} disabled={isPending || totalMedios <= 0 || faltante > 0.005}>
+          <Button onClick={registrar} disabled={isPending || totalMedios <= 0 || faltante > 0.005 || monedasMezcladas || (!!moneda && tc <= 0)}>
             {isPending ? "Registrando…" : `Registrar y contabilizar`}
           </Button>
         </div>

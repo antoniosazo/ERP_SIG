@@ -166,6 +166,8 @@ export const pagosDocumentos = pgTable(
     documentoVentaId: uuid("documento_venta_id").references(() => documentosVenta.id, { onDelete: "restrict" }),
     /** Negativo cuando reabre la deuda por un cheque protestado. */
     montoAplicado: montoColumn("monto_aplicado").notNull(),
+    /** Valor en moneda funcional descargado del saldo del documento (null en registros antiguos). */
+    montoAplicadoFuncional: montoColumn("monto_aplicado_funcional"),
     chequeId: uuid("cheque_id").references(() => cheques.id, { onDelete: "restrict" }),
   },
   (t) => [

@@ -1,0 +1,172 @@
+/**
+ * Contabilización en moneda extranjera.
+ *
+ * Criterio: cada documento se registra al tipo de cambio de su fecha. Las partidas no
+ * monetarias (existencias, GR-IR, gasto) conservan ese valor; la diferencia que aparece al
+ * facturar o pagar a otro tipo de cambio va a la cuenta de diferencia de cambio. Los saldos
+ * abiertos no se revalorizan (pendiente: ajuste de cierre).
+ *
+ * Los documentos en moneda funcional no pasan por aquí.
+ */
+import { and, desc, eq, inArray, lte } from "drizzle-orm";
+import { db } from "../client";
+import type { Tx } from "../client";
+import { documentosCompra, empresas, monedas, pagos, pagosDocumentos, tiposCambio } from "../schema";
+
+type Exec = Pick<typeof db, "select"> | Tx;
+
+export const redondearA = (x: number, decimales: number) => {
+  const f = 10 ** decimales;
+  return Math.round((x + Number.EPSILON) * f) / f;
+};
+
+export type ContextoMoneda = {
+  funcionalId: string;
+  /** Decimales de la moneda funcional (CLP: 0). */
+  decimales: number;
+  codigo: string;
+  extranjera: boolean;
+};
+
+export async function contextoMoneda(exec: Exec, empresaId: string, monedaId: string): Promise<ContextoMoneda> {
+  const [empresa] = await exec
+    .select({ funcionalId: empresas.monedaFuncionalId })
+    .from(empresas)
+    .where(eq(empresas.id, empresaId));
+  if (!empresa?.funcionalId) throw new Error("La empresa no tiene una moneda funcional configurada.");
+  const filas = await exec
+    .select({ id: monedas.id, codigo: monedas.codigo, decimales: monedas.decimales })
+    .from(monedas)
+    .where(and(eq(monedas.empresaId, empresaId), inArray(monedas.id, [empresa.funcionalId, monedaId])));
+  const funcional = filas.find((m) => m.id === empresa.funcionalId);
+  const moneda = filas.find((m) => m.id === monedaId);
+  if (!funcional || !moneda) throw new Error("La moneda no pertenece a esta empresa.");
+  return {
+    funcionalId: funcional.id,
+    decimales: funcional.decimales,
+    codigo: moneda.codigo,
+    extranjera: moneda.id !== funcional.id,
+  };
+}
+
+/** Último tipo de cambio registrado hasta la fecha (null si no hay ninguno). */
+export async function tipoCambioDelDia(exec: Exec, monedaId: string, fecha: string): Promise<number | null> {
+  const [fila] = await exec
+    .select({ valor: tiposCambio.valorEnClp })
+    .from(tiposCambio)
+    .where(and(eq(tiposCambio.monedaId, monedaId), lte(tiposCambio.fecha, fecha)))
+    .orderBy(desc(tiposCambio.fecha))
+    .limit(1);
+  return fila ? Number(fila.valor) : null;
+}
+
+export type FilaConMoneda = {
+  cuentaId: string;
+  centroCostoId: string | null;
+  terceroId: string | null;
+  glosa: string;
+  /** Monto en la moneda del documento; tras convertir, en la moneda en que se registra la línea. */
+  debe: number;
+  haber: number;
+  debeFuncional?: number;
+  haberFuncional?: number;
+  monedaId?: string;
+  tipoCambio?: number;
+  /** Saldo por pagar o cobrar: debe quedar en la moneda del documento. */
+  monetaria?: boolean;
+};
+
+/**
+ * Completa cada línea con su monto funcional. Las cuentas que solo admiten moneda funcional
+ * se registran en pesos; las demás, en la moneda del documento con su equivalente. Lo que no
+ * cuadre en pesos (cambio de tasa entre documentos o redondeo) va a diferencia de cambio.
+ */
+export function convertirAFuncional(
+  filas: FilaConMoneda[],
+  opciones: {
+    moneda: ContextoMoneda;
+    monedaDocumentoId: string;
+    tipoCambio: number;
+    /** Ids de las cuentas que solo admiten la moneda funcional. */
+    soloFuncional: Set<string>;
+    cuentaDiferenciaCambio: string | null;
+  },
+): string | null {
+  const { moneda, monedaDocumentoId, tipoCambio, soloFuncional } = opciones;
+  for (const f of filas) {
+    f.debeFuncional ??= redondearA(f.debe * tipoCambio, moneda.decimales);
+    f.haberFuncional ??= redondearA(f.haber * tipoCambio, moneda.decimales);
+    if (soloFuncional.has(f.cuentaId) && !f.monetaria) {
+      f.debe = f.debeFuncional;
+      f.haber = f.haberFuncional;
+      f.monedaId = moneda.funcionalId;
+      f.tipoCambio = 1;
+    } else {
+      f.monedaId = monedaDocumentoId;
+      f.tipoCambio = tipoCambio;
+    }
+  }
+  const diferencia = redondearA(
+    filas.reduce((a, f) => a + f.debeFuncional! - f.haberFuncional!, 0),
+    moneda.decimales,
+  );
+  if (diferencia === 0) return null;
+  if (!opciones.cuentaDiferenciaCambio) {
+    return "Configura la cuenta de diferencia de cambio en Determinación de cuentas.";
+  }
+  const debe = diferencia < 0 ? -diferencia : 0;
+  const haber = diferencia > 0 ? diferencia : 0;
+  filas.push({
+    cuentaId: opciones.cuentaDiferenciaCambio,
+    centroCostoId: null,
+    terceroId: null,
+    glosa: "Diferencia de cambio",
+    debe,
+    haber,
+    debeFuncional: debe,
+    haberFuncional: haber,
+    monedaId: moneda.funcionalId,
+    tipoCambio: 1,
+  });
+  return null;
+}
+
+/**
+ * Valor en libros (moneda funcional) que le queda a una factura o nota de débito de compra en
+ * moneda extranjera: su valor contabilizado, menos notas de crédito y pagos vigentes.
+ */
+export async function valorLibroCompra(
+  exec: Exec,
+  empresaId: string,
+  documentoId: string,
+  decimales: number,
+): Promise<number> {
+  const [doc] = await exec
+    .select({ total: documentosCompra.montoTotal, tc: documentosCompra.tipoCambio })
+    .from(documentosCompra)
+    .where(and(eq(documentosCompra.id, documentoId), eq(documentosCompra.empresaId, empresaId)));
+  if (!doc) throw new Error("El documento no existe");
+  const notas = await exec
+    .select({ total: documentosCompra.montoTotal, tc: documentosCompra.tipoCambio })
+    .from(documentosCompra)
+    .where(and(
+      eq(documentosCompra.empresaId, empresaId),
+      eq(documentosCompra.documentoBaseId, documentoId),
+      eq(documentosCompra.docTipo, "nota_credito"),
+      eq(documentosCompra.estado, "contabilizado"),
+    ));
+  const aplicados = await exec
+    .select({ monto: pagosDocumentos.montoAplicadoFuncional })
+    .from(pagosDocumentos)
+    .innerJoin(pagos, eq(pagos.id, pagosDocumentos.pagoId))
+    .where(and(
+      eq(pagos.empresaId, empresaId),
+      eq(pagos.estado, "contabilizado"),
+      eq(pagosDocumentos.documentoCompraId, documentoId),
+    ));
+  const libro = (d: { total: string; tc: string }) => redondearA(Number(d.total) * Number(d.tc), decimales);
+  return redondearA(
+    libro(doc) - notas.reduce((a, n) => a + libro(n), 0) - aplicados.reduce((a, p) => a + Number(p.monto ?? 0), 0),
+    decimales,
+  );
+}

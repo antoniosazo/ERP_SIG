@@ -28,6 +28,8 @@ export const registrarPagoSchema = z
   .object({
     tipo: z.enum(PAGO_TIPO),
     terceroId: uuid,
+    /** Solo para pagar documentos en moneda extranjera: tasa del día del pago. */
+    tipoCambio: z.number().positive("El tipo de cambio debe ser mayor a 0").nullish(),
     fechaPago: fechaISO,
     fechaContabilizacion: fechaISO,
     glosa: z.string().trim().max(500).nullish(),

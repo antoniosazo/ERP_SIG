@@ -50,6 +50,7 @@ export async function PagosListaPage({ empresaId, tipo }: { empresaId: string; t
           montoTotal: Number(p.montoTotal),
           montoAplicado: Number(p.montoAplicado),
           estado: p.estado,
+          monedaExtranjera: p.monedaExtranjera,
         }))}
       />
     </>
@@ -112,7 +113,7 @@ export async function PagoDetallePage({
   const meta = PAGO_META[tipo];
   const d = await obtenerPagoConDetalle(pagoId, empresaId);
   if (!d || d.pago.tipo !== tipo) notFound();
-  const { pago, tercero, medios, aplicaciones, asiento, reversa } = d;
+  const { pago, monedaExtranjera, tercero, medios, aplicaciones, asiento, reversa } = d;
   const total = Number(pago.montoTotal);
   const aplicado = Number(pago.montoAplicado);
   const anulado = pago.estado === "anulado";
@@ -145,8 +146,9 @@ export async function PagoDetallePage({
         <CardContent className="grid gap-4 pt-6 sm:grid-cols-2 lg:grid-cols-4">
           <Dato etiqueta={`Fecha del ${meta.accion}`}>{pago.fechaPago}</Dato>
           <Dato etiqueta="Fecha de contabilización">{pago.fechaContabilizacion}</Dato>
-          <Dato etiqueta="Total">{fmt(total)}</Dato>
-          <Dato etiqueta="Aplicado a documentos">{fmt(aplicado)}</Dato>
+          <Dato etiqueta="Total">{monedaExtranjera && `${monedaExtranjera} `}{fmt(total)}</Dato>
+          {monedaExtranjera && <Dato etiqueta="Tipo de cambio del pago">{fmt(Number(pago.tipoCambio))}</Dato>}
+          <Dato etiqueta="Aplicado a documentos">{monedaExtranjera && `${monedaExtranjera} `}{fmt(aplicado)}</Dato>
           {total - aplicado > 0.005 && <Dato etiqueta="Anticipo (sin documento)">{fmt(total - aplicado)}</Dato>}
           {pago.referencia && <Dato etiqueta="Referencia">{pago.referencia}</Dato>}
           {pago.glosa && <Dato etiqueta="Glosa">{pago.glosa}</Dato>}
@@ -181,7 +183,7 @@ export async function PagoDetallePage({
                       .filter(Boolean)
                       .join(" · ") || "—"}
                   </td>
-                  <td className="text-right tabular-nums">{fmt(Number(m.monto))}</td>
+                  <td className="text-right tabular-nums">{monedaExtranjera && `${monedaExtranjera} `}{fmt(Number(m.monto))}</td>
                 </tr>
               ))}
             </tbody>
@@ -220,8 +222,8 @@ export async function PagoDetallePage({
                     </td>
                     <td className="font-mono">{a.folio ?? "—"}</td>
                     <td>{a.fechaEmision}</td>
-                    <td className="text-right tabular-nums">{fmt(a.total)}</td>
-                    <td className="text-right tabular-nums">{fmt(a.montoAplicado)}</td>
+                    <td className="text-right tabular-nums">{monedaExtranjera && `${monedaExtranjera} `}{fmt(a.total)}</td>
+                    <td className="text-right tabular-nums">{monedaExtranjera && `${monedaExtranjera} `}{fmt(a.montoAplicado)}</td>
                   </tr>
                 ))}
               </tbody>

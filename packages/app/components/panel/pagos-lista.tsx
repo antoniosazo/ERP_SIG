@@ -19,6 +19,7 @@ export type PagoFila = {
   montoTotal: number;
   montoAplicado: number;
   estado: string;
+  monedaExtranjera: string | null;
 };
 
 const fmt = (n: number) => n.toLocaleString("es-CL");
@@ -81,7 +82,7 @@ export function PagosLista({
                     </TerceroEnlace>
                   </TableCell>
                   <TableCell className="text-muted-foreground">{p.medios || "—"}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmt(p.montoTotal)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{p.monedaExtranjera && `${p.monedaExtranjera} `}{fmt(p.montoTotal)}</TableCell>
                   <TableCell className="text-right tabular-nums">{fmt(p.montoAplicado)}</TableCell>
                   <TableCell className="text-right tabular-nums">{fmt(Math.max(p.montoTotal - p.montoAplicado, 0))}</TableCell>
                   <TableCell>

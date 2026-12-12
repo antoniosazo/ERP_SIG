@@ -36,6 +36,13 @@
       "when": 1796952603755,
       "tag": "0004_excepciones_permisos",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797101157241,
+      "tag": "0005_salty_rage",
+      "breakpoints": true
     }
   ]
 }

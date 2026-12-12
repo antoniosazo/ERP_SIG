@@ -50,6 +50,11 @@ export async function obtenerTerceroConDetalle(terceroId: string, empresaId: str
   return { tercero, contactos, direcciones, cuentasBancarias };
 }
 
+/** El RUT genérico de extranjeros siempre marca al socio como extranjero. */
+function esExtranjero(input: { rut: string; esExtranjero?: boolean }) {
+  return !!input.esExtranjero || normalizarRut(input.rut) === normalizarRut("55555555-5");
+}
+
 function valoresEditables(input: EditarTerceroInput) {
   return {
     rut: normalizarRut(input.rut),
@@ -74,6 +79,8 @@ function valoresEditables(input: EditarTerceroInput) {
     esEmisorBoletaHonorarios: input.esEmisorBoletaHonorarios,
     esReceptorBoletaHonorarios: input.esReceptorBoletaHonorarios,
     pendienteCompletar: input.pendienteCompletar,
+    esExtranjero: esExtranjero(input),
+    identificacionExtranjera: esExtranjero(input) ? input.identificacionExtranjera || null : null,
     activo: input.activo,
     bloqueado: input.bloqueado,
     motivoBloqueo: input.bloqueado ? (input.motivoBloqueo ?? null) : null,
@@ -96,6 +103,7 @@ export async function crearTercero(
         rut: normalizarRut(input.rut),
         razonSocial: input.razonSocial,
         tipoTercero: input.tipoTercero,
+        esExtranjero: esExtranjero(input),
       })
       .returning();
     if (!tercero) throw new Error("No se pudo crear el tercero");

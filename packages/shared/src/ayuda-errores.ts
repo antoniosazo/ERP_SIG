@@ -60,6 +60,7 @@ export const AYUDAS_ERROR: readonly AyudaError[] = [
     "En «Cuenta por cobrar (general)», elige la cuenta de clientes.",
   ),
   cuenta("gr-ir", /cuenta puente GR-IR/, "En «Cuenta puente GR-IR», elige la cuenta transitoria de pasivo."),
+  cuenta("diferencia-cambio", /cuenta de diferencia de cambio/, "En «Diferencia de cambio», elige la cuenta de resultado."),
   cuenta("existencias", /cuenta de Existencias/, "En «Existencias (general)», elige la cuenta de inventario."),
   cuenta("costo-venta", /cuenta de Costo de venta/, "En «Costo de venta (general)», elige la cuenta de costo."),
   cuenta(

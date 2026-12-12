@@ -83,6 +83,7 @@ export default async function NuevoDocumentoCompraPage({
         hoy={hoy}
         config={config}
         {...opciones}
+        monedaFuncionalId={empresa?.monedaFuncionalId ?? ""}
         valoresIniciales={{
           modalidad: "Artículo",
           docTipo,

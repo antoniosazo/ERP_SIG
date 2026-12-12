@@ -33,7 +33,16 @@ import {
 } from "../schema";
 import { crearActivoDesdeCompra } from "./activos-fijos";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
-import { tienePagosAplicados } from "./pagos-saldos";
+import {
+  contextoMoneda,
+  convertirAFuncional,
+  redondearA,
+  tipoCambioDelDia,
+  valorLibroCompra,
+  type ContextoMoneda,
+  type FilaConMoneda,
+} from "./moneda-extranjera";
+import { saldosDocumentos, tienePagosAplicados } from "./pagos-saldos";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 import { periodoDe } from "./periodos";
@@ -605,6 +614,9 @@ async function crearDocumentoCompraTx(
   await sembrarSeriesCompra(tx, empresaId);
   const numeroInterno = await siguienteCodigo(tx, empresaId, "compra", input.docTipo);
   const hoy = new Date().toISOString().slice(0, 10);
+  const tcHoy = monedaEmpresa.id !== empresa?.monedaFuncionalId
+    ? await tipoCambioDelDia(tx, monedaEmpresa.id, hoy)
+    : null;
   const [doc] = await tx
     .insert(documentosCompra)
     .values({
@@ -617,6 +629,7 @@ async function crearDocumentoCompraTx(
       fechaContabilizacion: hoy,
       fechaVencimiento: sumarDiasISO(hoy, tercero.condicionPagoDias ?? 0),
       monedaId: monedaEmpresa.id,
+      ...(tcHoy ? { tipoCambio: tcHoy.toString() } : {}),
       condicionPagoDias: tercero.condicionPagoDias,
       documentoBaseId: input.documentoBaseId ?? null,
       usuarioCreacionId: ctx?.usuarioId ?? null,
@@ -681,6 +694,19 @@ async function guardarDocumentoCompraTx(
       .where(eq(empresas.id, empresaId));
     if (empresa?.monedaFuncionalId === input.monedaId && Math.abs(input.tipoCambio - 1) > 0.000001) {
       throw new Error("El tipo de cambio de un documento en moneda funcional debe ser 1.");
+    }
+    let tipoCambio = input.tipoCambio;
+    // Sin tasa indicada se usa la registrada para la fecha, si existe.
+    if (empresa?.monedaFuncionalId !== input.monedaId && !tipoCambioValido(tipoCambio)) {
+      tipoCambio = (await tipoCambioDelDia(tx, input.monedaId, input.fechaContabilizacion)) ?? tipoCambio;
+    }
+    // Una nota de crédito en moneda extranjera revierte la factura a la misma tasa.
+    if (antes.docTipo === "nota_credito" && input.documentoBaseId && empresa?.monedaFuncionalId !== input.monedaId) {
+      const [factura] = await tx
+        .select({ tc: documentosCompra.tipoCambio })
+        .from(documentosCompra)
+        .where(and(eq(documentosCompra.id, input.documentoBaseId), eq(documentosCompra.empresaId, empresaId)));
+      if (factura) tipoCambio = Number(factura.tc);
     }
 
     const idsImp = input.lineas.map((l) => l.impuestoId).filter((x): x is string => !!x);
@@ -787,7 +813,7 @@ async function guardarDocumentoCompraTx(
         fechaContabilizacion: input.fechaContabilizacion,
         numAtCard: input.numAtCard || null,
         monedaId: input.monedaId,
-        tipoCambio: input.tipoCambio.toString(),
+        tipoCambio: tipoCambio.toString(),
         descuentoGlobalPct: (input.descuentoGlobalPct ?? 0).toString(),
         condicionPagoDias: input.condicionPagoDias ?? null,
         glosa: input.glosa || null,
@@ -910,21 +936,6 @@ export async function traerDesdeDocumento(
     if (input.docTipoDestino === "factura") {
       await validarTipoDocumentoCompra(tx, input.tipoDocumentoId, "factura");
     }
-    if (input.docTipoDestino === "entrada_mercaderia") {
-      const [empresa] = await tx
-        .select({ monedaFuncionalId: empresas.monedaFuncionalId })
-        .from(empresas)
-        .where(eq(empresas.id, empresaId));
-      if (!empresa?.monedaFuncionalId || base.monedaId !== empresa.monedaFuncionalId) {
-        throw new Error(
-          "La recepción de inventario solo está disponible en la moneda funcional de la empresa.",
-        );
-      }
-      if (Math.abs(Number(base.tipoCambio) - 1) > 0.000001) {
-        throw new Error("El tipo de cambio de una recepción en moneda funcional debe ser 1.");
-      }
-    }
-
     const baseLineas = await tx
       .select()
       .from(documentosCompraLineas)
@@ -994,6 +1005,8 @@ export async function traerDesdeDocumento(
     await sembrarSeriesCompra(tx, empresaId);
     const numeroInterno = await siguienteCodigo(tx, empresaId, "compra", input.docTipoDestino);
     const hoy = new Date().toISOString().slice(0, 10);
+    const moneda = await contextoMoneda(tx, empresaId, base.monedaId);
+    const tcHoy = moneda.extranjera ? await tipoCambioDelDia(tx, base.monedaId, hoy) : null;
     const [nuevo] = await tx
       .insert(documentosCompra)
       .values({
@@ -1007,7 +1020,7 @@ export async function traerDesdeDocumento(
         fechaContabilizacion: hoy,
         fechaVencimiento: sumarDiasISO(hoy, base.condicionPagoDias ?? 0),
         monedaId: base.monedaId,
-        tipoCambio: base.tipoCambio,
+        tipoCambio: tcHoy?.toString() ?? base.tipoCambio,
         descuentoGlobalPct: base.descuentoGlobalPct,
         condicionPagoDias: base.condicionPagoDias,
         documentoBaseId: base.id,
@@ -1189,14 +1202,7 @@ export async function cerrarPedidoCompra(
 
 // ── Contabilización ──────────────────────────────────────────────────────────
 
-type FilaAsiento = {
-  cuentaId: string;
-  centroCostoId: string | null;
-  terceroId: string | null;
-  glosa: string;
-  debe: number;
-  haber: number;
-};
+type FilaAsiento = FilaConMoneda;
 
 type AsientoCompraConstruido = {
   doc: typeof documentosCompra.$inferSelect;
@@ -1239,6 +1245,10 @@ async function construirAsientoCompra(
     );
   }
 
+  const moneda = await contextoMoneda(tx, empresaId, doc.monedaId);
+  const tc = Number(doc.tipoCambio);
+  if (moneda.extranjera && !tipoCambioValido(tc)) errores.push(FALTA_TIPO_CAMBIO);
+
   const lineas = await tx
     .select()
     .from(documentosCompraLineas)
@@ -1258,6 +1268,7 @@ async function construirAsientoCompra(
       cantidad: number;
       montoNeto: number;
       productoId: string | null;
+      tipoCambio: number;
     }
   >();
   if (baseLineaIds.length) {
@@ -1268,6 +1279,7 @@ async function construirAsientoCompra(
         cantidad: documentosCompraLineas.cantidad,
         montoNeto: documentosCompraLineas.montoNeto,
         productoId: documentosCompraLineas.productoId,
+        tipoCambio: documentosCompra.tipoCambio,
       })
       .from(documentosCompraLineas)
       .innerJoin(
@@ -1284,6 +1296,7 @@ async function construirAsientoCompra(
         cantidad: Number(b.cantidad),
         montoNeto: Number(b.montoNeto),
         productoId: b.productoId,
+        tipoCambio: Number(b.tipoCambio),
       });
     }
   }
@@ -1389,9 +1402,10 @@ async function construirAsientoCompra(
   // de diferencia de precio del grupo del artículo.
   const gastoPorClave = new Map<
     string,
-    { cuentaId: string; centroCostoId: string | null; monto: number }
+    { cuentaId: string; centroCostoId: string | null; monto: number; funcional: number }
   >();
-  const diferenciaPorCuenta = new Map<string, number>();
+  const diferenciaPorCuenta = new Map<string, { monto: number; funcional: number }>();
+  const enFuncional = (monto: number) => redondearA(monto * tc, moneda.decimales);
   for (const l of lineas) {
     const montoFactura = Number(l.montoNeto);
     if (montoFactura === 0) continue;
@@ -1401,6 +1415,7 @@ async function construirAsientoCompra(
     let montoCargo = montoFactura;
     let cuentaId = l.cuentaImputacionId;
     let centro = l.centroCostoId;
+    let funcional = moneda.extranjera ? enFuncional(montoFactura) : 0;
 
     if (desdeEntrada) {
       const base = basePorId.get(l.documentoBaseLineaId!);
@@ -1414,6 +1429,10 @@ async function construirAsientoCompra(
         montoGrIrParaCantidad(base.cantidad, base.montoNeto, Number(l.cantidad)),
         4,
       );
+      // GR-IR se descarga al valor en pesos con que entró la mercadería, no a la tasa de la factura.
+      if (moneda.extranjera) {
+        funcional = await funcionalRecibido(tx, docId, l.documentoBaseLineaId!, base, Number(l.cantidad), moneda);
+      }
       const diferencia = redondear(montoFactura - montoCargo, 4);
       if (Math.abs(diferencia) > 0.0001) {
         const productoId = l.productoId ?? base.productoId;
@@ -1425,18 +1444,20 @@ async function construirAsientoCompra(
             `Configura la cuenta de diferencia de precio para el artículo de la línea ${l.numeroLinea + 1}.`,
           );
         } else {
-          diferenciaPorCuenta.set(
-            cuentaDiferencia,
-            redondear((diferenciaPorCuenta.get(cuentaDiferencia) ?? 0) + diferencia, 4),
-          );
+          const previa = diferenciaPorCuenta.get(cuentaDiferencia) ?? { monto: 0, funcional: 0 };
+          diferenciaPorCuenta.set(cuentaDiferencia, {
+            monto: redondear(previa.monto + diferencia, 4),
+            funcional: previa.funcional + (moneda.extranjera ? enFuncional(diferencia) : 0),
+          });
         }
       }
     }
 
     const clave = `${cuentaId}::${centro ?? ""}`;
     const acc =
-      gastoPorClave.get(clave) ?? { cuentaId, centroCostoId: centro, monto: 0 };
+      gastoPorClave.get(clave) ?? { cuentaId, centroCostoId: centro, monto: 0, funcional: 0 };
     acc.monto = redondear(acc.monto + montoCargo, 4);
+    acc.funcional += funcional;
     gastoPorClave.set(clave, acc);
   }
   for (const g of gastoPorClave.values()) {
@@ -1447,10 +1468,15 @@ async function construirAsientoCompra(
       glosa: glosaCabecera,
       debe: esCredito ? 0 : g.monto,
       haber: esCredito ? g.monto : 0,
+      ...(moneda.extranjera && {
+        debeFuncional: esCredito ? 0 : g.funcional,
+        haberFuncional: esCredito ? g.funcional : 0,
+      }),
     });
   }
   for (const [cuentaId, diferencia] of diferenciaPorCuenta) {
-    const montoConSigno = esCredito ? -diferencia : diferencia;
+    const montoConSigno = esCredito ? -diferencia.monto : diferencia.monto;
+    const funcionalConSigno = esCredito ? -diferencia.funcional : diferencia.funcional;
     filas.push({
       cuentaId,
       centroCostoId: null,
@@ -1458,6 +1484,10 @@ async function construirAsientoCompra(
       glosa: "Diferencia de precio de compra",
       debe: montoConSigno > 0 ? montoConSigno : 0,
       haber: montoConSigno < 0 ? -montoConSigno : 0,
+      ...(moneda.extranjera && {
+        debeFuncional: funcionalConSigno > 0 ? funcionalConSigno : 0,
+        haberFuncional: funcionalConSigno < 0 ? -funcionalConSigno : 0,
+      }),
     });
   }
 
@@ -1486,6 +1516,14 @@ async function construirAsientoCompra(
 
   // Cuenta por pagar (puente del proveedor) por el total.
   if (cuentaPuente) {
+    // Una nota de crédito que salda la factura descarga exactamente lo que queda en libros.
+    let restante: number | null = null;
+    if (moneda.extranjera && esCredito && doc.documentoBaseId) {
+      const saldo = (await saldosDocumentos(tx, empresaId, "compra", [doc.documentoBaseId])).get(doc.documentoBaseId);
+      if (saldo && Number(doc.montoTotal) >= saldo.saldo - 0.005) {
+        restante = await valorLibroCompra(tx, empresaId, doc.documentoBaseId, moneda.decimales);
+      }
+    }
     filas.push({
       cuentaId: cuentaPuente,
       centroCostoId: null,
@@ -1493,8 +1531,12 @@ async function construirAsientoCompra(
       glosa: glosaCabecera,
       debe: esCredito ? Number(doc.montoTotal) : 0,
       haber: esCredito ? 0 : Number(doc.montoTotal),
+      monetaria: true,
+      ...(restante !== null && { debeFuncional: restante, haberFuncional: 0 }),
     });
   }
+
+  if (moneda.extranjera) await aplicarMonedaExtranjera(tx, empresaId, doc.monedaId, tc, moneda, filas, errores);
 
   // Validación de las cuentas usadas (RN-01 imputable, RN-02 control, RN-06 moneda).
   const cuentaIds = [...new Set(filas.map((f) => f.cuentaId))];
@@ -1532,26 +1574,32 @@ async function construirAsientoCompra(
       if (f.cuentaId === cuentaPuente && (c.clase !== "Pasivo" || c.tipoCuenta !== "Proveedor")) {
         errores.push(`La cuenta puente del proveedor (${etq}) debe ser de tipo Pasivo/Proveedor.`);
       }
+      const monedaFila = f.monedaId ?? doc.monedaId;
       if (c.modoMoneda === "Funcional" || c.modoMoneda === "Local") {
-        if (empresa && doc.monedaId !== empresa.monedaFuncionalId) {
-          errores.push(`La cuenta ${etq} solo admite la moneda funcional.`);
+        if (empresa && monedaFila !== empresa.monedaFuncionalId) {
+          errores.push(
+            f.monetaria
+              ? `La cuenta ${etq} del proveedor solo admite la moneda funcional: asígnale al proveedor una cuenta por pagar con modo de moneda "Cualquiera" (por ejemplo, Proveedores Extranjeros).`
+              : `La cuenta ${etq} solo admite la moneda funcional.`,
+          );
         }
       } else if (c.modoMoneda === "Extranjera fija") {
-        if (doc.monedaId !== c.monedaFijaId) {
+        if (monedaFila !== c.monedaFijaId) {
           errores.push(`La cuenta ${etq} está fijada a otra moneda.`);
         }
       }
     }
   }
 
-  const totalDebe = filas.reduce((a, f) => a + f.debe, 0);
-  const totalHaber = filas.reduce((a, f) => a + f.haber, 0);
+  const totalDebe = filas.reduce((a, f) => a + (f.debeFuncional ?? f.debe), 0);
+  const totalHaber = filas.reduce((a, f) => a + (f.haberFuncional ?? f.haber), 0);
   const cuadra = Math.abs(totalDebe - totalHaber) <= 0.01;
   if (filas.length > 0 && !cuadra) {
     errores.push(`Asiento descuadrado: debe ${pesos(totalDebe)} ≠ haber ${pesos(totalHaber)}`);
   }
 
-  return { doc, fechaContab, glosaCabecera, filas, errores, totalDebe, totalHaber, cuadra };
+  const glosa = moneda.extranjera ? glosaConMoneda(glosaCabecera, moneda, Number(doc.montoTotal), tc) : glosaCabecera;
+  return { doc, fechaContab, glosaCabecera: glosa, filas, errores, totalDebe, totalHaber, cuadra };
 }
 
 async function persistirAsientoCompra(
@@ -1591,10 +1639,10 @@ async function persistirAsientoCompra(
       glosa: f.glosa,
       montoDebeOrigen: f.debe.toString(),
       montoHaberOrigen: f.haber.toString(),
-      monedaOrigenId: doc.monedaId,
-      tipoCambioAplicado: tc.toString(),
-      montoDebeFuncional: (f.debe * tc).toString(),
-      montoHaberFuncional: (f.haber * tc).toString(),
+      monedaOrigenId: f.monedaId ?? doc.monedaId,
+      tipoCambioAplicado: (f.tipoCambio ?? tc).toString(),
+      montoDebeFuncional: (f.debeFuncional ?? f.debe * tc).toString(),
+      montoHaberFuncional: (f.haberFuncional ?? f.haber * tc).toString(),
       documentoReferenciaId: doc.id,
     })),
   );
@@ -1609,6 +1657,76 @@ async function generarAsientoCompra(tx: Tx, empresaId: string, docId: string, ct
 }
 
 // ── Entrada de Mercadería (GRPO): stock + costo + asiento Existencias / GR-IR ──
+
+// ── Moneda extranjera ──
+
+const FALTA_TIPO_CAMBIO = "Indica el tipo de cambio del documento antes de contabilizar.";
+const tipoCambioValido = (tc: number) => tc > 0 && Math.abs(tc - 1) > 0.000001;
+
+const glosaConMoneda = (glosa: string, moneda: ContextoMoneda, total: number, tc: number) =>
+  `${glosa} (${moneda.codigo} ${total.toLocaleString("es-CL")} a ${tc.toLocaleString("es-CL")})`;
+
+/**
+ * Parte del valor en pesos de una línea recibida que corresponde a la cantidad facturada.
+ * Se calcula por diferencia de acumulados para que las facturas parciales sumen exactamente
+ * lo recibido y GR-IR quede en cero.
+ */
+async function funcionalRecibido(
+  tx: Tx,
+  facturaId: string,
+  lineaBaseId: string,
+  base: { cantidad: number; montoNeto: number; tipoCambio: number },
+  cantidad: number,
+  moneda: ContextoMoneda,
+) {
+  const previas = await tx
+    .select({ id: documentosCompra.id, cantidad: documentosCompraLineas.cantidad })
+    .from(documentosCompraLineas)
+    .innerJoin(documentosCompra, eq(documentosCompraLineas.documentoCompraId, documentosCompra.id))
+    .where(and(
+      eq(documentosCompraLineas.documentoBaseLineaId, lineaBaseId),
+      eq(documentosCompra.docTipo, "factura"),
+      eq(documentosCompra.estado, "contabilizado"),
+    ));
+  const antes = previas.filter((p) => p.id !== facturaId).reduce((a, p) => a + Number(p.cantidad), 0);
+  const total = redondearA(base.montoNeto * base.tipoCambio, moneda.decimales);
+  const hasta = (q: number) => redondearA((total * q) / base.cantidad, moneda.decimales);
+  return hasta(antes + cantidad) - hasta(antes);
+}
+
+async function aplicarMonedaExtranjera(
+  tx: Tx,
+  empresaId: string,
+  monedaDocumentoId: string,
+  tipoCambio: number,
+  moneda: ContextoMoneda,
+  filas: FilaConMoneda[],
+  errores: string[],
+) {
+  // Si ya no cuadra en la moneda del documento, no se disfraza como diferencia de cambio.
+  if (Math.abs(filas.reduce((a, f) => a + f.debe - f.haber, 0)) > 0.01) {
+    errores.push("Asiento descuadrado en la moneda del documento.");
+    return;
+  }
+  const cuentaDiferenciaCambio = await resolverCuentaGeneral(tx, empresaId, "compra", "diferencia_cambio");
+  const ids = [...new Set(filas.map((f) => f.cuentaId))];
+  const cuentas = ids.length
+    ? await tx
+        .select({ id: planCuentas.id, modoMoneda: planCuentas.modoMoneda })
+        .from(planCuentas)
+        .where(and(eq(planCuentas.empresaId, empresaId), inArray(planCuentas.id, ids)))
+    : [];
+  const error = convertirAFuncional(filas, {
+    moneda,
+    monedaDocumentoId,
+    tipoCambio,
+    soloFuncional: new Set(
+      cuentas.filter((c) => c.modoMoneda === "Funcional" || c.modoMoneda === "Local").map((c) => c.id),
+    ),
+    cuentaDiferenciaCambio,
+  });
+  if (error) errores.push(error);
+}
 
 /** Construye el asiento de una Entrada de Mercadería (sin escribir). */
 async function construirAsientoEntradaMercaderia(
@@ -1632,6 +1750,13 @@ async function construirAsientoEntradaMercaderia(
     errores.push(
       `El periodo ${periodo.anio}-${String(periodo.mes).padStart(2, "0")} está bloqueado para compras.`,
     );
+  }
+
+  const moneda = await contextoMoneda(tx, empresaId, doc.monedaId);
+  const tc = Number(doc.tipoCambio);
+  if (moneda.extranjera && !tipoCambioValido(tc)) errores.push(FALTA_TIPO_CAMBIO);
+  if (!moneda.extranjera && Math.abs(tc - 1) > 0.000001) {
+    errores.push("El tipo de cambio de una entrada en moneda funcional debe ser 1.");
   }
 
   const lineas = await tx
@@ -1661,6 +1786,8 @@ async function construirAsientoEntradaMercaderia(
     cuentaId: string;
     centroCostoId: string | null;
   }[] = [];
+  /** Valor de cada línea en la moneda del documento (para el asiento en moneda extranjera). */
+  const montosOrigen: number[] = [];
 
   for (const l of lineas) {
     const producto = l.productoId ? productoPorId.get(l.productoId) : undefined;
@@ -1671,10 +1798,16 @@ async function construirAsientoEntradaMercaderia(
       continue;
     }
     const cantidad = Number(l.cantidad);
+    // El costo de inventario queda en moneda funcional a la tasa de la recepción.
+    const montoNeto = Number(l.montoNeto);
+    montosOrigen.push(montoNeto);
     lineasInventario.push({
       productoId: producto.id,
       cantidad,
-      costoUnitario: costoUnitarioNetoEntrada(cantidad, Number(l.montoNeto)),
+      costoUnitario: costoUnitarioNetoEntrada(
+        cantidad,
+        moneda.extranjera ? redondearA(montoNeto * tc, moneda.decimales) : montoNeto,
+      ),
       cuentaId: l.cuentaImputacionId,
       centroCostoId: l.centroCostoId,
     });
@@ -1694,32 +1827,27 @@ async function construirAsientoEntradaMercaderia(
     .select({ monedaFuncionalId: empresas.monedaFuncionalId })
     .from(empresas)
     .where(eq(empresas.id, empresaId));
-  if (!empresa?.monedaFuncionalId || doc.monedaId !== empresa.monedaFuncionalId) {
-    errores.push(
-      "Las entradas de mercadería deben registrarse en la moneda funcional de la empresa.",
-    );
-  }
-  if (Math.abs(Number(doc.tipoCambio) - 1) > 0.000001) {
-    errores.push("El tipo de cambio de una entrada en moneda funcional debe ser 1.");
-  }
-
   const glosaCabecera =
     `Entrada ${doc.numeroInterno ?? ""} — ${tercero?.razonSocial ?? ""}`.trim() || "Entrada de mercadería";
 
   const filas: FilaAsiento[] = [];
   const existenciasPorClave = new Map<
     string,
-    { cuentaId: string; centroCostoId: string | null; monto: number }
+    { cuentaId: string; centroCostoId: string | null; monto: number; funcional: number }
   >();
   let totalExistencias = 0;
-  for (const l of lineasInventario) {
-    const monto = redondear(l.cantidad * l.costoUnitario, 4);
+  let totalFuncional = 0;
+  for (const [i, l] of lineasInventario.entries()) {
+    const funcional = redondear(l.cantidad * l.costoUnitario, 4);
+    const monto = moneda.extranjera ? montosOrigen[i]! : funcional;
     totalExistencias += monto;
+    totalFuncional += funcional;
     const clave = `${l.cuentaId}::${l.centroCostoId ?? ""}`;
     const acc =
       existenciasPorClave.get(clave) ??
-      { cuentaId: l.cuentaId, centroCostoId: l.centroCostoId, monto: 0 };
+      { cuentaId: l.cuentaId, centroCostoId: l.centroCostoId, monto: 0, funcional: 0 };
     acc.monto += monto;
+    acc.funcional += funcional;
     existenciasPorClave.set(clave, acc);
   }
   for (const g of existenciasPorClave.values()) {
@@ -1730,6 +1858,7 @@ async function construirAsientoEntradaMercaderia(
       glosa: glosaCabecera,
       debe: g.monto,
       haber: 0,
+      ...(moneda.extranjera && { debeFuncional: redondearA(g.funcional, moneda.decimales), haberFuncional: 0 }),
     });
   }
   if (cuentaGrIr && totalExistencias > 0) {
@@ -1740,8 +1869,11 @@ async function construirAsientoEntradaMercaderia(
       glosa: "Provisión GR-IR",
       debe: 0,
       haber: redondear(totalExistencias, 4),
+      ...(moneda.extranjera && { debeFuncional: 0, haberFuncional: redondearA(totalFuncional, moneda.decimales) }),
     });
   }
+
+  if (moneda.extranjera) await aplicarMonedaExtranjera(tx, empresaId, doc.monedaId, tc, moneda, filas, errores);
 
   // Validación de cuentas usadas (RN-01 imputable / RN-06 moneda).
   const cuentaIds = [...new Set(filas.map((f) => f.cuentaId))];
@@ -1766,18 +1898,19 @@ async function construirAsientoEntradaMercaderia(
       }
       if (!c.activa) errores.push(`La cuenta ${c.codigo} está inactiva.`);
       if (!c.nivelImputable) errores.push(`La cuenta ${c.codigo} no es imputable.`);
+      const monedaFila = f.monedaId ?? doc.monedaId;
       if (c.modoMoneda === "Funcional" || c.modoMoneda === "Local") {
-        if (empresa && doc.monedaId !== empresa.monedaFuncionalId) {
+        if (empresa && monedaFila !== empresa.monedaFuncionalId) {
           errores.push(`La cuenta ${c.codigo} solo admite la moneda funcional.`);
         }
-      } else if (c.modoMoneda === "Extranjera fija" && doc.monedaId !== c.monedaFijaId) {
+      } else if (c.modoMoneda === "Extranjera fija" && monedaFila !== c.monedaFijaId) {
         errores.push(`La cuenta ${c.codigo} está fijada a otra moneda.`);
       }
     }
   }
 
-  const totalDebe = filas.reduce((a, f) => a + f.debe, 0);
-  const totalHaber = filas.reduce((a, f) => a + f.haber, 0);
+  const totalDebe = filas.reduce((a, f) => a + (f.debeFuncional ?? f.debe), 0);
+  const totalHaber = filas.reduce((a, f) => a + (f.haberFuncional ?? f.haber), 0);
   const cuadra = Math.abs(totalDebe - totalHaber) <= 0.01;
   if (filas.length > 0 && !cuadra) {
     errores.push(`Asiento descuadrado: debe ${pesos(totalDebe)} ≠ haber ${pesos(totalHaber)}`);
@@ -1786,7 +1919,9 @@ async function construirAsientoEntradaMercaderia(
   return {
     doc,
     fechaContab,
-    glosaCabecera,
+    glosaCabecera: moneda.extranjera
+      ? glosaConMoneda(glosaCabecera, moneda, Number(doc.montoTotal), tc)
+      : glosaCabecera,
     filas,
     errores,
     totalDebe,
@@ -1838,8 +1973,8 @@ export async function vistaPreviaAsientoCompra(empresaId: string, docId: string)
         cuenta: cuentasMap.get(f.cuentaId) ?? f.cuentaId,
         centroCosto: f.centroCostoId ? (centrosMap.get(f.centroCostoId) ?? null) : null,
         glosa: f.glosa,
-        debe: f.debe,
-        haber: f.haber,
+        debe: f.debeFuncional ?? f.debe,
+        haber: f.haberFuncional ?? f.haber,
       })),
       totalDebe: built.totalDebe,
       totalHaber: built.totalHaber,
@@ -1858,8 +1993,8 @@ export async function obtenerAsientoCompraContabilizado(asientoId: string, empre
   const rows = await db
     .select({
       glosa: asientosLineas.glosa,
-      debe: asientosLineas.montoDebeOrigen,
-      haber: asientosLineas.montoHaberOrigen,
+      debe: asientosLineas.montoDebeFuncional,
+      haber: asientosLineas.montoHaberFuncional,
       cuentaCodigo: planCuentas.codigoCuenta,
       cuentaNombre: planCuentas.nombreCuenta,
       centroCodigo: centrosCosto.codigo,

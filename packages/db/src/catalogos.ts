@@ -174,6 +174,9 @@ const TIPOS_DOCUMENTO_SEED = [
   { codigoSii: "56", nombre: "Nota de Débito Electrónica", tipoOperacion: "Ambos" as const, afectoIva: true, documentoRelacionable: true },
   { codigoSii: "61", nombre: "Nota de Crédito Electrónica", tipoOperacion: "Ambos" as const, afectoIva: true, documentoRelacionable: true },
   { codigoSii: "HON", nombre: "Boleta de Honorarios Electrónica", tipoOperacion: "Compra" as const, afectoIva: false, documentoRelacionable: false },
+  { codigoSii: "EXT", nombre: "Factura de proveedor extranjero", tipoOperacion: "Compra" as const, afectoIva: false, documentoRelacionable: true },
+  { codigoSii: "EXT-NC", nombre: "Nota de crédito de proveedor extranjero", tipoOperacion: "Compra" as const, afectoIva: false, documentoRelacionable: true },
+  { codigoSii: "EXT-ND", nombre: "Nota de débito de proveedor extranjero", tipoOperacion: "Compra" as const, afectoIva: false, documentoRelacionable: true },
 ];
 
 // Impuestos plantilla (empresa_id NULL) — se clonan a cada empresa al crearla.

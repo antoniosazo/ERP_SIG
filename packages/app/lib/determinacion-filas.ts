@@ -11,6 +11,7 @@ export const FILAS_DETERMINACION: { contexto: DeterminacionContexto; rol: Determ
   { contexto: "compra", rol: "gasto", label: "Gasto de compra por defecto", ayuda: "Cuenta de imputación por defecto para líneas de compra." },
   { contexto: "compra", rol: "inventario", label: "Existencias (general)", ayuda: "Cuenta de existencias: cargo en la Entrada de Mercadería y haber del costo de venta." },
   { contexto: "compra", rol: "gr_ir", label: "Cuenta puente GR-IR", ayuda: "Transitorio de pasivo entre la recepción y la factura de compra." },
+  { contexto: "compra", rol: "diferencia_cambio", label: "Diferencia de cambio", ayuda: "Ganancia o pérdida al facturar o pagar en moneda extranjera a una tasa distinta." },
   { contexto: "impuesto", rol: "iva_debito", label: "IVA débito fiscal", ayuda: "Fallback cuando el impuesto de venta no tiene cuenta asignada." },
   { contexto: "impuesto", rol: "iva_credito", label: "IVA crédito fiscal", ayuda: "Fallback cuando el impuesto de compra no tiene cuenta asignada." },
   { contexto: "general", rol: "resultado_ejercicio", label: "Resultado del ejercicio", ayuda: "Cuenta de Patrimonio donde el cierre de ejercicio traspasa la utilidad o pérdida del año." },

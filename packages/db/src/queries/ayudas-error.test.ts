@@ -6,7 +6,7 @@ import { AYUDAS_ERROR, ayudasDeError } from "@erp/shared";
 
 /** Las ayudas reconocen los errores por texto: esto avisa si un mensaje cambió. */
 describe("ayudas de error", () => {
-  const fuente = ["sii.ts", "documentos-compra.ts", "documentos-venta.ts"]
+  const fuente = ["sii.ts", "documentos-compra.ts", "documentos-venta.ts", "moneda-extranjera.ts"]
     .map((f) => readFileSync(path.join(import.meta.dirname, f), "utf8"))
     .join("\n")
     // Los períodos se arman con plantilla: se sustituye por un valor de ejemplo.
