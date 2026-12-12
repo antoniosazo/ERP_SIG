@@ -11,6 +11,7 @@ export * from "./pagos";
 export * from "./cierres-ejercicio";
 export * from "./tipos-documento";
 export * from "./carpetas-importacion";
+export * from "./precios-entrega";
 export * from "./bancos";
 export * from "./categorias-contables";
 export * from "./reglas-determinacion-cuenta";

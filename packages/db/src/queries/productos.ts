@@ -50,6 +50,8 @@ function valores(input: CrearProductoInput | EditarProductoInput) {
     esInventario,
     metodoValoracion: input.metodoValoracion,
     costoEstandar: input.costoEstandar.toString(),
+    peso: input.peso?.toString() ?? null,
+    volumen: input.volumen?.toString() ?? null,
   };
 }
 

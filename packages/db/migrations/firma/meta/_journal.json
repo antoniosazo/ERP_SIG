@@ -57,6 +57,13 @@
       "when": 1797104368168,
       "tag": "0007_huge_nextwave",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797106152492,
+      "tag": "0008_quick_franklin_storm",
+      "breakpoints": true
     }
   ]
 }

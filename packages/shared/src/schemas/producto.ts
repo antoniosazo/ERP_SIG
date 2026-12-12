@@ -58,6 +58,9 @@ const camposProductoBase = {
   esInventario: z.boolean().default(false),
   metodoValoracion: z.enum(METODO_VALORACION).default("Promedio"),
   costoEstandar: z.number().min(0).default(0),
+  /** Por unidad; solo para repartir costos de importación. */
+  peso: z.number().min(0).nullish(),
+  volumen: z.number().min(0).nullish(),
 };
 export const crearProductoSchema = z.object(camposProductoBase);
 export const editarProductoSchema = z.object(camposProductoBase);

@@ -3,7 +3,7 @@ import type { CarpetaImportacionInput } from "@erp/shared";
 import { and, asc, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
-import { asientosLineas, carpetasImportacion, compraDin, documentosCompra, planCuentas, terceros } from "../schema";
+import { asientosLineas, carpetasImportacion, compraDin, documentosCompra, planCuentas, preciosEntrega, preciosEntregaFuentes, preciosEntregaLineas, terceros } from "../schema";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 
@@ -18,6 +18,25 @@ export async function exigirCarpetaAbierta(tx: Tx, empresaId: string, carpetaId:
   if (!carpeta) throw new Error("La carpeta de importación no existe en esta empresa.");
   if (carpeta.estado !== "abierta") throw new Error(`La carpeta ${carpeta.codigo} está cerrada: reábrela para cambiarla.`);
   return carpeta;
+}
+
+/** Un documento usado en un precio de entrega vigente no se anula ni se mueve sin anular antes el reparto. */
+export async function exigirSinPrecioEntrega(tx: Tx, empresaId: string, documentoIds: string[]) {
+  const vigente = and(eq(preciosEntrega.empresaId, empresaId), eq(preciosEntrega.estado, "contabilizado"));
+  const [comoCosto] = await tx
+    .select({ codigo: preciosEntrega.codigo })
+    .from(preciosEntregaFuentes)
+    .innerJoin(preciosEntrega, eq(preciosEntrega.id, preciosEntregaFuentes.precioEntregaId))
+    .where(and(vigente, inArray(preciosEntregaFuentes.documentoId, documentoIds)))
+    .limit(1);
+  const [comoRecepcion] = await tx
+    .select({ codigo: preciosEntrega.codigo })
+    .from(preciosEntregaLineas)
+    .innerJoin(preciosEntrega, eq(preciosEntrega.id, preciosEntregaLineas.precioEntregaId))
+    .where(and(vigente, inArray(preciosEntregaLineas.entradaId, documentoIds)))
+    .limit(1);
+  const usado = comoCosto ?? comoRecepcion;
+  if (usado) throw new Error(`El documento está en el precio de entrega ${usado.codigo}: anula primero ese reparto.`);
 }
 
 export async function listarCarpetasImportacion(empresaId: string) {
@@ -85,6 +104,7 @@ export async function asignarCarpetaDocumento(empresaId: string, documentoId: st
       .for("update");
     if (!doc) throw new Error("El documento no existe en esta empresa.");
     if (doc.carpetaId) await exigirCarpetaAbierta(tx, empresaId, doc.carpetaId);
+    if (doc.carpetaId && doc.carpetaId !== carpetaId) await exigirSinPrecioEntrega(tx, empresaId, [doc.id]);
     const ids = [doc.id];
     if (carpetaId) {
       await exigirCarpetaAbierta(tx, empresaId, carpetaId);
@@ -184,6 +204,11 @@ export async function obtenerCarpetaImportacion(empresaId: string, carpetaId: st
     ...d,
     costo: redondear(lineas.filter((l) => l.asientoId === d.asientoId && vigentes.includes(d)).reduce((a, l) => a + Number(l.debe) - Number(l.haber), 0)),
   }));
+  const repartos = await db
+    .select({ monto: preciosEntrega.montoTotal })
+    .from(preciosEntrega)
+    .where(and(eq(preciosEntrega.empresaId, empresaId), eq(preciosEntrega.carpetaId, carpetaId), eq(preciosEntrega.estado, "contabilizado")));
+  const distribuido = redondear(repartos.reduce((a, r) => a + Number(r.monto), 0));
   const dins = vigentes.filter((d) => d.docTipo === "din");
   const datosDin = dins.length
     ? await db.select().from(compraDin).where(inArray(compraDin.documentoId, dins.map((d) => d.id)))
@@ -201,6 +226,8 @@ export async function obtenerCarpetaImportacion(empresaId: string, carpetaId: st
     resumen: {
       mercaderia,
       costos,
+      distribuido,
+      porDistribuir: redondear(costos - distribuido),
       total: redondear(mercaderia + costos),
       ivaImportacion: redondear(dins.reduce((a, d) => a + Number(d.montoImpuesto), 0)),
       cif: redondear(datosDin.reduce((a, d) => a + Number(d.cif), 0)),

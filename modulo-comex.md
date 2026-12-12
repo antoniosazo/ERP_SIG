@@ -1,6 +1,6 @@
 # Módulo de Comercio Exterior (importaciones) — Análisis
 
-**Estado:** etapas 1, 2 y 3 publicadas; etapa 4 pendiente. Las secciones 1 a 5 son el análisis original.
+**Estado:** etapas 1, 2 y 3 publicadas; etapa 4 construida en local, sin publicar. Las secciones 1 a 5 son el análisis original.
 **Fecha de la revisión:** 12 de diciembre de 2026.
 **Referencia:** SAP Business One (factura de anticipo de acreedores y «precios de entrega»).
 **Alcance:** importaciones, dentro del módulo de Compras. No incluye exportaciones.
@@ -173,4 +173,29 @@ Publicada en producción (migración `0007_huge_nextwave`).
 
 **Configuración por empresa:** regla «Costos de importación por distribuir» en Determinación de cuentas (cuenta de activo).
 
-**No incluye:** el reparto de los costos en el inventario (etapa 4). Hasta entonces quedan en la cuenta de costos y solo se sacan con un asiento manual. Tampoco hay libro de compras ni F29 en el sistema, así que la DIN no aparece en ningún informe de IVA. Las notas de crédito y débito creadas a mano no heredan la carpeta de su factura: se agregan desde la carpeta.
+**No incluye:** el reparto de los costos en el inventario (ver etapa 4). Tampoco hay libro de compras ni F29 en el sistema, así que la DIN no aparece en ningún informe de IVA. Las notas de crédito y débito creadas a mano no heredan la carpeta de su factura: se agregan desde la carpeta.
+
+## Estado de la etapa 4 (precios de entrega)
+
+Construida en local; falta publicar (migración `0008_quick_franklin_storm`).
+
+**Cómo funciona:** en la carpeta → «Repartir costos» → se marcan las facturas y la DIN, se elige el criterio y la fecha → «Calcular» muestra el reparto por producto → «Contabilizar reparto».
+
+| Asiento del reparto | Debe | Haber |
+| --- | --- | --- |
+| Parte que sigue en stock | Existencias | |
+| Parte ya vendida o rebajada | Costo de venta | |
+| Total | | Costos de importación por distribuir |
+
+El stock no cambia de cantidad: sube su valor y se recalcula el costo promedio. El kardex lo muestra como un movimiento de ajuste.
+
+**Criterios usados (por confirmar con el contador):**
+
+- El criterio por defecto es el valor de la mercadería. Cantidad, peso y volumen son alternativas; peso y volumen se escriben en la ficha del producto.
+- Con costo promedio no hay lotes: se toma como «todavía en stock» el menor entre lo recibido y el saldo actual del producto.
+- Solo se reparte sobre mercadería ya recibida con entrada de mercadería.
+
+**Anular:** se puede mientras el producto no tenga movimientos posteriores. Para quitar de la carpeta o anular un documento repartido, primero se anula el reparto.
+
+**No incluye:** informe imprimible del costo por carpeta (se ve en pantalla) ni mercadería en tránsito.
+

@@ -43,6 +43,8 @@ export default async function ProductosPage({
           esInventario: p.esInventario,
           metodoValoracion: p.metodoValoracion,
           costoEstandar: Number(p.costoEstandar),
+          peso: p.peso === null ? null : Number(p.peso),
+          volumen: p.volumen === null ? null : Number(p.volumen),
         }))}
         grupos={grupos.map((g) => ({ id: g.id, label: g.nombre }))}
       />

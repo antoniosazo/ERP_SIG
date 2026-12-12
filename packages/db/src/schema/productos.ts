@@ -35,6 +35,9 @@ export const productos = pgTable(
     esInventario: boolean("es_inventario").notNull().default(false),
     metodoValoracion: metodoValoracionEnum("metodo_valoracion").notNull().default("Promedio"),
     costoEstandar: montoColumn("costo_estandar").notNull().default("0"),
+    /** Kilos y metros cúbicos por unidad, para repartir costos de importación. */
+    peso: montoColumn("peso"),
+    volumen: montoColumn("volumen"),
     ...timestampsColumns,
   },
   (t) => [

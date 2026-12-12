@@ -1,11 +1,20 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { documentosSinCarpeta, listarMonedasDeEmpresa, listarTerceros, obtenerCarpetaImportacion } from "@erp/db";
+import {
+  costosPorDistribuir,
+  db,
+  documentosSinCarpeta,
+  listarMonedasDeEmpresa,
+  listarPreciosEntrega,
+  listarTerceros,
+  obtenerCarpetaImportacion,
+} from "@erp/db";
 import { uuid } from "@erp/shared";
 import { exigirVerRuta, obtenerAccesoEmpresa } from "@/lib/auth-helpers";
 import { COMPRA_TIPO_META } from "@/lib/compras";
 import { AgregarDocumentoCarpeta, EstadoCarpetaBoton, QuitarDeCarpeta } from "@/components/panel/carpetas-importacion";
 import { DinDialog } from "@/components/panel/din-dialog";
+import { AnularPrecioEntrega, NOMBRE_CRITERIO, RepartirCostosDialog } from "@/components/panel/precio-entrega";
 import { VolverBoton } from "@/components/panel/volver-boton";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,11 +36,25 @@ export default async function CarpetaImportacionPage({ params }: { params: Promi
   const abierta = carpeta.estado === "abierta";
   const puedeCrear = acceso.permisos.has("compras.documentos.crear");
   const puedeEditar = acceso.permisos.has("compras.documentos.editar");
-  const [monedas, terceros, sueltos] = await Promise.all([
+  const puedeAnular = acceso.permisos.has("compras.documentos.anular");
+  const hoy = new Date().toISOString().slice(0, 10);
+  const [monedas, terceros, sueltos, pendientes, repartos] = await Promise.all([
     listarMonedasDeEmpresa(empresaId),
     listarTerceros(empresaId),
     abierta && puedeEditar ? documentosSinCarpeta(empresaId) : Promise.resolve([]),
+    abierta && puedeCrear ? costosPorDistribuir(db, empresaId, carpetaId) : Promise.resolve([]),
+    listarPreciosEntrega(empresaId, carpetaId),
   ]);
+  const hayRecepciones = documentos.some((d) => d.docTipo === "entrada_mercaderia" && (d.estado === "contabilizado" || d.estado === "cerrado"));
+
+  // Costo puesto en bodega de cada recepción: lo recibido más lo que le asignaron los repartos vigentes.
+  const porProducto = new Map<string, { producto: string; entrada: string; cantidad: number; valor: number; asignado: number }>();
+  for (const l of repartos.filter((r) => r.estado === "contabilizado").flatMap((r) => r.lineas)) {
+    const clave = `${l.entrada}|${l.codigo}`;
+    const fila = porProducto.get(clave) ?? { producto: `${l.codigo} ${l.nombre}`, entrada: l.entrada ?? "", cantidad: Number(l.cantidad), valor: Number(l.valor), asignado: 0 };
+    fila.asignado += Number(l.asignado);
+    porProducto.set(clave, fila);
+  }
   const codigo = new Map(monedas.map((m) => [m.id, m.codigo]));
   const nombre = (t: keyof typeof COMPRA_TIPO_META) => {
     const s = COMPRA_TIPO_META[t].singular;
@@ -60,18 +83,26 @@ export default async function CarpetaImportacionPage({ params }: { params: Promi
           <DinDialog
             empresaId={empresaId}
             carpetaId={carpeta.id}
-            hoy={new Date().toISOString().slice(0, 10)}
+            hoy={hoy}
             proveedores={terceros
               .filter((t) => t.tipoTercero === "Proveedor" && t.activo && !t.bloqueado)
               .map((t) => ({ id: t.id, label: `${t.razonSocial} (${t.rut})` }))}
+          />
+        )}
+        {pendientes.length > 0 && hayRecepciones && (
+          <RepartirCostosDialog
+            empresaId={empresaId}
+            carpetaId={carpeta.id}
+            hoy={hoy}
+            costos={pendientes.map((p) => ({ id: p.id, pendiente: p.pendiente, label: `${p.numeroInterno ?? "Sin número"} · ${nombre(p.docTipo)}` }))}
           />
         )}
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {tarjeta("Mercadería recibida", resumen.mercaderia, "Entradas de mercadería, en pesos")}
-        {tarjeta("Costos por distribuir", resumen.costos, "Derechos, flete, seguro y gastos")}
-        {tarjeta("Costo puesto en bodega", resumen.total, "Todavía no repartido en el inventario")}
+        {tarjeta("Costos de importación", resumen.costos, `Repartido ${fmt(resumen.distribuido)} · falta ${fmt(resumen.porDistribuir)}`)}
+        {tarjeta("Costo puesto en bodega", resumen.total, "Mercadería más costos de importación")}
         {tarjeta("IVA de importación", resumen.ivaImportacion, "Crédito fiscal, no es costo")}
       </div>
 
@@ -109,7 +140,7 @@ export default async function CarpetaImportacionPage({ params }: { params: Promi
                     <TableHead>Fecha</TableHead>
                     <TableHead>Estado</TableHead>
                     <TableHead className="text-right">Total</TableHead>
-                    <TableHead className="text-right">Costo por distribuir</TableHead>
+                    <TableHead className="text-right">Costo de importación</TableHead>
                     <TableHead />
                   </TableRow>
                 </TableHeader>
@@ -140,6 +171,90 @@ export default async function CarpetaImportacionPage({ params }: { params: Promi
           )}
         </CardContent>
       </Card>
+
+      {porProducto.size > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Costo puesto en bodega por producto</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Producto</TableHead>
+                    <TableHead>Entrada</TableHead>
+                    <TableHead className="text-right">Cantidad</TableHead>
+                    <TableHead className="text-right">Mercadería</TableHead>
+                    <TableHead className="text-right">Costos asignados</TableHead>
+                    <TableHead className="text-right">Costo unitario</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {[...porProducto].map(([clave, f]) => (
+                    <TableRow key={clave}>
+                      <TableCell>{f.producto}</TableCell>
+                      <TableCell className="font-mono">{f.entrada}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmt(f.cantidad)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmt(f.valor)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmt(f.asignado)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmt(Math.round(((f.valor + f.asignado) / f.cantidad) * 100) / 100)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {repartos.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Precios de entrega</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Reparto</TableHead>
+                    <TableHead>Fecha</TableHead>
+                    <TableHead>Según</TableHead>
+                    <TableHead>Estado</TableHead>
+                    <TableHead className="text-right">Monto</TableHead>
+                    <TableHead />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {repartos.map((r) => (
+                    <TableRow key={r.id}>
+                      <TableCell>
+                        {r.asientoId ? (
+                          <Link className="font-mono hover:underline" href={`/panel/${empresaId}/contabilidad/asientos/${r.asientoId}`}>{r.codigo}</Link>
+                        ) : (
+                          <span className="font-mono">{r.codigo}</span>
+                        )}
+                      </TableCell>
+                      <TableCell>{r.fecha}</TableCell>
+                      <TableCell>{NOMBRE_CRITERIO[r.criterio]}</TableCell>
+                      <TableCell>
+                        <Badge variant={r.estado === "anulado" ? "destructive" : "secondary"}>{r.estado}</Badge>
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{fmt(Number(r.montoTotal))}</TableCell>
+                      <TableCell className="text-right">
+                        {abierta && puedeAnular && r.estado === "contabilizado" && (
+                          <AnularPrecioEntrega empresaId={empresaId} carpetaId={carpeta.id} id={r.id} codigo={r.codigo} hoy={hoy} />
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </>
   );
 }

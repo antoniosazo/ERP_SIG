@@ -1,7 +1,11 @@
 "use server";
 
 import {
+  anularPrecioEntrega,
   asignarCarpetaDocumento,
+  crearPrecioEntrega,
+  vistaPreviaPrecioEntrega,
+  type VistaPreviaPrecioEntrega,
   cambiarEstadoCarpeta,
   crearCarpetaImportacion,
   crearDin,
@@ -9,6 +13,9 @@ import {
 import {
   carpetaImportacionSchema,
   crearDinSchema,
+  fechaISO,
+  precioEntregaSchema,
+  type PrecioEntregaInput,
   uuid,
   type CarpetaImportacionInput,
   type CrearDinInput,
@@ -76,6 +83,45 @@ export async function crearDinAction(empresaId: string, input: CrearDinInput): P
     const doc = await crearDin(empresaId, parsed.data, auditCtx(session));
     revalidar(empresaId, doc.id, doc.carpetaId);
     return { ok: true, id: doc.id };
+  } catch (error) {
+    return fallo(error);
+  }
+}
+
+export async function vistaPreviaPrecioEntregaAction(
+  empresaId: string,
+  input: PrecioEntregaInput,
+): Promise<{ ok: true; data: VistaPreviaPrecioEntrega } | { ok: false; error: string }> {
+  await requirePermiso(empresaId, "compras.documentos.crear");
+  const parsed = precioEntregaSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
+  try {
+    return { ok: true, data: await vistaPreviaPrecioEntrega(empresaId, parsed.data) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Error desconocido" };
+  }
+}
+
+export async function crearPrecioEntregaAction(empresaId: string, input: PrecioEntregaInput): Promise<ImportacionResultado> {
+  const session = await requirePermiso(empresaId, "compras.documentos.crear");
+  const parsed = precioEntregaSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
+  try {
+    const pe = await crearPrecioEntrega(empresaId, parsed.data, auditCtx(session));
+    revalidar(empresaId, undefined, pe.carpetaId);
+    return { ok: true, id: pe.id };
+  } catch (error) {
+    return fallo(error);
+  }
+}
+
+export async function anularPrecioEntregaAction(empresaId: string, carpetaId: string, id: string, fechaReversa: string): Promise<ImportacionResultado> {
+  const session = await requirePermiso(empresaId, "compras.documentos.anular");
+  if (!uuid.safeParse(id).success || !uuid.safeParse(carpetaId).success || !fechaISO.safeParse(fechaReversa).success) return { ok: false, error: "Datos inválidos" };
+  try {
+    await anularPrecioEntrega(empresaId, id, fechaReversa, auditCtx(session));
+    revalidar(empresaId, undefined, carpetaId);
+    return { ok: true, id };
   } catch (error) {
     return fallo(error);
   }

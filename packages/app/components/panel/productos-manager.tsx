@@ -54,6 +54,8 @@ export type ProductoLite = {
   esInventario: boolean;
   metodoValoracion: string;
   costoEstandar: number;
+  peso: number | null;
+  volumen: number | null;
 };
 
 type FormValues = z.input<typeof crearProductoSchema>;
@@ -345,6 +347,28 @@ export function ProductosManager({
                     {...register("costoEstandar", { valueAsNumber: true })}
                   />
                 </div>
+                <div className="space-y-2">
+                  <Label htmlFor="peso">Peso por unidad (kg)</Label>
+                  <Input
+                    id="peso"
+                    type="number"
+                    step="0.0001"
+                    min={0}
+                    placeholder="Solo para repartir fletes"
+                    {...register("peso", { setValueAs: (v) => (v === "" || v === null || v === undefined ? null : Number(v)) })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="volumen">Volumen por unidad (m³)</Label>
+                  <Input
+                    id="volumen"
+                    type="number"
+                    step="0.0001"
+                    min={0}
+                    placeholder="Solo para repartir fletes"
+                    {...register("volumen", { setValueAs: (v) => (v === "" || v === null || v === undefined ? null : Number(v)) })}
+                  />
+                </div>
               </div>
             )}
 
@@ -379,5 +403,7 @@ function valoresDe(p: ProductoLite | null, grupos: Opcion[]): FormValues {
     esInventario: p?.esInventario ?? false,
     metodoValoracion: (p?.metodoValoracion as FormValues["metodoValoracion"]) ?? "Promedio",
     costoEstandar: p?.costoEstandar ?? 0,
+    peso: p?.peso ?? null,
+    volumen: p?.volumen ?? null,
   };
 }

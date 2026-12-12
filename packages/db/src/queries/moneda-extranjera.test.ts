@@ -437,4 +437,76 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       await assert.rejects(m.crearDin(empresa, { ...din, folio: "3010-2" }, ctx), /cerrada/);
     });
   });
+
+  test("precio de entrega: reparte al inventario y a costo de venta, con sus guardas", async () => {
+    await m.conFirma(firma, async () => {
+      await m.db.delete(m.reglasDeterminacionCuenta).where(and(eq(m.reglasDeterminacionCuenta.empresaId, empresa), eq(m.reglasDeterminacionCuenta.rol, "costo_venta")));
+      await m.guardarReglaDeterminacion(empresa, { contexto: "venta", rol: "costo_venta", cuentaId: cta.gasto });
+      const [{ grupoId }] = await m.db.select({ grupoId: m.productos.grupoId }).from(m.productos).where(eq(m.productos.id, producto)) as [{ grupoId: string }];
+      const nuevoProducto = async (nombre: string, peso?: number) =>
+        (await m.crearProducto(empresa, crearProductoSchema.parse({ nombre, grupoId, esCompra: true, esInventario: true, peso }))).id;
+      const a = await nuevoProducto("Pieza A", 1);
+      const b = await nuevoProducto("Pieza B");
+      const agente = (await m.crearTercero(empresa, { rut: "77222222-2", razonSocial: "Fletes", tipoTercero: "Proveedor" })).id;
+      await m.db.update(m.terceros).set({ cuentaContableAsociadaId: cta.proveedores }).where(eq(m.terceros.id, agente));
+
+      const carpeta = await m.crearCarpetaImportacion(empresa, { descripcion: "Reparto", fechaApertura: "2026-06-01" }, ctx);
+      const din = await m.crearDin(empresa, { carpetaId: carpeta.id, terceroId: agente, folio: "4000", fecha: "2026-06-01", derecho: 600, iva: 100 }, ctx);
+      const din2 = await m.crearDin(empresa, { carpetaId: carpeta.id, terceroId: agente, folio: "4001", fecha: "2026-06-01", otros: 800, iva: 0 }, ctx);
+
+      // A: 10 un. a 100 pesos; B: 30 un. a 100 pesos (valor 1.000 y 3.000).
+      const recibir = async (productoId: string, cantidad: number) => {
+        const orden = await m.crearDocumentoCompra(empresa, { docTipo: "pedido", terceroId: proveedor } as never, ctx);
+        const entradaLinea = { glosa: "Pieza", productoId, cuentaImputacionId: cta.existencias, cantidad, precioUnitario: 100, esExento: true };
+        const base = { modalidad: "Artículo", terceroId: proveedor, fechaEmision: "2026-06-02", fechaVencimiento: "2026-06-02", fechaContabilizacion: "2026-06-02", monedaId: clp, tipoCambio: 1, lineas: [entradaLinea] };
+        await m.guardarDocumentoCompraYFinalizar(orden.id, empresa, guardarDocumentoCompraSchema.parse({ ...base, docTipo: "pedido", tipoDocumentoId: null }), ctx, true);
+        await m.asignarCarpetaDocumento(empresa, orden.id, carpeta.id, ctx);
+        const entrada = await m.traerDesdeDocumento(empresa, { documentoBaseId: orden.id, docTipoDestino: "entrada_mercaderia", lineas: [{ lineaBaseId: (await lineasDe(orden.id))[0]!.id, cantidad }] }, ctx);
+        await m.guardarDocumentoCompraYFinalizar(entrada.id, empresa, guardarDocumentoCompraSchema.parse({ ...base, docTipo: "entrada_mercaderia", tipoDocumentoId: tipoDoc.EXT }), ctx, true);
+        return entrada.id;
+      };
+      const entradaA = await recibir(a, 10);
+      await recibir(b, 30);
+      const stock = async (id: string) => (await m.obtenerStock(m.db, empresa, id))!;
+      // Se venden 4 de las 10 piezas A antes del reparto.
+      await m.db.transaction((tx) => m.aplicarSalidaStock(tx, empresa, a, { cantidad: 4, fecha: "2026-06-03", origenTabla: "documentos_venta", origenId: "00000000-0000-4000-8000-00000000000a" }));
+
+      const reparto = { carpetaId: carpeta.id, fecha: "2026-06-04", criterio: "valor" as const, documentoIds: [din.id, din2.id] };
+      await assert.rejects(m.crearPrecioEntrega(empresa, { ...reparto, criterio: "peso" }, ctx), /Falta el peso del producto/);
+      // La venta es del día 3: repartir con fecha anterior descuadraría el kardex.
+      await assert.rejects(m.crearPrecioEntrega(empresa, { ...reparto, fecha: "2026-06-02" }, ctx), /anterior al último movimiento/);
+      const previa = await m.vistaPreviaPrecioEntrega(empresa, reparto);
+      assert.equal(previa.total, 1400);
+      assert.deepEqual(previa.lineas.map((l) => [l.asignado, l.aExistencias, l.aCostoVenta]), [[350, 210, 140], [1050, 1050, 0]]);
+
+      const { resultado: pe, cambio } = await delta(() => m.crearPrecioEntrega(empresa, reparto, ctx));
+      assert.deepEqual(cambio, { existencias: 1260, gasto: 140, costos: -1400 });
+      assert.equal((await stock(a)).costoPromedio, 135);
+      assert.equal((await stock(b)).costoPromedio, 135);
+      await assert.rejects(m.crearPrecioEntrega(empresa, reparto, ctx), /ya se repartió/);
+      const vista = (await m.obtenerCarpetaImportacion(empresa, carpeta.id))!;
+      assert.equal(vista.resumen.distribuido, 1400);
+      assert.equal(vista.resumen.porDistribuir, 0);
+      await assert.rejects(m.anularDocumentoCompra(din.id, empresa, "x", "2026-06-05", ctx), /anula primero ese reparto/);
+      await assert.rejects(m.anularDocumentoCompra(entradaA, empresa, "x", "2026-06-05", ctx), /anula primero ese reparto/);
+      await assert.rejects(m.asignarCarpetaDocumento(empresa, din.id, null, ctx), /anula primero ese reparto/);
+
+      const reversa = await delta(() => m.anularPrecioEntrega(empresa, pe.id, "2026-06-05", ctx));
+      assert.deepEqual(reversa.cambio, { existencias: -1260, gasto: -140, costos: 1400 });
+      assert.equal((await stock(a)).costoPromedio, 100);
+      assert.equal((await stock(b)).costoPromedio, 100);
+
+      // Liberados los costos, se reparten por cantidad y después se deshace todo hasta la entrada.
+      const otra = await m.crearPrecioEntrega(empresa, { ...reparto, criterio: "cantidad", documentoIds: [din.id] }, ctx);
+      assert.equal(Number(otra.montoTotal), 600);
+      const flete = await m.crearPrecioEntrega(empresa, { ...reparto, documentoIds: [din2.id] }, ctx);
+      await assert.rejects(m.anularPrecioEntrega(empresa, otra.id, "2026-06-06", ctx), /movimientos de stock posteriores/);
+      await m.anularPrecioEntrega(empresa, flete.id, "2026-06-06", ctx);
+      await m.anularPrecioEntrega(empresa, otra.id, "2026-06-06", ctx);
+      // Los repartos anulados no impiden anular la recepción más reciente.
+      const entradaB = (await m.obtenerCarpetaImportacion(empresa, carpeta.id))!.documentos.filter((d) => d.docTipo === "entrada_mercaderia").find((d) => d.id !== entradaA)!;
+      await m.anularDocumentoCompra(entradaB.id, empresa, "x", "2026-06-07", ctx);
+      assert.equal((await stock(b)).cantidad, 0);
+    });
+  });
 });

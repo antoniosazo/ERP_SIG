@@ -12,6 +12,7 @@ export * from "./queries/documentos-venta";
 export * from "./queries/documentos-compra";
 export * from "./queries/anticipos-compra";
 export * from "./queries/importaciones";
+export * from "./queries/precios-entrega";
 export * from "./queries/stock";
 export * from "./queries/sii";
 export * from "./queries/productos";

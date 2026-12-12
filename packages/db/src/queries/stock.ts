@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
-import { productoStock, productos, productosGrupos, stockMovimientos } from "../schema";
+import { preciosEntrega, productoStock, productos, productosGrupos, stockMovimientos } from "../schema";
 
 const redondear = (x: number, decimales = 4) => {
   const f = 10 ** decimales;
@@ -9,6 +9,53 @@ const redondear = (x: number, decimales = 4) => {
 };
 
 type Exec = Pick<typeof db, "select"> | Tx;
+
+/** Los ajustes de un precio de entrega anulado se anulan entre sí: no cuentan como movimiento. */
+export const movimientoVigente = sql`not exists (
+  select 1 from ${preciosEntrega} where ${preciosEntrega.id} = ${stockMovimientos.origenId}
+    and ${preciosEntrega.estado} = 'anulado' and ${stockMovimientos.origenTabla} = 'precios_entrega'
+)`;
+
+/**
+ * Suma (o resta) valor al inventario sin cambiar la cantidad y recalcula el promedio.
+ * Requiere saldo mayor que cero.
+ */
+export async function aplicarAjusteValorStock(
+  tx: Tx,
+  empresaId: string,
+  productoId: string,
+  ajuste: { monto: number } & OrigenMov,
+) {
+  const [saldo] = await tx
+    .select()
+    .from(productoStock)
+    .where(and(eq(productoStock.empresaId, empresaId), eq(productoStock.productoId, productoId)))
+    .for("update");
+  const cantidad = saldo ? Number(saldo.cantidad) : 0;
+  if (!saldo || cantidad <= 0.000001) throw new Error("No queda stock al que sumarle el costo.");
+  const valor = cantidad * Number(saldo.costoPromedio) + ajuste.monto;
+  if (valor < -0.01) throw new Error("El ajuste dejaría el inventario con valor negativo.");
+  const nuevoProm = redondear(Math.max(valor, 0) / cantidad);
+  await tx
+    .update(productoStock)
+    .set({ costoPromedio: nuevoProm.toString(), updatedAt: new Date() })
+    .where(eq(productoStock.id, saldo.id));
+  await tx.insert(stockMovimientos).values({
+    empresaId,
+    productoId,
+    fecha: ajuste.fecha,
+    tipo: "ajuste",
+    cantidad: "0",
+    costoUnitario: "0",
+    costoTotal: ajuste.monto.toString(),
+    saldoCantidad: cantidad.toString(),
+    saldoCostoPromedio: nuevoProm.toString(),
+    origenTabla: ajuste.origenTabla ?? null,
+    origenId: ajuste.origenId ?? null,
+    asientoId: ajuste.asientoId ?? null,
+    glosa: ajuste.glosa ?? null,
+  });
+}
 
 /** Saldo actual de un producto (un almacén implícito por empresa). */
 export async function obtenerStock(
@@ -114,6 +161,7 @@ export async function aplicarReversaEntrada(
       eq(stockMovimientos.empresaId, empresaId),
       eq(stockMovimientos.productoId, mov.productoId),
       gt(stockMovimientos.createdAt, mov.createdAt),
+      movimientoVigente,
     ));
   if (posteriores.some((p) => p.origenId !== mov.origenId)) {
     throw new Error(

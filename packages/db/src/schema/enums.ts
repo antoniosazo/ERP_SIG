@@ -27,6 +27,8 @@ import {
   DIRECCION_TIPO,
   DOCUMENTO_COMPRA_ESTADO,
   CARPETA_IMPORTACION_ESTADO,
+  CRITERIO_REPARTO,
+  PRECIO_ENTREGA_ESTADO,
   DOCUMENTO_COMPRA_TIPO,
   CHEQUE_ESTADO,
   CHEQUE_TIPO,
@@ -102,6 +104,9 @@ export const documentoVentaEstadoEnum = pgEnum("documento_venta_estado", [
   ...DOCUMENTO_VENTA_ESTADO,
 ]);
 export const carpetaImportacionEstadoEnum = pgEnum("carpeta_importacion_estado", [...CARPETA_IMPORTACION_ESTADO]);
+
+export const criterioRepartoEnum = pgEnum("criterio_reparto", [...CRITERIO_REPARTO]);
+export const precioEntregaEstadoEnum = pgEnum("precio_entrega_estado", [...PRECIO_ENTREGA_ESTADO]);
 
 export const documentoCompraTipoEnum = pgEnum("documento_compra_tipo", [
   ...DOCUMENTO_COMPRA_TIPO,

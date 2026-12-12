@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DOCUMENTO_COMPRA_TIPO, DOCUMENTO_MODALIDAD, IVA_RECUPERABLE, type DocumentoCompraTipo } from "../enums";
+import { CRITERIO_REPARTO, DOCUMENTO_COMPRA_TIPO, DOCUMENTO_MODALIDAD, IVA_RECUPERABLE, type DocumentoCompraTipo } from "../enums";
 import { fechaISO, uuid } from "./primitives";
 
 /** Alta rápida de un documento de compra: tipo interno + tipo SII + proveedor. */
@@ -194,3 +194,13 @@ export const carpetaImportacionSchema = z.object({
   fechaApertura: fechaISO,
 });
 export type CarpetaImportacionInput = z.infer<typeof carpetaImportacionSchema>;
+
+/** Reparto de los costos pendientes de una carpeta en la mercadería recibida. */
+export const precioEntregaSchema = z.object({
+  carpetaId: uuid,
+  fecha: fechaISO,
+  criterio: z.enum(CRITERIO_REPARTO),
+  /** Documentos (DIN, flete, agente…) cuyo costo pendiente se reparte completo. */
+  documentoIds: z.array(uuid).min(1, "Elige al menos un costo a repartir").max(100),
+});
+export type PrecioEntregaInput = z.infer<typeof precioEntregaSchema>;

@@ -219,6 +219,11 @@ export const DOCUMENTO_VENTA_ESTADO = ["borrador", "contabilizado", "anulado"] a
 
 export const CARPETA_IMPORTACION_ESTADO = ["abierta", "cerrada"] as const;
 
+/** Cómo se reparte un costo de importación entre la mercadería recibida (precio de entrega). */
+export const CRITERIO_REPARTO = ["valor", "cantidad", "peso", "volumen"] as const;
+export type CriterioReparto = (typeof CRITERIO_REPARTO)[number];
+export const PRECIO_ENTREGA_ESTADO = ["contabilizado", "anulado"] as const;
+
 // documentos_compra.doc_tipo — flujo documental de compras (SAP: OPOR/OPDN/OPCH).
 // `entrada_mercaderia` se define ya pero su flujo se implementa en la Fase B.
 // documentos_compra/venta.modalidad — como el tipo "Artículo / Servicio" de SAP Business One:

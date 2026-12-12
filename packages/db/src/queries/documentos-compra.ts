@@ -49,7 +49,7 @@ import {
   type ContextoMoneda,
   type FilaConMoneda,
 } from "./moneda-extranjera";
-import { exigirCarpetaAbierta } from "./importaciones";
+import { exigirCarpetaAbierta, exigirSinPrecioEntrega } from "./importaciones";
 import { saldosDocumentos, tienePagosAplicados } from "./pagos-saldos";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
@@ -2811,6 +2811,7 @@ export async function anularDocumentoCompra(
     if (doc.estado === "borrador") {
       throw new Error("Para un documento pendiente usa Descartar.");
     }
+    await exigirSinPrecioEntrega(tx, empresaId, [id]);
     if (await tienePagosAplicados(tx, empresaId, "compra", id)) {
       throw new Error("El documento tiene pagos aplicados: anula primero el pago.");
     }
