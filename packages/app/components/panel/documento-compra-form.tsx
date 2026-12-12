@@ -236,7 +236,8 @@ export function DocumentoCompraForm({
     return (netoDe(l) * (tasaImpuesto.get(l.impuestoId) ?? 0)) / 100;
   };
 
-  const totales = useMemo(() => {
+  // Sin useMemo: watch("lineas") entrega el mismo arreglo al editar una línea y los totales quedaban fijos.
+  const totales = (() => {
     let neto = 0;
     let exento = 0;
     let iva = 0;
@@ -253,8 +254,7 @@ export function DocumentoCompraForm({
     }
     const R = Math.round;
     return { neto, exento, iva: R(iva), total: R(neto) + R(exento) + R(iva) };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lineas, tasaImpuesto, descGlobal]);
+  })();
 
   function recomputarVencimiento(dias?: number) {
     if (readOnly) return;
