@@ -145,7 +145,7 @@ export function TeoChat({ activo }: { activo: boolean }) {
               ? "Próximamente"
               : !empresaId
                 ? "Abre una empresa para preguntarme."
-                : "Solo respondo sobre Tesela ERP y no cambio datos; puedo equivocarme. Hasta 20 consultas al día y 100 a la semana, de 7:00 a 24:00. Lo que escribas y la configuración que consulte se envían a Claude (Anthropic): no escribas claves."}
+                : "Respondo sobre contabilidad, norma chilena y Tesela ERP. No cambio datos y puedo equivocarme: confirma lo tributario con tu contador. Hasta 20 consultas al día y 100 a la semana, de 7:00 a 24:00. Lo que escribas y la configuración que consulte se envían a Claude (Anthropic): no escribas claves."}
           </p>
         </div>
       </SheetContent>

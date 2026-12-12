@@ -41,7 +41,10 @@ export async function responder({
         fallbacks: "default",
         system: [
           { type: "text", text: instrucciones, cache_control: { type: "ephemeral" } },
-          { type: "text", text: `Pantallas que esta persona puede abrir:\n${pantallas.join("\n")}` },
+          {
+            type: "text",
+            text: `Fecha de hoy en Chile: ${new Date().toLocaleDateString("es-CL", { timeZone: "America/Santiago", dateStyle: "long" })}.\nPantallas que esta persona puede abrir:\n${pantallas.join("\n")}`,
+          },
         ],
         tools: herramientas.map((h) => ({
           name: h.nombre,
