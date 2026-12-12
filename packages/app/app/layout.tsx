@@ -27,7 +27,7 @@ const figtree = Figtree({
 });
 
 export const metadata: Metadata = {
-  title: "Tesela IA",
+  title: "Tesela ERP",
   description: "Administración de firmas y empresas cliente",
 };
 

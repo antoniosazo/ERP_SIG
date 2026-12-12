@@ -19,7 +19,7 @@ export default async function ElegirFirmaPage() {
     <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12">
       <div className="w-full max-w-md space-y-6">
         <div className="flex flex-col items-center gap-3 text-center">
-          <Image src="/login.png" alt="Tesela IA" width={64} height={64} priority />
+          <Image src="/login.png" alt="Tesela ERP" width={64} height={64} priority />
           <div>
             <h1 className="text-xl font-semibold">¿Con qué firma vas a trabajar?</h1>
             <p className="mt-1 text-sm text-muted-foreground">
