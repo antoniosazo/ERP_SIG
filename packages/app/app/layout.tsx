@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { leerColorScheme } from "@/lib/color-scheme";
 import { leerUiTheme } from "@/lib/ui-theme";
 import { SCRIPT_MODO } from "@/lib/workspace-script";
+import { AvisoFirmaPendiente } from "@/components/aviso-firma-pendiente";
 import { SalidaDeMarco } from "@/components/panel/workspace-bridge";
 import "./globals.css";
 
@@ -50,6 +51,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {children}
         <SalidaDeMarco />
         <Toaster scheme={scheme} />
+        <AvisoFirmaPendiente />
       </body>
     </html>
   );

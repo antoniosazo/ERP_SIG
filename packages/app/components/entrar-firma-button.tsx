@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowUpRightIcon } from "lucide-react";
 import { toast } from "sonner";
 import { entrarFirmaAction } from "@/lib/actions/acceso-firmas";
+import { avisarCambioDeFirma } from "@/lib/aviso-firma";
 import { Button } from "@/components/ui/button";
 
 export function EntrarFirmaButton({ firmaId, nombre, disponible }: { firmaId: string; nombre: string; disponible: boolean }) {
@@ -24,6 +25,7 @@ export function EntrarFirmaButton({ firmaId, nombre, disponible }: { firmaId: st
           toast.error(resultado.error);
           return;
         }
+        avisarCambioDeFirma(nombre);
         // Primero la página de la firma; desde ahí se llega a sus empresas.
         router.push("/admin/firmas");
       })}

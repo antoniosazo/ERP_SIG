@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { BuildingIcon } from "lucide-react";
 import { toast } from "sonner";
 import { elegirFirmaAction } from "@/lib/actions/acceso-firmas";
+import { avisarCambioDeFirma } from "@/lib/aviso-firma";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
@@ -30,6 +31,7 @@ export function ElegirFirmaLista({ firmas }: { firmas: { id: string; nombre: str
                   setEligiendo(null);
                   return void toast.error(r.error);
                 }
+                avisarCambioDeFirma(f.nombre);
                 // La raíz lleva a la página de inicio que corresponde al rol del usuario en esa firma.
                 router.push("/");
                 router.refresh();

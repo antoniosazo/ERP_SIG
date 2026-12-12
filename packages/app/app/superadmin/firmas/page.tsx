@@ -15,6 +15,7 @@ export default async function SuperAdminFirmasPage() {
 
   return (
     <FirmasAdminView
+      firmaActualId={session.user.firmaContableId || null}
       firmas={firmas.map((f) => ({
         id: f.id,
         rut: f.rut,

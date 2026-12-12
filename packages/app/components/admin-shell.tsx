@@ -1,4 +1,4 @@
-import { LockIcon } from "lucide-react";
+import { Building2Icon } from "lucide-react";
 import Image from "next/image";
 import { redirect } from "next/navigation";
 import { obtenerSesion } from "@/lib/auth-helpers";
@@ -27,7 +27,7 @@ export async function AdminShell({
   // Quien solo trabaja en empresas asignadas no ve la administración de la firma: entra a sus empresas.
   if (session.user.soloEmpresas) redirect(rutaInicial(session.user));
 
-  const itemFirmas: AdminNavItem = { href: "/superadmin/firmas", label: "Firmas", icon: <LockIcon className="size-3.5" /> };
+  const itemFirmas: AdminNavItem = { href: "/superadmin/firmas", label: "Firmas", icon: <Building2Icon className="size-3.5" /> };
   // El menú sigue el recorrido: firma primero y, desde ella, sus empresas.
   const nav: AdminNavItem[] = superadminSinFirma(session.user)
     ? [itemFirmas]

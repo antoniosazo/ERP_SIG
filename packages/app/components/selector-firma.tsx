@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { BuildingIcon, CheckIcon, ChevronDownIcon } from "lucide-react";
 import { toast } from "sonner";
 import { elegirFirmaAction } from "@/lib/actions/acceso-firmas";
+import { avisarCambioDeFirma } from "@/lib/aviso-firma";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 export type FirmaOpcion = { id: string; nombre: string; esAdminFirma: boolean };
@@ -19,6 +20,8 @@ export function SelectorFirma({ firmas, actualId, actualNombre }: { firmas: Firm
     startTransition(async () => {
       const r = await elegirFirmaAction(id);
       if (!r.ok) return void toast.error(r.error);
+      const nombre = firmas.find((f) => f.id === id)?.nombre;
+      if (nombre) avisarCambioDeFirma(nombre);
       // La raíz decide la página de inicio de esa firma según el rol que tiene en ella.
       router.push("/");
       router.refresh();

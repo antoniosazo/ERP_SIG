@@ -44,6 +44,7 @@ function Indicador({
   icono,
   filtro,
   activo,
+  alerta = false,
   onClick,
 }: {
   titulo: string;
@@ -51,6 +52,8 @@ function Indicador({
   icono: ReactNode;
   filtro: Filtro;
   activo: boolean;
+  /** Pinta el número y el icono en ámbar: hay algo que revisar. */
+  alerta?: boolean;
   onClick: (filtro: Filtro) => void;
 }) {
   return (
@@ -58,38 +61,41 @@ function Indicador({
       type="button"
       aria-pressed={activo}
       onClick={() => onClick(filtro)}
-      className="block w-full rounded-xl text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+      className="block w-full rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
-      <Card className={`h-full gap-3 border transition-colors hover:border-primary/50 ${activo ? "border-primary/50 bg-primary/5" : "border-border"}`} size="sm">
+      <Card className={`h-full gap-3 border-2 transition-colors ${activo ? "border-primary bg-primary/10" : "border-border hover:bg-muted/50"}`} size="sm">
         <CardHeader className="flex flex-row items-center justify-between gap-2">
           <CardTitle className="text-sm font-medium text-muted-foreground">{titulo}</CardTitle>
-          <span className="text-primary" aria-hidden="true">{icono}</span>
+          <span className={alerta ? "text-warning" : "text-primary"} aria-hidden="true">{icono}</span>
         </CardHeader>
         <CardContent>
-          <p className="text-3xl font-semibold tabular-nums tracking-tight">{valor}</p>
+          <p className={`text-3xl font-semibold tabular-nums tracking-tight ${alerta ? "text-warning" : ""}`}>{valor}</p>
         </CardContent>
       </Card>
     </button>
   );
 }
 
-function FirmaCard({ firma }: { firma: FirmaAdminFila }) {
+function FirmaCard({ firma, actual }: { firma: FirmaAdminFila; actual: boolean }) {
   const color = colorPorNombre(firma.razonSocial);
   const baseLista = firma.estadoBase === "lista";
 
   return (
-    <Card className="gap-0 border-border/80 transition-shadow hover:shadow-sm">
-      <CardHeader className="flex flex-row items-start justify-between gap-3 pb-5">
-        <div className="flex min-w-0 items-start gap-3">
+    <Card className={`gap-0 transition-shadow hover:shadow-sm ${actual ? "border-2 border-primary" : "border-border/80"}`} aria-current={actual ? "true" : undefined}>
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 pb-5">
+        <div className="flex min-w-0 flex-1 basis-60 items-start gap-3">
           <span className={`flex size-11 shrink-0 items-center justify-center rounded-xl text-base font-semibold ${color.bg} ${color.text}`} aria-hidden="true">
             {firma.razonSocial.charAt(0).toUpperCase()}
           </span>
           <div className="min-w-0">
-            <CardTitle className="truncate text-base">{firma.razonSocial}</CardTitle>
+            <div className="flex min-w-0 items-center gap-2">
+              <CardTitle className="truncate text-base">{firma.razonSocial}</CardTitle>
+              {actual && <Badge className="shrink-0">Actual</Badge>}
+            </div>
             <p className="mt-1 font-mono text-xs text-muted-foreground">{formatearRut(firma.rut)}</p>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           <EditarFirmaDialog
             firmaId={firma.id}
             razonSocial={firma.razonSocial}
@@ -139,7 +145,14 @@ function FirmaCard({ firma }: { firma: FirmaAdminFila }) {
   );
 }
 
-export function FirmasAdminView({ firmas }: { firmas: FirmaAdminFila[] }) {
+export function FirmasAdminView({
+  firmas,
+  firmaActualId,
+}: {
+  firmas: FirmaAdminFila[];
+  /** Firma abierta en la sesión (no confundir con su estado "Activa"). */
+  firmaActualId: string | null;
+}) {
   const [query, setQuery] = useState("");
   const [filtro, setFiltro] = useState<Filtro>("todas");
   const [crearAbierto, setCrearAbierto] = useState(false);
@@ -182,7 +195,7 @@ export function FirmasAdminView({ firmas }: { firmas: FirmaAdminFila[] }) {
         <Indicador titulo="Todas" valor={resumen.todas} icono={<Building2Icon className="size-5" />} filtro="todas" activo={filtro === "todas"} onClick={setFiltro} />
         <Indicador titulo="Activas" valor={resumen.activas} icono={<CheckCircle2Icon className="size-5" />} filtro="activas" activo={filtro === "activas"} onClick={setFiltro} />
         <Indicador titulo="Suspendidas" valor={resumen.suspendidas} icono={<ShieldOffIcon className="size-5" />} filtro="suspendidas" activo={filtro === "suspendidas"} onClick={setFiltro} />
-        <Indicador titulo="Bases por revisar" valor={resumen.atencion} icono={<DatabaseIcon className="size-5" />} filtro="atencion" activo={filtro === "atencion"} onClick={setFiltro} />
+        <Indicador titulo="Bases por revisar" valor={resumen.atencion} icono={<DatabaseIcon className="size-5" />} filtro="atencion" activo={filtro === "atencion"} alerta={resumen.atencion > 0} onClick={setFiltro} />
       </div>
 
       <section className="space-y-4" aria-labelledby="directorio-firmas">
@@ -205,7 +218,7 @@ export function FirmasAdminView({ firmas }: { firmas: FirmaAdminFila[] }) {
 
         {filtradas.length > 0 ? (
           <div className="grid gap-4 @2xl:grid-cols-2">
-            {filtradas.map((firma) => <FirmaCard key={firma.id} firma={firma} />)}
+            {filtradas.map((firma) => <FirmaCard key={firma.id} firma={firma} actual={firma.id === firmaActualId} />)}
           </div>
         ) : (
           <Card>
