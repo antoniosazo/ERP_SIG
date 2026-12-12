@@ -127,6 +127,46 @@ describe("stock por almacén", { skip: !disponible && "sin Postgres local config
       assert.equal(kardex.filter((k) => k.almacenCodigo === null).length, 0);
       assert.equal(Math.max(...kardex.filter((k) => k.almacenCodigo === "SUC").map((k) => Number(k.saldoAlmacen))), 8);
 
+      // ── Traslados ──
+      // La nota de crédito quedó con la fecha de hoy: los traslados no pueden ser anteriores.
+      const hoy = new Date().toISOString().slice(0, 10);
+      const costo0 = (await m.obtenerStock(m.db, empresa, producto))!;
+      const mover = (origen: string, destino: string, cantidad: number, fecha = hoy, prod = producto) =>
+        m.crearTraslado(empresa, { fecha, almacenOrigenId: origen, almacenDestinoId: destino, folioGuia: "1234", lineas: [{ productoId: prod, cantidad }] }, ctx);
+      await assert.rejects(mover(principal, sucursal, 3), /en el almacén PRINCIPAL \(disponible 2/);
+      await assert.rejects(mover(principal, principal, 1), /distinto del origen/);
+      await assert.rejects(mover(principal, ajeno, 1), /no existe en esta empresa/);
+      await assert.rejects(mover(sucursal, principal, 1, "2026-03-01"), /anterior al último movimiento/);
+      await assert.rejects(mover(sucursal, principal, 1, "2027-01-02"), /periodo/i);
+      const servicio = (await m.crearProducto(empresa, crearProductoSchema.parse({ nombre: "Flete", grupoId: grupo.id, tipo: "Servicio", esVenta: true }))).id;
+      await assert.rejects(mover(sucursal, principal, 1, hoy, servicio), /productos de inventario/);
+      const inactivo = (await m.crearAlmacen(empresa, crearAlmacenSchema.parse({ codigo: "VIEJO", nombre: "Viejo", estado: "Inactivo" }), ctx)).id;
+      await assert.rejects(mover(sucursal, inactivo, 1), /inactivo/);
+
+      const traslado = await mover(sucursal, principal, 4);
+      assert.match(traslado.codigo, /^TRA-2026-001$/);
+      assert.deepEqual(await saldos(), { PRINCIPAL: 6, SUC: 1 });
+      assert.deepEqual(await m.obtenerStock(m.db, empresa, producto), costo0);
+      const filas = (await m.listarKardex(empresa, producto)).filter((k) => k.origenId === traslado.id);
+      assert.deepEqual(filas.map((k) => [k.almacenCodigo, k.tipo, Number(k.saldoAlmacen)]).sort(), [["PRINCIPAL", "entrada", 6], ["SUC", "salida", 1]]);
+
+      // Anular: devuelve la mercadería, salvo que en el destino ya no esté.
+      const vendida = await vender(principal, 5);
+      const anulacion = { motivo: "error", fechaReversa: hoy };
+      await assert.rejects(m.anularTraslado(empresa, traslado.id, anulacion, ctx), /No hay stock suficiente/);
+      await m.anularDocumentoVenta(vendida.docId, empresa, "prueba", "2026-03-02", ctx);
+      await m.anularTraslado(empresa, traslado.id, anulacion, ctx);
+      assert.deepEqual(await saldos(), { PRINCIPAL: 2, SUC: 5 });
+      await assert.rejects(m.anularTraslado(empresa, traslado.id, anulacion, ctx), /ya está anulado/);
+      await m.generarEjercicio(empresas[1]!, 2026);
+      await m.db.update(m.periodosContables).set({ estado: "Desbloqueado" }).where(eq(m.periodosContables.empresaId, empresas[1]!));
+      await assert.rejects(m.anularTraslado(empresas[1]!, traslado.id, anulacion, ctx), /no existe/);
+
+      // Vaciado el almacén, ya se puede desactivar.
+      await mover(sucursal, principal, 5);
+      await m.actualizarAlmacen(sucursal, empresa, datos, ctx);
+      assert.equal((await m.listarTraslados(empresa)).length, 2);
+
       // Sin almacén (código anterior): el trigger pone el principal.
       const [mov] = await m.db.insert(m.stockMovimientos).values({ empresaId: empresa, productoId: producto, fecha: "2026-03-02", tipo: "entrada", cantidad: "0", costoUnitario: "0", costoTotal: "0", saldoCantidad: "0", saldoCostoPromedio: "0" }).returning();
       assert.equal(mov!.almacenId, principal);

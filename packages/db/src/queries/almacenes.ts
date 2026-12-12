@@ -43,7 +43,7 @@ export async function validarAlmacenes(tx: Tx, empresaId: string, ids: (string |
 }
 
 /** Serializa los cambios de almacenes de una empresa, para que no queden dos principales. */
-async function bloquearEmpresa(tx: Tx, empresaId: string) {
+export async function bloquearEmpresa(tx: Tx, empresaId: string) {
   await tx.select({ id: empresas.id }).from(empresas).where(eq(empresas.id, empresaId)).for("update");
 }
 

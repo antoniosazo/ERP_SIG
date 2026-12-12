@@ -27,6 +27,7 @@ export * from "./queries/plan-cuentas";
 export * from "./queries/reglas-determinacion-cuenta";
 export * from "./queries/centros-costo";
 export * from "./queries/almacenes";
+export * from "./queries/traslados";
 export * from "./queries/cuentas-bancarias-empresa";
 export * from "./queries/pagos";
 export * from "./queries/pagos-saldos";

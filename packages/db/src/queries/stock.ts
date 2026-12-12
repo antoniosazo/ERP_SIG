@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, getTableColumns, gt, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
-import { almacenes, preciosEntrega, productoStock, productos, productosGrupos, stockMovimientos } from "../schema";
+import { almacenes, preciosEntrega, productoStock, productos, productosGrupos, stockMovimientos, trasladosStock } from "../schema";
 import { cantidadConSigno, resolverAlmacen } from "./almacenes";
 
 const redondear = (x: number, decimales = 4) => {
@@ -11,10 +11,13 @@ const redondear = (x: number, decimales = 4) => {
 
 type Exec = Pick<typeof db, "select"> | Tx;
 
-/** Los ajustes de un precio de entrega anulado se anulan entre sí: no cuentan como movimiento. */
+/** Los movimientos de un precio de entrega o traslado anulado se anulan entre sí: no cuentan. */
 export const movimientoVigente = sql`not exists (
   select 1 from ${preciosEntrega} where ${preciosEntrega.id} = ${stockMovimientos.origenId}
     and ${preciosEntrega.estado} = 'anulado' and ${stockMovimientos.origenTabla} = 'precios_entrega'
+) and not exists (
+  select 1 from ${trasladosStock} where ${trasladosStock.id} = ${stockMovimientos.origenId}
+    and ${trasladosStock.estado} = 'anulado' and ${stockMovimientos.origenTabla} = 'traslados_stock'
 )`;
 
 /**
@@ -371,6 +374,52 @@ export async function aplicarReversaSalida(
   });
 
   return { saldoCantidad: nuevaQty, saldoCostoPromedio: nuevoProm };
+}
+
+/**
+ * Pasa mercadería de un almacén a otro: una salida y una entrada al costo promedio. No toca
+ * `producto_stock`, porque el total de la empresa y su promedio no cambian.
+ */
+export async function aplicarTrasladoStock(
+  tx: Tx,
+  empresaId: string,
+  productoId: string,
+  traslado: { cantidad: number; origenAlmacenId: string; destinoAlmacenId: string } & OrigenMov,
+) {
+  // El mismo bloqueo que las demás operaciones: nadie mueve el producto mientras se suma.
+  const [saldo] = await tx
+    .select()
+    .from(productoStock)
+    .where(and(eq(productoStock.empresaId, empresaId), eq(productoStock.productoId, productoId)))
+    .for("update");
+  const total = saldo ? Number(saldo.cantidad) : 0;
+  const promedio = saldo ? Number(saldo.costoPromedio) : 0;
+  const disponible = Math.min(total, await stockEnAlmacen(tx, empresaId, productoId, traslado.origenAlmacenId));
+  if (traslado.cantidad > disponible + 0.000001) {
+    const [prod] = await tx.select({ codigo: productos.codigo }).from(productos).where(eq(productos.id, productoId));
+    const [almacen] = await tx.select({ codigo: almacenes.codigo }).from(almacenes).where(eq(almacenes.id, traslado.origenAlmacenId));
+    throw new Error(
+      `No hay stock suficiente de ${prod?.codigo ?? productoId} en el almacén ${almacen?.codigo ?? ""} (disponible ${disponible}, se necesitan ${traslado.cantidad}).`,
+    );
+  }
+  const movimiento = (almacenId: string, tipo: "entrada" | "salida") => ({
+    empresaId,
+    productoId,
+    almacenId,
+    fecha: traslado.fecha,
+    tipo,
+    cantidad: traslado.cantidad.toString(),
+    costoUnitario: promedio.toString(),
+    costoTotal: redondear(traslado.cantidad * promedio).toString(),
+    saldoCantidad: total.toString(),
+    saldoCostoPromedio: promedio.toString(),
+    origenTabla: traslado.origenTabla ?? null,
+    origenId: traslado.origenId ?? null,
+    glosa: traslado.glosa ?? null,
+  });
+  // De a uno, para que la salida quede registrada antes que la entrada.
+  await tx.insert(stockMovimientos).values(movimiento(traslado.origenAlmacenId, "salida"));
+  await tx.insert(stockMovimientos).values(movimiento(traslado.destinoAlmacenId, "entrada"));
 }
 
 /** Movimientos de un producto, más recientes primero, con el saldo de su almacén. */

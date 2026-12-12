@@ -6,6 +6,7 @@ export * from "./plan-cuentas-plantillas";
 export * from "./plan-cuentas";
 export * from "./centros-costo";
 export * from "./almacenes";
+export * from "./traslados";
 export * from "./cuentas-bancarias";
 export * from "./metodos-pago";
 export * from "./pagos";

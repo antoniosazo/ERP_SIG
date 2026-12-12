@@ -78,6 +78,13 @@
       "when": 1797114054677,
       "tag": "0010_orange_omega_red",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797115394671,
+      "tag": "0011_chemical_moira_mactaggert",
+      "breakpoints": true
     }
   ]
 }

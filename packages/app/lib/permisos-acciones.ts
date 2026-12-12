@@ -106,6 +106,8 @@ export const PERMISO_DE_ACCION: Record<string, Permiso> = {
   editarProductoGrupoAction: "inventario.grupos.editar",
   crearAlmacenAction: "inventario.almacenes.editar",
   editarAlmacenAction: "inventario.almacenes.editar",
+  crearTrasladoAction: "inventario.traslados.crear",
+  anularTrasladoAction: "inventario.traslados.anular",
 
   // Activo fijo
   crearActivoFijoAction: "activos-fijos.activos.editar",

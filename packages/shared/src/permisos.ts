@@ -89,6 +89,7 @@ export const CATALOGO_PERMISOS = [
       { clave: "grupos", nombre: "Grupos de productos", acciones: ["ver", "editar"] },
       { clave: "stock", nombre: "Existencias", acciones: ["ver"] },
       { clave: "almacenes", nombre: "Almacenes", acciones: ["ver", "editar"] },
+      { clave: "traslados", nombre: "Traslados entre almacenes", acciones: ["ver", "crear", "anular"] },
     ],
   },
   {
@@ -143,6 +144,7 @@ export const esPermiso = (valor: string): valor is Permiso => CONJUNTO_PERMISOS.
 export const PERMISOS_SOLO_ADMINISTRADOR: readonly Permiso[] = [
   "ventas.documentos.anular",
   "compras.documentos.anular",
+  "inventario.traslados.anular",
   "config.empresa.editar",
   "contabilidad.cierre.ejecutar",
   "contabilidad.periodos.reabrir",
@@ -171,7 +173,7 @@ export const PERMISOS_PERFIL_BASE: Record<Rol, readonly Permiso[]> = {
 
 export const DESCRIPCION_PERFIL_BASE: Record<Rol, string> = {
   Administrador: "Acceso completo a la empresa.",
-  Contador: "Todo, salvo anular documentos, editar la empresa, cerrar el ejercicio y reabrir períodos.",
+  Contador: "Todo, salvo anular documentos y traslados, editar la empresa, cerrar el ejercicio y reabrir períodos.",
   Asistente: "Solo consulta las pantallas, sin modificar datos.",
 };
 
