@@ -45,6 +45,7 @@ export const PERMISO_DE_ACCION: Record<string, Permiso> = {
   crearCategoriaAction: "contabilidad.categorias.editar",
   editarCategoriaAction: "contabilidad.categorias.editar",
   guardarReglaDeterminacionAction: "contabilidad.determinacion.editar",
+  completarReglasSugeridasAction: "contabilidad.determinacion.editar",
   generarEjercicioAction: "contabilidad.periodos.gestionar",
   cambiarEstadoPeriodoAction: "contabilidad.periodos.gestionar",
   cerrarEjercicioAction: "contabilidad.cierre.ejecutar",

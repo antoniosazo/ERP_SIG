@@ -4,7 +4,12 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { DeterminacionContexto, DeterminacionRol } from "@erp/shared";
-import { guardarReglaDeterminacionAction } from "@/lib/actions/determinacion-cuentas";
+import {
+  completarReglasSugeridasAction,
+  guardarReglaDeterminacionAction,
+} from "@/lib/actions/determinacion-cuentas";
+import { usePuede } from "@/components/panel/permisos-context";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -55,6 +60,7 @@ export function DeterminacionCuentasManager({
   cuentas: Opcion[];
 }) {
   const router = useRouter();
+  const puede = usePuede();
   const [isPending, startTransition] = useTransition();
   const [guardando, setGuardando] = useState<string | null>(null);
 
@@ -75,7 +81,30 @@ export function DeterminacionCuentasManager({
     });
   }
 
+  function completar() {
+    startTransition(async () => {
+      const r = await completarReglasSugeridasAction(empresaId);
+      if (!r.ok) toast.error(r.error);
+      else if (r.creadas === 0) toast.info("No había reglas vacías con una cuenta sugerida en el plan.");
+      else {
+        toast.success(`${r.creadas} regla(s) completada(s). Revísalas.`);
+        router.refresh();
+      }
+    });
+  }
+
   return (
+    <div className="space-y-3">
+    {puede("contabilidad.determinacion.editar") && (
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" variant="outline" onClick={completar} disabled={isPending}>
+          Completar con valores sugeridos
+        </Button>
+        <p className="text-sm text-muted-foreground">
+          Llena solo las reglas vacías. Gasto de compra, existencias y GR-IR los eliges tú.
+        </p>
+      </div>
+    )}
     <div className="rounded-xl ring-1 ring-foreground/10">
       <Table>
         <TableHeader>
@@ -117,6 +146,7 @@ export function DeterminacionCuentasManager({
           })}
         </TableBody>
       </Table>
+    </div>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { AyudaError } from "@/components/panel/ayuda-error";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -708,6 +709,7 @@ export function DocumentoCompraForm({
               </ul>
             </>
           )}
+          <AyudaError empresaId={empresaId} mensajes={[errorServidor]} />
         </div>
       )}
       <Card>

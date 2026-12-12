@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { AyudaError } from "@/components/panel/ayuda-error";
 import {
   cambiarEstadoBandejaAction,
   cargarBandejaAction,
@@ -214,6 +215,8 @@ export function BandejaSii({
           </Button>
         )}
       </div>
+
+      <AyudaError empresaId={empresaId} mensajes={filas.map((f) => f.error)} />
 
       {filas.length === 0 ? (
         <p className="text-sm text-muted-foreground">No hay documentos en este estado.</p>

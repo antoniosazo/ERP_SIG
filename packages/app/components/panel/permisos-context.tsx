@@ -24,3 +24,9 @@ export function usePuedeVerRuta(): (ruta: string) => boolean {
     return !permiso || permisos.has(permiso);
   };
 }
+
+/** ¿Tiene este permiso en la empresa abierta? Sin proveedor, todo se muestra. */
+export function usePuede(): (permiso: Permiso) => boolean {
+  const permisos = useContext(PermisosContext);
+  return (permiso) => !permisos || permisos.has(permiso);
+}

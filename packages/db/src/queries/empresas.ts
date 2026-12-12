@@ -11,6 +11,7 @@ import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { clonarImpuestos } from "./impuestos";
 import { clonarMonedas } from "./monedas";
 import { clonarPlanDeCuentas } from "./plan-cuentas";
+import { completarReglasSugeridas } from "./reglas-determinacion-cuenta";
 import {
   sembrarSeriesCompra,
   sembrarSeriesProducto,
@@ -88,6 +89,7 @@ export async function crearEmpresaConInicializacion(
     await sembrarSeriesCompra(tx, empresa.id);
 
     await clonarPlanDeCuentas(tx, input.planCuentasPlantillaId, empresa.id);
+    await completarReglasSugeridas(tx, empresa.id, ctx);
 
     const { anio, mes, fechaInicio, fechaFin } = rangoDelMes(input.fechaPrimerPeriodoContable);
     await tx.insert(periodosContables).values({

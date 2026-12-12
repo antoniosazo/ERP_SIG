@@ -115,3 +115,65 @@ export async function resolverCuentaGeneral(
     );
   return row?.cuentaId ?? null;
 }
+
+/**
+ * Reglas que se pueden proponer a partir de la plantilla de plan de cuentas (código y tipo de
+ * cuenta). Gasto, existencias y GR-IR no tienen una cuenta evidente en la plantilla: los define
+ * quien lleva la contabilidad.
+ */
+const REGLAS_SUGERIDAS = [
+  { contexto: "venta", rol: "cuenta_por_cobrar", codigo: "1.1.2", tipoCuenta: "Cliente" },
+  { contexto: "venta", rol: "ingreso", codigo: "4.1.1", tipoCuenta: "Ingreso" },
+  { contexto: "venta", rol: "costo_venta", codigo: "5.1", tipoCuenta: "Costo" },
+  { contexto: "compra", rol: "cuenta_por_pagar", codigo: "2.1.1", tipoCuenta: "Proveedor" },
+  { contexto: "impuesto", rol: "iva_credito", codigo: "1.1.3", tipoCuenta: "Impuesto" },
+  { contexto: "impuesto", rol: "iva_debito", codigo: "2.1.2", tipoCuenta: "Impuesto" },
+  { contexto: "general", rol: "resultado_ejercicio", codigo: "3.3", tipoCuenta: "Patrimonio" },
+  { contexto: "general", rol: "activo_fijo", codigo: "1.2.1", tipoCuenta: "ActivoFijo" },
+  { contexto: "general", rol: "depreciacion_acumulada", codigo: "1.2.2", tipoCuenta: "ActivoFijo" },
+] as const;
+
+/** Completa las reglas vacías con las cuentas de la plantilla; nunca cambia una ya definida. */
+export async function completarReglasSugeridas(tx: Tx, empresaId: string, ctx?: AuditoriaCtx) {
+  const cuentas = await tx
+    .select({
+      id: planCuentas.id,
+      codigo: planCuentas.codigoCuenta,
+      tipoCuenta: planCuentas.tipoCuenta,
+      activa: planCuentas.activa,
+      nivelImputable: planCuentas.nivelImputable,
+    })
+    .from(planCuentas)
+    .where(eq(planCuentas.empresaId, empresaId));
+
+  let creadas = 0;
+  for (const s of REGLAS_SUGERIDAS) {
+    const cuenta = cuentas.find(
+      (c) => c.codigo === s.codigo && c.tipoCuenta === s.tipoCuenta && c.activa && c.nivelImputable,
+    );
+    if (!cuenta) continue;
+    const [regla] = await tx
+      .insert(reglasDeterminacionCuenta)
+      .values({ empresaId, contexto: s.contexto, rol: s.rol, cuentaId: cuenta.id })
+      .onConflictDoNothing()
+      .returning();
+    if (!regla) continue;
+    creadas++;
+    if (ctx) {
+      await registrarAuditoria(tx, {
+        empresaId,
+        ctx,
+        tabla: "reglas_determinacion_cuenta",
+        registroId: regla.id,
+        etiqueta: `${s.contexto} / ${s.rol}`,
+        accion: "crear",
+        despues: regla,
+      });
+    }
+  }
+  return creadas;
+}
+
+export async function completarReglasSugeridasDeEmpresa(empresaId: string, ctx?: AuditoriaCtx) {
+  return db.transaction((tx) => completarReglasSugeridas(tx, empresaId, ctx));
+}
