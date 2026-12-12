@@ -86,7 +86,7 @@ export function PanelShell({
             </Suspense>
           </main>
         ) : (
-          <main data-ws-hijos className="@container min-w-0 flex-1 overflow-auto p-4 pb-24 lg:p-8 lg:pb-24">
+          <main data-ws-hijos className="@container min-w-0 flex-1 overflow-auto p-4 pb-28 lg:p-8 lg:pb-28">
             <div className="mx-auto max-w-7xl">{children}</div>
           </main>
         )}

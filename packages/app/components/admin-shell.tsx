@@ -70,7 +70,7 @@ export async function AdminShell({
         </div>
       </header>
       {session.user.firmaVistaNombre && <ContextoFirmaBanner nombre={session.user.firmaVistaNombre} />}
-      <main className="@container mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 pt-6 pb-24 sm:px-6 sm:pt-8 lg:px-8">
+      <main className="@container mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 pt-6 pb-28 sm:px-6 sm:pt-8 lg:px-8">
         {children}
       </main>
     </div>

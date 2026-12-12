@@ -318,3 +318,10 @@ html[data-embebido] [data-cromo] {
 html[data-workspace] [data-ws-hijos] {
   display: none;
 }
+
+/* Vaivén del botón de Teo. Usa `translate` para no pisar el `scale` del hover. */
+@keyframes teo-flota {
+  50% {
+    translate: 0 -6px;
+  }
+}

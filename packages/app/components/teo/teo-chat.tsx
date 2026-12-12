@@ -17,7 +17,7 @@ const SALUDO = "Hola, soy Teo, tu asistente de Tesela. ¿En qué te ayudo?";
 /**
  * Botón flotante y panel de chat de Teo. Las consultas son sobre la empresa abierta: sin clave de
  * la API (`activo`) o fuera de una empresa, el campo queda deshabilitado. La conversación vive
- * mientras no se recargue la página. Las pantallas reservan espacio abajo (`pb-24`) para que el
+ * mientras no se recargue la página. Las pantallas reservan espacio abajo (`pb-28`) para que el
  * botón no tape acciones.
  */
 export function TeoChat({ activo }: { activo: boolean }) {
@@ -81,12 +81,14 @@ export function TeoChat({ activo }: { activo: boolean }) {
         aria-label="Abrir el chat de Teo"
         title="Teo"
         className={cn(
-          "fixed right-4 z-30 flex size-14 items-center justify-center rounded-full border border-border bg-card shadow-lg outline-none transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          "fixed right-4 z-30 flex size-16 items-center justify-center rounded-full border-2 border-primary bg-card outline-none transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring lg:size-20",
+          // Resplandor con el color del sistema y vaivén, que se detiene si se pide menos movimiento.
+          "shadow-[0_0_18px_4px_color-mix(in_oklab,var(--primary)_55%,transparent)] motion-safe:animate-[teo-flota_3s_ease-in-out_infinite]",
           // El panel de una empresa tiene barra de pestañas abajo en celular y tablet.
           empresaId ? "bottom-20 lg:bottom-4" : "bottom-4",
         )}
       >
-        <TeoAvatar estado={estado} tamaño={40} />
+        <TeoAvatar estado={estado} tamaño={64} className="size-12 lg:size-16" />
       </SheetTrigger>
       <SheetContent side="right" aria-describedby={undefined} className="w-full max-w-full gap-0 p-0 sm:w-[26rem]">
         <SheetHeader className="flex-row items-center gap-3 border-b border-border p-4 pr-14">
