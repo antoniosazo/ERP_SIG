@@ -13,16 +13,18 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
-/** Contorno de foco común a inputs, botones, enlaces y casilla de esta pantalla. */
-const focoCls = "focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#35BCBC] focus-visible:outline-solid focus-visible:ring-0";
+/** Foco de botones, enlaces y casilla: contorno de 2px separado 2px. */
+const focoCls = "focus-visible:ring-0 focus-visible:border-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#007A7A] focus-visible:outline-solid";
 const enlaceCls = cn("rounded-sm text-sm text-[#007070] hover:underline", focoCls);
 
 const inputBaseCls = cn(
   "h-12 rounded-[8px] border border-[#84979B] bg-white pl-9 text-[#0F2A2D] dark:bg-white",
-  focoCls,
-  "focus-visible:border-[#84979B]",
   "aria-invalid:border-[#C0392B] aria-invalid:ring-0",
+  // Con foco, un solo marco: el borde cambia de color y lo rodea un halo, sin contorno aparte.
+  "focus-visible:border-[#007A7A] focus-visible:ring-0 focus-visible:shadow-[0_0_0_3px_rgba(0,122,122,0.2)] aria-invalid:focus-visible:border-[#007A7A]",
+  // El autocompletado pinta el fondo con box-shadow: con foco hay que sumar el halo al relleno.
   "[&:-webkit-autofill]:shadow-[inset_0_0_0_1000px_#fff] [&:-webkit-autofill]:[-webkit-text-fill-color:#0F2A2D]",
+  "[&:-webkit-autofill:focus-visible]:shadow-[inset_0_0_0_1000px_#fff,0_0_0_3px_rgba(0,122,122,0.2)]",
 );
 
 const iconCls = (conError: boolean) =>

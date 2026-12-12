@@ -41,7 +41,7 @@ export default async function LoginPage() {
           © 2026 Tesela · v1.0 ·{" "}
           <button
             type="button"
-            className="rounded-sm text-[#007070] hover:underline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#35BCBC] focus-visible:outline-solid"
+            className="rounded-sm text-[#007070] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#007A7A] focus-visible:outline-solid"
           >
             Soporte
           </button>
