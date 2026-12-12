@@ -93,7 +93,7 @@ export function tituloDeRuta(pathname: string, empresaId: string): string {
     const coincide = item.href === "" ? rel === "" : rel === item.href || rel.startsWith(`${item.href}/`);
     if (coincide && (!mejor || item.href.length > mejor.href.length)) mejor = item;
   }
-  if (!mejor) return "Tessora ERP";
+  if (!mejor) return "Tesela ERP";
   return rel !== mejor.href && rel.endsWith("/nuevo") ? `${mejor.label} · Nuevo` : mejor.label;
 }
 

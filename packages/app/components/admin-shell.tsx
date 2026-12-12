@@ -51,9 +51,9 @@ export async function AdminShell({
       <header className="sticky top-0 z-10 shrink-0 border-b border-border bg-card">
         <div className="mx-auto flex min-h-16 w-full max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2.5">
-            <Image src="/login.png" alt="Tessora ERP" width={30} height={30} />
+            <Image src="/login.png" alt="Tesela ERP" width={30} height={30} />
             <div className="leading-tight">
-              <p className="font-heading text-sm font-semibold">Tessora ERP</p>
+              <p className="font-heading text-sm font-semibold">Tesela ERP</p>
               <p className="text-[11px] text-muted-foreground">Administración</p>
             </div>
           </div>
