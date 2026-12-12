@@ -20,7 +20,7 @@ export async function loginAction(input: LoginInput): Promise<AccionResultado> {
     await signIn("credentials", { ...parsed.data, redirect: false });
   } catch (error) {
     if (error instanceof AuthError) {
-      return { ok: false, error: "Email o contraseña incorrectos" };
+      return { ok: false, error: "Email o contraseña incorrectos." };
     }
     throw error;
   }
