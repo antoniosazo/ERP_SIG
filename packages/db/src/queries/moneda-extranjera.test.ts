@@ -22,7 +22,7 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
   let proveedor: string;
   let producto: string;
   let metodoBanco: string;
-  const cta = {} as Record<"existencias" | "grir" | "proveedores" | "precio" | "cambio" | "banco" | "gasto", string>;
+  const cta = {} as Record<"existencias" | "grir" | "proveedores" | "precio" | "cambio" | "banco" | "gasto" | "anticipo", string>;
   const tipoDoc = {} as Record<string, string>;
 
   before(async () => {
@@ -56,6 +56,8 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       cta.cambio = await nueva("T.5", { clase: "Costos y Gastos", tipoCuenta: "Otra" } as never);
       cta.banco = await nueva("T.6", activo);
       cta.gasto = await nueva("T.7", { clase: "Costos y Gastos", tipoCuenta: "Otra" } as never);
+      cta.anticipo = await nueva("T.8", activo);
+      await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "anticipo_proveedor", cuentaId: cta.anticipo });
       await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "gr_ir", cuentaId: cta.grir });
       await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "diferencia_cambio", cuentaId: cta.cambio });
 
@@ -112,7 +114,7 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
   async function guardar(
     id: string,
     docTipo: "pedido" | "entrada_mercaderia" | "factura" | "nota_credito",
-    datos: { fecha: string; tc: number; precio: number; cantidad: number; folio?: string; tipo?: string; base?: string; servicio?: boolean },
+    datos: { fecha: string; tc: number; precio: number; cantidad: number; folio?: string; tipo?: string; base?: string; servicio?: boolean; moneda?: string; anticipos?: { anticipoId: string; monto: number }[] },
   ) {
     const lineas = await lineasDe(id);
     const input = guardarDocumentoCompraSchema.parse({
@@ -124,8 +126,9 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       fechaEmision: datos.fecha,
       fechaVencimiento: datos.fecha,
       fechaContabilizacion: datos.fecha,
-      monedaId: usd,
+      monedaId: datos.moneda ?? usd,
       tipoCambio: datos.tc,
+      anticipos: datos.anticipos,
       documentoBaseId: datos.base ?? null,
       lineas: (lineas.length ? lineas : [null]).map((l) => ({
         glosa: "Repuesto",
@@ -253,6 +256,111 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       assert.deepEqual(await saldos(), recibido);
       await m.anularDocumentoCompra(entrada.id, empresa, "Prueba", "2026-04-02", ctx);
       assert.deepEqual(await saldos(), antes);
+    });
+  });
+
+  /** Orden → anticipo → recepción → factura sin contabilizar. */
+  async function ordenConAnticipo(cantidad: number, precio: number, monto: number, moneda: string, tasas: { anticipo: number; recepcion: number }) {
+    const pedido = await m.crearDocumentoCompra(empresa, { docTipo: "pedido", terceroId: proveedor } as never, ctx);
+    await guardar(pedido.id, "pedido", { fecha: "2026-03-01", tc: moneda === clp ? 1 : 880, precio, cantidad, moneda });
+    const anticipo = await m.crearAnticipoCompra(empresa, { pedidoId: pedido.id, monto, fecha: "2026-03-01", tipoCambio: moneda === clp ? null : tasas.anticipo }, ctx);
+    const [linea] = await lineasDe(pedido.id);
+    const entrada = await m.traerDesdeDocumento(empresa, { documentoBaseId: pedido.id, docTipoDestino: "entrada_mercaderia", lineas: [{ lineaBaseId: linea!.id, cantidad }] }, ctx);
+    await guardar(entrada.id, "entrada_mercaderia", { fecha: "2026-03-02", tc: tasas.recepcion, precio, cantidad, tipo: "EXT", moneda });
+    return { pedido, anticipo, entradaId: entrada.id };
+  }
+
+  const facturarCon = async (entradaId: string, cantidad: number, precio: number, tc: number, folio: string, anticipos: { anticipoId: string; monto: number }[], moneda = usd) => {
+    const [linea] = await lineasDe(entradaId);
+    const factura = await m.traerDesdeDocumento(empresa, { documentoBaseId: entradaId, docTipoDestino: "factura", tipoDocumentoId: tipoDoc.EXT, lineas: [{ lineaBaseId: linea!.id, cantidad }] }, ctx);
+    return { id: factura.id, contabilizar: () => guardar(factura.id, "factura", { fecha: "2026-03-10", tc, precio, cantidad, folio, tipo: "EXT", anticipos, moneda }) };
+  };
+
+  test("anticipo en dólares: se paga, se descuenta y todo queda en cero", async () => {
+    await m.conFirma(firma, async () => {
+      const antes = await saldos();
+      let anticipoId = "";
+      const alta = await delta(async () => {
+        const r = await ordenConAnticipo(100, 1, 50, usd, { anticipo: 920, recepcion: 900 });
+        anticipoId = r.anticipo.id;
+        return r;
+      });
+      const { entradaId, pedido } = alta.resultado;
+      assert.deepEqual(alta.cambio, { anticipo: 46000, proveedores: -46000, existencias: 90000, grir: -90000 });
+      // El anticipo no consume las cantidades de la orden.
+      assert.deepEqual(await m.listarAnticiposDisponibles(empresa, proveedor, usd), [], "sin pagar no se puede descontar");
+
+      const pago1 = await delta(() => pagar(anticipoId, 50, 930));
+      assert.deepEqual(pago1.cambio, { proveedores: 46000, cambio: 500, banco: -46500 });
+      const [disponible] = await m.listarAnticiposDisponibles(empresa, proveedor, usd);
+      assert.equal(disponible!.disponible, 50);
+      await assert.rejects(m.crearAnticipoCompra(empresa, { pedidoId: pedido.id, monto: 51, fecha: "2026-03-01", tipoCambio: 920 }, ctx), /orden de compra abierta/);
+
+      const factura = await facturarCon(entradaId, 100, 1.1, 950, "INV-A1", [{ anticipoId, monto: 50 }]);
+      const registro = await delta(factura.contabilizar);
+      assert.deepEqual(registro.cambio, { grir: 90000, precio: 9500, cambio: 3500, proveedores: -57000, anticipo: -46000 });
+      const [abierto] = await m.listarDocumentosAbiertos(empresa, "Efectuado", proveedor);
+      assert.equal(abierto!.saldo, 60);
+      assert.equal((await m.cuentaCorrienteTercero(empresa, proveedor, "2026-12-31"))!.anticiposPorPagar, 0);
+
+      // Aplicado: ni el pago del anticipo ni el anticipo se pueden anular.
+      await assert.rejects(m.anularPago(pago1.resultado.pago.id, empresa, "Prueba", ctx), /anula primero la factura/);
+      await assert.rejects(m.anularDocumentoCompra(anticipoId, empresa, "Prueba", "2026-04-02", ctx), /pagos aplicados|descontado/);
+
+      const pago2 = await delta(() => pagar(factura.id, 60, 980));
+      assert.deepEqual(pago2.cambio, { proveedores: 57000, cambio: 1800, banco: -58800 });
+      const final = await saldos();
+      for (const c of ["proveedores", "anticipo", "grir"] as const) assert.equal(final[c], antes[c], c);
+
+      // Al anular la factura el anticipo vuelve a quedar disponible.
+      await m.anularPago(pago2.resultado.pago.id, empresa, "Prueba", ctx);
+      await m.anularDocumentoCompra(factura.id, empresa, "Prueba", "2026-04-02", ctx);
+      assert.equal((await m.listarAnticiposDisponibles(empresa, proveedor, usd))[0]!.disponible, 50);
+      await m.anularPago(pago1.resultado.pago.id, empresa, "Prueba", ctx);
+      await m.anularDocumentoCompra(anticipoId, empresa, "Prueba", "2026-04-02", ctx);
+      assert.equal((await saldos()).anticipo, antes.anticipo);
+    });
+  });
+
+  test("anticipo repartido en dos facturas parciales, sin pesos sueltos", async () => {
+    await m.conFirma(firma, async () => {
+      const antes = await saldos();
+      const { anticipo, entradaId } = await ordenConAnticipo(3, 33.33, 33.34, usd, { anticipo: 917.77, recepcion: 907.35 });
+      await pagar(anticipo.id, 33.34, 923.11);
+      const primera = await facturarCon(entradaId, 1, 33.33, 951.77, "INV-A2", [{ anticipoId: anticipo.id, monto: 11.11 }]);
+      await primera.contabilizar();
+      const segunda = await facturarCon(entradaId, 2, 33.33, 944.13, "INV-A3", [{ anticipoId: anticipo.id, monto: 22.23 }]);
+      await segunda.contabilizar();
+      assert.equal((await saldos()).anticipo, antes.anticipo);
+      await pagar(primera.id, 22.22, 960.5);
+      await pagar(segunda.id, 44.43, 939.9);
+      const final = await saldos();
+      for (const c of ["proveedores", "anticipo", "grir"] as const) assert.equal(final[c], antes[c], c);
+    });
+  });
+
+  test("anticipo en pesos del 30 %, y no se descuenta más de lo pagado", async () => {
+    await m.conFirma(firma, async () => {
+      const antes = await saldos();
+      const abierta = await m.crearDocumentoCompra(empresa, { docTipo: "pedido", terceroId: proveedor } as never, ctx);
+      await guardar(abierta.id, "pedido", { fecha: "2026-03-01", tc: 1, precio: 100, cantidad: 1, moneda: clp });
+      await m.crearAnticipoCompra(empresa, { pedidoId: abierta.id, monto: 60, fecha: "2026-03-01" }, ctx);
+      await assert.rejects(m.crearAnticipoCompra(empresa, { pedidoId: abierta.id, monto: 41, fecha: "2026-03-01" }, ctx), /supera/);
+      await assert.rejects(m.anularDocumentoCompra(abierta.id, empresa, "Prueba", "2026-04-02", ctx), /sigue activo/);
+      const despues = await saldos();
+      antes.proveedores = despues.proveedores;
+      antes.anticipo = despues.anticipo;
+      const { anticipo, entradaId } = await ordenConAnticipo(10, 1000, 3000, clp, { anticipo: 1, recepcion: 1 });
+      await m.registrarPago(empresa, { tipo: "Efectuado", terceroId: proveedor, fechaPago: "2026-03-05", fechaContabilizacion: "2026-03-05", medios: [{ metodoPagoId: metodoBanco, monto: 1000 }], aplicaciones: [{ documentoId: anticipo.id, monto: 1000 }] }, ctx);
+      const factura = await facturarCon(entradaId, 10, 1000, 1, "INV-A4", [{ anticipoId: anticipo.id, monto: 3000 }], clp);
+      await assert.rejects(factura.contabilizar(), /solo se descuenta lo pagado/);
+      await m.registrarPago(empresa, { tipo: "Efectuado", terceroId: proveedor, fechaPago: "2026-03-06", fechaContabilizacion: "2026-03-06", medios: [{ metodoPagoId: metodoBanco, monto: 2000 }], aplicaciones: [{ documentoId: anticipo.id, monto: 2000 }] }, ctx);
+      await factura.contabilizar();
+      const saldo = (await m.saldosDocumentos(m.db, empresa, "compra", [factura.id])).get(factura.id)!;
+      assert.equal(saldo.saldo, 7000);
+      const final = await saldos();
+      assert.equal(final.anticipo, antes.anticipo);
+      assert.equal(final.proveedores, antes.proveedores - 7000);
     });
   });
 

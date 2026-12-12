@@ -23,6 +23,8 @@ export const CODIGOS_SII_COMPRA_POR_TIPO: Partial<Record<DocumentoCompraTipo, re
   factura: ["33", "34", "46", "HON", "EXT"],
   nota_credito: ["61", "EXT-NC"],
   nota_debito: ["56", "EXT-ND"],
+  // ANT: documento interno de anticipo (factura proforma); no es DTE.
+  anticipo: ["ANT"],
 };
 
 export function codigoSiiPermitidoParaCompra(tipo: DocumentoCompraTipo, codigoSii: string) {
@@ -88,6 +90,12 @@ export const guardarDocumentoCompraSchema = z
   glosa: z.string().trim().max(1000).nullish(),
   documentoBaseId: uuid.nullish(),
   lineas: z.array(lineaCompraSchema).min(1, "Agrega al menos una línea").max(200),
+  /** Solo facturas: anticipos del proveedor que se descuentan de esta factura. */
+  anticipos: z
+    .array(z.object({ anticipoId: uuid, monto: z.number().positive("El monto del anticipo debe ser mayor a 0") }))
+    .max(50)
+    .refine((a) => new Set(a.map((x) => x.anticipoId)).size === a.length, "No repitas un anticipo")
+    .optional(),
   })
   .superRefine((v, ctx) => {
     if (v.docTipo !== "pedido" && !v.tipoDocumentoId) {
@@ -113,6 +121,17 @@ export const guardarDocumentoCompraSchema = z
     });
   });
 export type GuardarDocumentoCompraInput = z.infer<typeof guardarDocumentoCompraSchema>;
+
+export const crearAnticipoCompraSchema = z.object({
+  pedidoId: uuid,
+  /** En la moneda de la orden. */
+  monto: z.number().positive("El monto del anticipo debe ser mayor a 0"),
+  fecha: fechaISO,
+  tipoCambio: z.number().positive("El tipo de cambio debe ser mayor a 0").nullish(),
+  /** N° de la factura proforma del proveedor. */
+  folio: z.string().trim().max(40).nullish(),
+});
+export type CrearAnticipoCompraInput = z.infer<typeof crearAnticipoCompraSchema>;
 
 export const anularDocumentoCompraSchema = z.object({
   motivo: z.string().trim().min(1, "Indica el motivo").max(500),

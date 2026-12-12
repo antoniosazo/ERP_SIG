@@ -10,6 +10,7 @@ import {
   cierresEjercicio,
   depositos,
   depositosCheques,
+  compraAnticiposAplicaciones,
   documentosCompra,
   documentosCompraLineas,
   documentosVenta,
@@ -183,6 +184,33 @@ async function expandir(empresaId: string, f: Frontera): Promise<Arista[]> {
               corrige ? "corrige" : "base",
             ),
           );
+        }
+        // Anticipos: orden → anticipo, y anticipo → factura donde se descontó.
+        const anticipos = await db
+          .select({ id: documentosCompra.id, pedido: documentosCompra.pedidoAnticipoId })
+          .from(documentosCompra)
+          .where(
+            and(
+              eq(documentosCompra.empresaId, empresaId),
+              isNotNull(documentosCompra.pedidoAnticipoId),
+              or(inArray(documentosCompra.id, compras), inArray(documentosCompra.pedidoAnticipoId, compras)),
+            ),
+          );
+        for (const r of anticipos) {
+          out.push(arista({ tabla: "documentos_compra", id: r.pedido! }, { tabla: "documentos_compra", id: r.id }, "base"));
+        }
+        const descuentos = await db
+          .select({ factura: compraAnticiposAplicaciones.facturaId, anticipo: compraAnticiposAplicaciones.anticipoId })
+          .from(compraAnticiposAplicaciones)
+          .innerJoin(documentosCompra, eq(documentosCompra.id, compraAnticiposAplicaciones.facturaId))
+          .where(
+            and(
+              eq(documentosCompra.empresaId, empresaId),
+              or(inArray(compraAnticiposAplicaciones.facturaId, compras), inArray(compraAnticiposAplicaciones.anticipoId, compras)),
+            ),
+          );
+        for (const r of descuentos) {
+          out.push(arista({ tabla: "documentos_compra", id: r.anticipo }, { tabla: "documentos_compra", id: r.factura }, "base"));
         }
       })(),
     );
@@ -385,6 +413,7 @@ const TIPO_COMPRA: Record<string, string> = {
   pedido: "Orden de compra",
   entrada_mercaderia: "Entrada de mercadería",
   factura: "Factura de compra",
+  anticipo: "Anticipo a proveedor",
   nota_credito: "Nota de crédito (compra)",
   nota_debito: "Nota de débito (compra)",
 };

@@ -230,6 +230,8 @@ export const DOCUMENTO_COMPRA_TIPO = [
   "factura",
   "nota_credito",
   "nota_debito",
+  /** Factura de anticipo a un proveedor: no mueve inventario; se descuenta en la factura final. */
+  "anticipo",
 ] as const;
 
 // documentos_compra.estado — `pedido` usa borrador→abierto→cerrado/anulado (no contabiliza);
@@ -287,6 +289,8 @@ export const DETERMINACION_ROL = [
   "activo_fijo",
   "depreciacion_acumulada",
   "gasto_depreciacion",
+  /** Activo donde queda lo anticipado a proveedores hasta aplicarlo en una factura. */
+  "anticipo_proveedor",
   "cuenta_compensacion_capitalizacion",
   // Fallback general para bajas de Activo Fijo (Fase 2) — mismo patrón de dos niveles.
   "utilidad_baja",

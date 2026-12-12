@@ -35,6 +35,8 @@ export default async function NuevoDocumentoCompraPage({
   await exigirVerRuta(empresaId, "/compras/documentos/nuevo");
   const docTipo = DOCUMENTO_COMPRA_TIPO.find((t) => t === docTipoParam) as DocumentoCompraTipo | undefined;
   if (!docTipo) notFound();
+  // Los anticipos no se escriben a mano: se piden desde la orden de compra.
+  if (docTipo === "anticipo") redirect(`/panel/${empresaId}/compras/pedidos`);
   const acceso = await obtenerAccesoEmpresa(empresaId);
   if (!acceso) notFound();
   const meta = COMPRA_TIPO_META[docTipo];

@@ -19,6 +19,9 @@ import {
   saldosDocumentos,
   pagosDeDocumentoCompra,
   notasDeFacturaCompra,
+  anticiposDeFactura,
+  anticiposDePedido,
+  facturasDeAnticipo,
 } from "@erp/db";
 import {
   CODIGOS_SII_COMPRA_POR_TIPO,
@@ -89,6 +92,11 @@ export default async function DocumentoCompraDetallePage({
       puedeConsultar ? cadenaDeDocumentos(empresaId, "documentos_compra", docId) : Promise.resolve(null),
     ]);
 
+  const [anticiposFactura, anticiposPedido, facturasDescuento] = await Promise.all([
+    documento.docTipo === "factura" ? anticiposDeFactura(empresaId, docId) : Promise.resolve([]),
+    documento.docTipo === "pedido" ? anticiposDePedido(empresaId, docId) : Promise.resolve([]),
+    documento.docTipo === "anticipo" ? facturasDeAnticipo(empresaId, docId) : Promise.resolve([]),
+  ]);
   const [empresa, productosDoc] = await Promise.all([
     obtenerEmpresa(empresaId),
     productosPorIds(
@@ -98,8 +106,9 @@ export default async function DocumentoCompraDetallePage({
   ]);
   const proveedor = terceros.find((t) => t.id === documento.terceroId);
   const tipoDoc = tiposDoc.find((t) => t.id === documento.tipoDocumentoId);
+  const pagable = documento.docTipo === "factura" || documento.docTipo === "nota_debito" || documento.docTipo === "anticipo";
   const saldoDoc =
-    documento.estado === "contabilizado" && (documento.docTipo === "factura" || documento.docTipo === "nota_debito")
+    documento.estado === "contabilizado" && pagable
       ? (await saldosDocumentos(db, empresaId, "compra", [docId])).get(docId)
       : undefined;
   const factura = facturaDeDocumento({
@@ -134,19 +143,22 @@ export default async function DocumentoCompraDetallePage({
   return (
     <>
       <VolverBoton fallbackHref={`/panel/${empresaId}/compras/${COMPRA_TIPO_META[documento.docTipo].slug}`} />
-      {(documento.asientoId || documento.asientoReversaId || documento.documentoBaseId) && (
+      {(documento.asientoId || documento.asientoReversaId || documento.documentoBaseId || documento.pedidoAnticipoId) && (
         <div className="my-3 flex flex-wrap gap-3">
           {documento.asientoId && <EnlaceDetalle href={`/panel/${empresaId}/contabilidad/asientos/${documento.asientoId}`}>Ver asiento contable completo</EnlaceDetalle>}
           {documento.asientoReversaId && <EnlaceDetalle href={`/panel/${empresaId}/contabilidad/asientos/${documento.asientoReversaId}`}>Ver asiento de reversa{reversa?.correlativo ? ` N° ${reversa.correlativo}` : ""}</EnlaceDetalle>}
           {documento.documentoBaseId && <EnlaceDetalle href={`/panel/${empresaId}/compras/documentos/${documento.documentoBaseId}`}>Ver documento de origen</EnlaceDetalle>}
+          {documento.pedidoAnticipoId && <EnlaceDetalle href={`/panel/${empresaId}/compras/documentos/${documento.pedidoAnticipoId}`}>Ver orden de compra</EnlaceDetalle>}
         </div>
       )}
       {cadena && <div className="my-3"><CadenaDocumentos etapas={cadena} /></div>}
       <TypographyHeading
-        title={`${documento.numeroInterno ?? ""} ${documento.docTipo === "pedido" ? "orden de compra" : documento.docTipo}`.trim()}
+        title={`${documento.numeroInterno ?? ""} ${documento.docTipo === "pedido" ? "orden de compra" : documento.docTipo === "anticipo" ? "anticipo a proveedor" : documento.docTipo}`.trim()}
         description={
           documento.docTipo === "factura"
             ? "Factura contabilizada automáticamente. Una vez contabilizada solo se editan la fecha de vencimiento y la de contabilización."
+            : documento.docTipo === "anticipo"
+              ? "Factura de anticipo pedida desde una orden de compra. No lleva IVA y no se edita: si está mal, se anula."
             : documento.docTipo === "pedido"
               ? "Orden de compra: formaliza el pedido al proveedor y no es un documento tributario. El tipo SII y el folio se registran en la factura."
               : "Documento de compra. Solo se edita en borrador; al contabilizar se genera el asiento."
@@ -163,6 +175,17 @@ export default async function DocumentoCompraDetallePage({
         estado={documento.estado}
         config={config}
         puedeVerContabilidad={puedeConsultar}
+        anticipo={
+          puedeEditar && documento.docTipo === "pedido" && documento.estado === "abierto"
+            ? {
+                total: Number(documento.montoTotal),
+                pedido: anticiposPedido.filter((a) => a.estado === "contabilizado").reduce((s, a) => s + a.total, 0),
+                moneda: monedas.find((m) => m.id === documento.monedaId)?.codigo ?? "",
+                extranjera: documento.monedaId !== empresa?.monedaFuncionalId,
+                hoy,
+              }
+            : undefined
+        }
         lineasPendientes={lineas
           .filter((l) => Number(l.cantidadPendiente) > 0)
           .map((l) => ({
@@ -209,6 +232,10 @@ export default async function DocumentoCompraDetallePage({
           condicionPagoDias: documento.condicionPagoDias ?? null,
           glosa: documento.glosa ?? "",
           documentoBaseId: documento.documentoBaseId ?? undefined,
+          anticipos:
+            documento.docTipo === "factura"
+              ? anticiposFactura.map((a) => ({ anticipoId: a.anticipoId, monto: a.monto }))
+              : undefined,
           lineas:
             lineas.length > 0
               ? lineas.map((l) => ({
@@ -242,7 +269,31 @@ export default async function DocumentoCompraDetallePage({
         }}
       />
 
-      {(documento.docTipo === "factura" || documento.docTipo === "nota_debito") && (
+      {anticiposFactura.length > 0 && documento.estado === "contabilizado" && (
+        <TablaAnticipos
+          empresaId={empresaId}
+          titulo="Anticipos descontados"
+          columna="Descontado"
+          filas={anticiposFactura.map((a) => ({ id: a.anticipoId, numero: a.numeroInterno, monto: a.monto }))}
+        />
+      )}
+      {facturasDescuento.length > 0 && (
+        <TablaAnticipos
+          empresaId={empresaId}
+          titulo="Descontado en facturas"
+          columna="Descontado"
+          filas={facturasDescuento.map((a) => ({ id: a.facturaId, numero: a.numeroInterno, monto: a.monto }))}
+        />
+      )}
+      {anticiposPedido.length > 0 && (
+        <Card><CardHeader><CardTitle>Anticipos de esta orden</CardTitle></CardHeader><CardContent>
+          <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10"><Table><TableHeader><TableRow><TableHead>Anticipo</TableHead><TableHead>Fecha</TableHead><TableHead>Estado</TableHead><TableHead className="text-right">Total</TableHead><TableHead className="text-right">Pagado</TableHead><TableHead className="text-right">Descontado</TableHead></TableRow></TableHeader><TableBody>
+            {anticiposPedido.map((a) => <TableRow key={a.id}><TableCell><Link className="font-mono hover:underline" href={`/panel/${empresaId}/compras/documentos/${a.id}`}>{a.numeroInterno}</Link></TableCell><TableCell>{a.fechaEmision}</TableCell><TableCell><Badge variant={a.estado === "anulado" ? "destructive" : "secondary"}>{a.estado}</Badge></TableCell><TableCell className="text-right tabular-nums">{a.total.toLocaleString("es-CL")}</TableCell><TableCell className="text-right tabular-nums">{a.pagado.toLocaleString("es-CL")}</TableCell><TableCell className="text-right tabular-nums">{a.aplicado.toLocaleString("es-CL")}</TableCell></TableRow>)}
+          </TableBody></Table></div>
+        </CardContent></Card>
+      )}
+
+      {pagable && (
         <Card>
           <CardHeader className="flex-row items-center justify-between gap-3">
             <div><CardTitle>Pagos aplicados</CardTitle><p className="text-sm text-muted-foreground">Saldo pendiente: {(saldoDoc?.saldo ?? Number(documento.montoTotal)).toLocaleString("es-CL")}</p></div>
@@ -270,5 +321,20 @@ export default async function DocumentoCompraDetallePage({
         </CardContent></Card>
       )}
     </>
+  );
+}
+
+function TablaAnticipos({ empresaId, titulo, columna, filas }: {
+  empresaId: string;
+  titulo: string;
+  columna: string;
+  filas: { id: string; numero: string | null; monto: number }[];
+}) {
+  return (
+    <Card><CardHeader><CardTitle>{titulo}</CardTitle></CardHeader><CardContent>
+      <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10"><Table><TableHeader><TableRow><TableHead>Documento</TableHead><TableHead className="text-right">{columna}</TableHead></TableRow></TableHeader><TableBody>
+        {filas.map((f) => <TableRow key={f.id}><TableCell><Link className="font-mono hover:underline" href={`/panel/${empresaId}/compras/documentos/${f.id}`}>{f.numero}</Link></TableCell><TableCell className="text-right tabular-nums">{f.monto.toLocaleString("es-CL")}</TableCell></TableRow>)}
+      </TableBody></Table></div>
+    </CardContent></Card>
   );
 }

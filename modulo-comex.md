@@ -119,7 +119,7 @@ Cada etapa agrega columnas o tablas a la base de cada firma, así que requiere u
 
 ## Estado de la etapa 1 (moneda extranjera)
 
-Hecha en local, sin publicar.
+Publicada en producción (commit `1bde9b0`, migración `0005_salty_rage`).
 
 **Criterios usados (por confirmar con el contador):**
 
@@ -136,4 +136,19 @@ Hecha en local, sin publicar.
 
 **No incluye:** anticipos, cheques ni cobros en moneda extranjera; revalorización de saldos al cierre; la cuenta de diferencia de cambio por grupo de productos (sigue sin usarse). Al cambiar la fecha contable de un documento, el tipo de cambio no se actualiza solo.
 
-**Para publicar:** aplicar la migración `0005_salty_rage` a todas las bases de firma de producción **antes** de subir el código.
+## Estado de la etapa 2 (anticipos)
+
+Publicada en producción (migración `0006_short_meteorite`).
+
+**Cómo funciona:** orden de compra abierta → «Pedir anticipo» → se paga como una factura → en la factura final se descuenta lo pagado.
+
+**Criterios usados (por confirmar con el contador):**
+
+- El anticipo no lleva IVA. Falta definir el caso nacional con factura afecta.
+- Al descontarlo, la mercadería queda al tipo de cambio de la recepción y la diferencia con el del anticipo va a «Diferencia de cambio» (criterio SAP; ver decisión 2).
+- Solo se puede descontar lo pagado, y los anticipos de una orden no pueden superar su total.
+
+**Configuración por empresa:** regla «Anticipos a proveedores» en Determinación de cuentas (cuenta de activo).
+
+**No incluye:** anticipos de clientes; anticipos sin orden de compra.
+

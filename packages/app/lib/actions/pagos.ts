@@ -22,7 +22,7 @@ function mensajeError(error: unknown): string {
 
 function revalidar(empresaId: string) {
   for (const m of Object.values(PAGO_META)) revalidatePath(`/panel/${empresaId}/tesoreria/${m.slug}`);
-  for (const slug of ["facturas", "notas-debito"]) {
+  for (const slug of ["facturas", "notas-debito", "anticipos"]) {
     revalidatePath(`/panel/${empresaId}/compras/${slug}`);
     revalidatePath(`/panel/${empresaId}/ventas/${slug}`);
   }

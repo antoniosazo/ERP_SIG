@@ -23,6 +23,8 @@ export const PERMISO_DE_ACCION: Record<string, Permiso> = {
   guardarDocumentoCompraAction: "compras.documentos.crear",
   crearYGuardarDocumentoCompraAction: "compras.documentos.crear",
   traerDesdeDocumentoAction: "compras.documentos.crear",
+  crearAnticipoCompraAction: "compras.documentos.crear",
+  anticiposDisponiblesAction: "compras.documentos.crear",
   reintentarFacturaCompraPendienteAction: "compras.documentos.crear",
   actualizarFechasDocumentoCompraAction: "compras.documentos.editar",
   cerrarPedidoCompraAction: "compras.documentos.editar",

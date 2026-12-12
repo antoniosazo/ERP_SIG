@@ -30,6 +30,12 @@ export const COMPRA_TIPO_META: Record<
     singular: "nota de débito",
     contabiliza: true,
   },
+  anticipo: {
+    slug: "anticipos",
+    titulo: "Anticipos a proveedores",
+    singular: "anticipo",
+    contabiliza: true,
+  },
 };
 
 export function docTipoDeSlug(slug: string): DocumentoCompraTipo | null {

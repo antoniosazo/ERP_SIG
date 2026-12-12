@@ -59,6 +59,10 @@ export const documentosCompra = pgTable(
       (): AnyPgColumn => documentosCompra.id,
       { onDelete: "set null" },
     ),
+    /** Orden de compra por la que se pidió un anticipo (no consume sus cantidades). */
+    pedidoAnticipoId: uuid("pedido_anticipo_id").references((): AnyPgColumn => documentosCompra.id, {
+      onDelete: "set null",
+    }),
     asientoId: uuid("asiento_id").references(() => asientosContables.id, { onDelete: "set null" }),
     asientoReversaId: uuid("asiento_reversa_id").references(() => asientosContables.id, { onDelete: "set null" }),
     usuarioCreacionId: uuid("usuario_creacion_id").references(() => usuarios.id, {
@@ -81,3 +85,23 @@ export const documentosCompra = pgTable(
       .where(sql`${t.folio} is not null`),
   ],
 );
+
+/**
+ * Anticipos descontados en una factura. Solo cuentan los de facturas contabilizadas: al anular
+ * la factura quedan libres. Los montos funcionales se fijan al contabilizar.
+ */
+export const compraAnticiposAplicaciones = pgTable("compra_anticipos_aplicaciones", {
+  id: idColumn(),
+  facturaId: uuid("factura_id")
+    .notNull()
+    .references(() => documentosCompra.id, { onDelete: "cascade" }),
+  anticipoId: uuid("anticipo_id")
+    .notNull()
+    .references(() => documentosCompra.id, { onDelete: "restrict" }),
+  /** En la moneda de ambos documentos. */
+  monto: montoColumn("monto").notNull(),
+  /** Lo que descarga de la cuenta por pagar (a la tasa de la factura). */
+  montoProveedorFuncional: montoColumn("monto_proveedor_funcional"),
+  /** Lo que descarga de la cuenta de anticipos (a la tasa del anticipo). */
+  montoAnticipoFuncional: montoColumn("monto_anticipo_funcional"),
+});

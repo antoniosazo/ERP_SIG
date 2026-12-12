@@ -7,6 +7,9 @@ import {
   contabilizarDocumentoCompra,
   descartarBorradorDocumentoCompra,
   crearYGuardarDocumentoCompra,
+  crearAnticipoCompra,
+  listarAnticiposDisponibles,
+  type AnticipoDisponible,
   guardarDocumentoCompraYFinalizar,
   listarAuditoriaDeRegistro,
   obtenerAsientoCompraContabilizado,
@@ -16,9 +19,12 @@ import {
 } from "@erp/db";
 import {
   anularDocumentoCompraSchema,
+  crearAnticipoCompraSchema,
+  uuid,
   guardarDocumentoCompraSchema,
   traerDesdeDocumentoSchema,
   type AnularDocumentoCompraInput,
+  type CrearAnticipoCompraInput,
   type GuardarDocumentoCompraInput,
   type TraerDesdeDocumentoInput,
 } from "@erp/shared";
@@ -41,7 +47,7 @@ function mensajeError(error: unknown): string {
 }
 
 function rev(empresaId: string, docId?: string) {
-  for (const slug of ["pedidos", "entradas", "facturas", "notas-credito", "notas-debito", "gr-ir"]) {
+  for (const slug of ["pedidos", "anticipos", "entradas", "facturas", "notas-credito", "notas-debito", "gr-ir"]) {
     revalidatePath(`/panel/${empresaId}/compras/${slug}`);
   }
   if (docId) revalidatePath(`/panel/${empresaId}/compras/documentos/${docId}`);
@@ -155,6 +161,39 @@ export async function traerDesdeDocumentoAction(
   } catch (error) {
     return { ok: false, error: mensajeError(error) };
   }
+}
+
+/** Factura de anticipo desde una orden de compra abierta; queda contabilizada. */
+export async function crearAnticipoCompraAction(
+  empresaId: string,
+  input: CrearAnticipoCompraInput,
+): Promise<DocCompraResultado> {
+  const session = await requirePermiso(empresaId, "compras.documentos.crear");
+  const parsed = crearAnticipoCompraSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
+  }
+  try {
+    const doc = await crearAnticipoCompra(empresaId, parsed.data, auditCtx(session));
+    rev(empresaId, doc.id);
+    rev(empresaId, parsed.data.pedidoId);
+    return { ok: true, docId: doc.id };
+  } catch (error) {
+    return { ok: false, error: mensajeError(error) };
+  }
+}
+
+/** Anticipos pagados del proveedor que todavía se pueden descontar en una factura. */
+export async function anticiposDisponiblesAction(
+  empresaId: string,
+  terceroId: string,
+  monedaId: string,
+  excluirFacturaId?: string,
+): Promise<AnticipoDisponible[]> {
+  await requirePermiso(empresaId, "compras.documentos.crear");
+  const ids = [terceroId, monedaId, ...(excluirFacturaId ? [excluirFacturaId] : [])];
+  if (!ids.every((id) => uuid.safeParse(id).success)) return [];
+  return listarAnticiposDisponibles(empresaId, terceroId, monedaId, excluirFacturaId);
 }
 
 export async function reintentarFacturaCompraPendienteAction(

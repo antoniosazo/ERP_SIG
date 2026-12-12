@@ -24,6 +24,7 @@ import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "
 import { obtenerAsientoCompraContabilizado } from "./documentos-compra";
 import { periodoDe } from "./periodos";
 import { contextoMoneda, redondearA, valorLibroCompra } from "./moneda-extranjera";
+import { saldosAnticipos } from "./anticipos-compra";
 import { saldosDocumentos } from "./pagos-saldos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 import { sembrarSeriesPago, siguienteCodigo } from "./series";
@@ -49,7 +50,9 @@ async function validarPeriodo(empresaId: string, tipo: "Recibido" | "Efectuado",
 }
 
 const TIPO_DOC_PAGABLE_VENTA = new Set(["Factura", "Nota de Débito"]);
-const TIPO_DOC_PAGABLE_COMPRA = new Set(["factura", "nota_debito"]);
+const TIPO_DOC_PAGABLE_COMPRA = new Set(["factura", "nota_debito", "anticipo"]);
+
+const NOMBRE_DOC_COMPRA: Record<string, string> = { factura: "Factura", nota_debito: "Nota de Débito", anticipo: "Anticipo" };
 
 // ── Documentos abiertos de un tercero ───────────────────────────────────────
 
@@ -131,7 +134,7 @@ export async function listarDocumentosAbiertos(
       id: d.id,
       numeroInterno: d.numeroInterno,
       folio: d.folio,
-      tipo: d.docTipo === "nota_debito" ? "Nota de Débito" : "Factura",
+      tipo: NOMBRE_DOC_COMPRA[d.docTipo] ?? d.docTipo,
       fechaEmision: d.fechaEmision,
       fechaVencimiento: d.fechaVencimiento,
       total: Number(d.montoTotal),
@@ -599,6 +602,19 @@ export async function anularPago(pagoId: string, empresaId: string, motivo: stri
       );
     }
 
+    // Un anticipo ya descontado en facturas no puede quedar sin el pago que lo respalda.
+    const aplicados = await tx
+      .select({ id: pagosDocumentos.documentoCompraId, monto: pagosDocumentos.montoAplicado })
+      .from(pagosDocumentos)
+      .where(eq(pagosDocumentos.pagoId, pagoId));
+    const saldos = await saldosAnticipos(tx, empresaId, aplicados.map((a) => a.id).filter((x): x is string => !!x));
+    for (const [id, saldo] of saldos) {
+      const deEstePago = aplicados.filter((a) => a.id === id).reduce((a, x) => a + Number(x.monto), 0);
+      if (saldo.aplicado > 0 && saldo.pagado - deEstePago < saldo.aplicado - TOLERANCIA) {
+        throw new Error("Este pago respalda un anticipo ya descontado en una factura: anula primero la factura.");
+      }
+    }
+
     const original = await tx.select().from(asientosLineas).where(eq(asientosLineas.asientoId, pago.asientoId));
     const [cab] = await tx.select().from(asientosContables).where(eq(asientosContables.id, pago.asientoId));
     const anio = Number(pago.fechaContabilizacion.slice(0, 4));
@@ -753,7 +769,7 @@ export async function obtenerPagoConDetalle(pagoId: string, empresaId: string) {
       origen: v ? ("venta" as const) : ("compra" as const),
       numeroInterno: v?.numeroInterno ?? c?.numeroInterno ?? null,
       folio: v?.folio ?? c?.folio ?? null,
-      tipo: v ? v.clase : c?.docTipo === "nota_debito" ? "Nota de Débito" : "Factura",
+      tipo: v ? v.clase : (NOMBRE_DOC_COMPRA[c?.docTipo ?? "factura"] ?? "Factura"),
       fechaEmision: (v?.fechaEmision ?? c?.fechaEmision) as string,
       total: Number(v?.montoTotal ?? c?.montoTotal ?? 0),
       montoAplicado: Number(a.montoAplicado),

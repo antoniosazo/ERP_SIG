@@ -3,6 +3,7 @@ import {
   costoUnitarioNetoEntrada,
   destinoDesdeDocumentoPermitido,
   montoGrIrParaCantidad,
+  type CrearAnticipoCompraInput,
   type CrearDocumentoCompraInput,
   type DocumentoCompraTipo,
   type GuardarDocumentoCompraInput,
@@ -16,6 +17,7 @@ import {
   asientosLineas,
   categoriasContables,
   centrosCosto,
+  compraAnticiposAplicaciones,
   documentosCompra,
   documentosCompraLineas,
   empresas,
@@ -32,6 +34,7 @@ import {
   tiposDocumento,
 } from "../schema";
 import { crearActivoDesdeCompra } from "./activos-fijos";
+import { aplicacionesVigentes, saldosAnticipos } from "./anticipos-compra";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import {
   contextoMoneda,
@@ -280,7 +283,8 @@ async function saldoNotaCreditoDeFacturaCompra(
       eq(documentosCompra.docTipo, "nota_credito"),
       eq(documentosCompra.estado, "contabilizado"),
     ));
-  return Number(factura.montoTotal) - notas
+  const anticipos = await aplicacionesVigentes(tx, empresaId, "facturaId", [facturaId]);
+  return Number(factura.montoTotal) - anticipos.reduce((total, a) => total + Number(a.monto), 0) - notas
     .filter((n) => n.id !== excluirDocId)
     .reduce((total, n) => total + Number(n.total), 0);
 }
@@ -580,6 +584,7 @@ async function crearDocumentoCompraTx(
   input: CrearDocumentoCompraInput,
   ctx?: AuditoriaCtx,
 ) {
+  if (input.docTipo === "anticipo") throw new Error("Los anticipos se crean desde la orden de compra.");
   await validarTipoDocumentoCompra(tx, input.tipoDocumentoId, input.docTipo);
   const [tercero] = await tx
     .select({
@@ -800,6 +805,27 @@ async function guardarDocumentoCompraTx(
       .delete(documentosCompraLineas)
       .where(eq(documentosCompraLineas.documentoCompraId, id));
     await tx.insert(documentosCompraLineas).values(lineasCalc);
+
+    if (input.anticipos?.length && antes.docTipo !== "factura") {
+      throw new Error("Los anticipos solo se descuentan en una factura.");
+    }
+    if (input.anticipos !== undefined) {
+      await tx.delete(compraAnticiposAplicaciones).where(eq(compraAnticiposAplicaciones.facturaId, id));
+      if (input.anticipos.length) {
+        const propios = await tx
+          .select({ id: documentosCompra.id })
+          .from(documentosCompra)
+          .where(and(
+            eq(documentosCompra.empresaId, empresaId),
+            eq(documentosCompra.docTipo, "anticipo"),
+            inArray(documentosCompra.id, input.anticipos.map((a) => a.anticipoId)),
+          ));
+        if (propios.length !== input.anticipos.length) throw new Error("Un anticipo no pertenece a esta empresa.");
+        await tx.insert(compraAnticiposAplicaciones).values(
+          input.anticipos.map((a) => ({ facturaId: id, anticipoId: a.anticipoId, monto: a.monto.toString() })),
+        );
+      }
+    }
 
     const [doc] = await tx
       .update(documentosCompra)
@@ -1213,6 +1239,8 @@ type AsientoCompraConstruido = {
   totalDebe: number;
   totalHaber: number;
   cuadra: boolean;
+  /** Montos funcionales de los anticipos descontados, para guardarlos al contabilizar. */
+  aplicaciones?: { id: string; proveedor: number; anticipo: number }[];
 };
 
 /**
@@ -1536,6 +1564,10 @@ async function construirAsientoCompra(
     });
   }
 
+  const aplicaciones = doc.docTipo === "factura" && cuentaPuente
+    ? await filasDeAnticipos(tx, empresaId, doc, moneda, cuentaPuente, filas, errores)
+    : [];
+
   if (moneda.extranjera) await aplicarMonedaExtranjera(tx, empresaId, doc.monedaId, tc, moneda, filas, errores);
 
   // Validación de las cuentas usadas (RN-01 imputable, RN-02 control, RN-06 moneda).
@@ -1599,13 +1631,13 @@ async function construirAsientoCompra(
   }
 
   const glosa = moneda.extranjera ? glosaConMoneda(glosaCabecera, moneda, Number(doc.montoTotal), tc) : glosaCabecera;
-  return { doc, fechaContab, glosaCabecera: glosa, filas, errores, totalDebe, totalHaber, cuadra };
+  return { doc, fechaContab, glosaCabecera: glosa, filas, errores, totalDebe, totalHaber, cuadra, aplicaciones };
 }
 
 async function persistirAsientoCompra(
   tx: Tx,
   empresaId: string,
-  built: AsientoCompraConstruido,
+  built: Pick<AsientoCompraConstruido, "doc" | "fechaContab" | "glosaCabecera" | "filas">,
   ctx: AuditoriaCtx,
   meta: { tipo: "egreso" | "traspaso"; origen: string } = { tipo: "egreso", origen: "compra" },
 ) {
@@ -1653,7 +1685,268 @@ async function persistirAsientoCompra(
 async function generarAsientoCompra(tx: Tx, empresaId: string, docId: string, ctx: AuditoriaCtx) {
   const built = await construirAsientoCompra(tx, empresaId, docId);
   if (built.errores.length) throw new Error(built.errores[0]);
+  for (const a of built.aplicaciones ?? []) {
+    await tx
+      .update(compraAnticiposAplicaciones)
+      .set({ montoProveedorFuncional: a.proveedor.toString(), montoAnticipoFuncional: a.anticipo.toString() })
+      .where(eq(compraAnticiposAplicaciones.id, a.id));
+  }
   return persistirAsientoCompra(tx, empresaId, built, ctx);
+}
+
+// ── Anticipos a proveedores ──
+
+/**
+ * Líneas que descuentan los anticipos de una factura: se carga la cuenta por pagar y se
+ * abona la de anticipos. En moneda extranjera cada lado va a su propia tasa.
+ */
+async function filasDeAnticipos(
+  tx: Tx,
+  empresaId: string,
+  doc: typeof documentosCompra.$inferSelect,
+  moneda: ContextoMoneda,
+  cuentaPorPagar: string,
+  filas: FilaAsiento[],
+  errores: string[],
+) {
+  const pedidas = await tx
+    .select()
+    .from(compraAnticiposAplicaciones)
+    .where(eq(compraAnticiposAplicaciones.facturaId, doc.id));
+  const resultado: { id: string; proveedor: number; anticipo: number }[] = [];
+  if (!pedidas.length) return resultado;
+  const ids = pedidas.map((p) => p.anticipoId);
+  const anticipos = await tx
+    .select()
+    .from(documentosCompra)
+    .where(and(eq(documentosCompra.empresaId, empresaId), inArray(documentosCompra.id, ids)))
+    .for("update");
+  const saldos = await saldosAnticipos(tx, empresaId, ids, doc.id);
+  const vigentes = await aplicacionesVigentes(tx, empresaId, "anticipoId", ids, doc.id);
+  const lineas = await tx
+    .select({ docId: documentosCompraLineas.documentoCompraId, cuentaId: documentosCompraLineas.cuentaImputacionId })
+    .from(documentosCompraLineas)
+    .where(inArray(documentosCompraLineas.documentoCompraId, ids));
+
+  const total = Number(doc.montoTotal);
+  const libro = (monto: number, tc: string | number) => redondearA(monto * Number(tc), moneda.decimales);
+  let aplicado = 0;
+  let aplicadoEnPesos = 0;
+  for (const p of pedidas) {
+    const anticipo = anticipos.find((a) => a.id === p.anticipoId);
+    const saldo = saldos.get(p.anticipoId);
+    const cuenta = lineas.find((l) => l.docId === p.anticipoId)?.cuentaId;
+    const numero = anticipo?.numeroInterno ?? "";
+    if (!anticipo || !saldo || !cuenta || anticipo.estado !== "contabilizado") {
+      errores.push("Un anticipo a descontar no está disponible.");
+      continue;
+    }
+    if (anticipo.terceroId !== doc.terceroId || anticipo.monedaId !== doc.monedaId) {
+      errores.push(`El anticipo ${numero} es de otro proveedor o de otra moneda.`);
+      continue;
+    }
+    const monto = Number(p.monto);
+    if (monto > saldo.disponible + 0.005) {
+      errores.push(`El anticipo ${numero} tiene disponible ${saldo.disponible.toLocaleString("es-CL")} (solo se descuenta lo pagado).`);
+      continue;
+    }
+    aplicado = redondear(aplicado + monto, 4);
+    // El último tramo de cada lado toma el resto, para que no queden pesos sueltos.
+    const previas = vigentes.filter((v) => v.anticipoId === p.anticipoId);
+    const agotaAnticipo = monto + previas.reduce((a, v) => a + Number(v.monto), 0) >= saldo.total - 0.005;
+    const delAnticipo = !moneda.extranjera
+      ? monto
+      : agotaAnticipo
+        ? libro(saldo.total, anticipo.tipoCambio) - previas.reduce((a, v) => a + Number(v.anticipo ?? 0), 0)
+        : libro(monto, anticipo.tipoCambio);
+    const delProveedor = !moneda.extranjera
+      ? monto
+      : aplicado >= total - 0.005
+        ? libro(total, doc.tipoCambio) - aplicadoEnPesos
+        : libro(monto, doc.tipoCambio);
+    aplicadoEnPesos += delProveedor;
+    const glosa = `Aplica anticipo ${numero}`;
+    filas.push({
+      cuentaId: cuentaPorPagar,
+      centroCostoId: null,
+      terceroId: doc.terceroId,
+      glosa,
+      debe: monto,
+      haber: 0,
+      monetaria: true,
+      ...(moneda.extranjera && { debeFuncional: delProveedor, haberFuncional: 0 }),
+    });
+    filas.push({
+      cuentaId: cuenta,
+      centroCostoId: null,
+      terceroId: doc.terceroId,
+      glosa,
+      debe: 0,
+      haber: monto,
+      ...(moneda.extranjera && { debeFuncional: 0, haberFuncional: delAnticipo }),
+    });
+    resultado.push({ id: p.id, proveedor: delProveedor, anticipo: delAnticipo });
+  }
+  if (aplicado > total + 0.005) errores.push("Los anticipos superan el total de la factura.");
+  return resultado;
+}
+
+/**
+ * Factura de anticipo desde una orden de compra: se crea y contabiliza de una vez
+ * (anticipo a proveedores contra cuenta por pagar). No consume las cantidades de la orden.
+ */
+export async function crearAnticipoCompra(empresaId: string, input: CrearAnticipoCompraInput, ctx: AuditoriaCtx) {
+  return db.transaction(async (tx) => {
+    const [pedido] = await tx
+      .select()
+      .from(documentosCompra)
+      .where(and(eq(documentosCompra.id, input.pedidoId), eq(documentosCompra.empresaId, empresaId)))
+      .for("update");
+    if (!pedido || pedido.docTipo !== "pedido" || pedido.estado !== "abierto") {
+      throw new Error("Los anticipos se piden sobre una orden de compra abierta.");
+    }
+    const [proveedor] = await tx
+      .select()
+      .from(terceros)
+      .where(and(eq(terceros.id, pedido.terceroId), eq(terceros.empresaId, empresaId)));
+    if (!proveedor || !proveedor.activo || proveedor.bloqueado) {
+      throw new Error("El proveedor está inactivo o bloqueado.");
+    }
+
+    const previos = await tx
+      .select({ total: documentosCompra.montoTotal })
+      .from(documentosCompra)
+      .where(and(
+        eq(documentosCompra.empresaId, empresaId),
+        eq(documentosCompra.pedidoAnticipoId, pedido.id),
+        eq(documentosCompra.estado, "contabilizado"),
+      ));
+    const disponible = redondear(Number(pedido.montoTotal) - previos.reduce((a, p) => a + Number(p.total), 0), 4);
+    if (input.monto > disponible + 0.005) {
+      throw new Error(`El anticipo supera lo que queda de la orden (${disponible.toLocaleString("es-CL")}).`);
+    }
+
+    const periodo = await periodoDe(empresaId, input.fecha);
+    if (!periodo) throw new Error("No hay un periodo contable para la fecha de contabilización. Genera el ejercicio.");
+    if (PERIODO_BLOQUEA_COMPRA.has(periodo.estado)) {
+      throw new Error(`El periodo ${periodo.anio}-${String(periodo.mes).padStart(2, "0")} está bloqueado para compras.`);
+    }
+
+    const moneda = await contextoMoneda(tx, empresaId, pedido.monedaId);
+    const tc = moneda.extranjera
+      ? (input.tipoCambio ?? (await tipoCambioDelDia(tx, pedido.monedaId, input.fecha)) ?? 0)
+      : 1;
+    if (moneda.extranjera && !tipoCambioValido(tc)) throw new Error(FALTA_TIPO_CAMBIO);
+
+    const cuentaAnticipo = await resolverCuentaGeneral(tx, empresaId, "compra", "anticipo_proveedor");
+    if (!cuentaAnticipo) {
+      throw new Error("Configura la cuenta de anticipos a proveedores en Determinación de cuentas.");
+    }
+    const grupo = proveedor.grupoId
+      ? (await tx.select().from(tercerosGrupos).where(and(
+          eq(tercerosGrupos.id, proveedor.grupoId),
+          eq(tercerosGrupos.empresaId, empresaId),
+        )))[0]
+      : undefined;
+    const cuentaPuente =
+      proveedor.cuentaContableAsociadaId ??
+      grupo?.cuentaContableAsociadaId ??
+      (await resolverCuentaGeneral(tx, empresaId, "compra", "cuenta_por_pagar"));
+    if (!cuentaPuente) {
+      throw new Error("El proveedor no tiene cuenta puente, su grupo tampoco, y no hay regla GENERAL de cuenta por pagar.");
+    }
+
+    const [tipo] = await tx.select({ id: tiposDocumento.id }).from(tiposDocumento).where(eq(tiposDocumento.codigoSii, "ANT"));
+    if (!tipo) throw new Error("Falta el tipo de documento de anticipo.");
+    await sembrarSeriesCompra(tx, empresaId);
+    const numeroInterno = await siguienteCodigo(tx, empresaId, "compra", "anticipo");
+    const monto = input.monto.toString();
+    const [doc] = await tx
+      .insert(documentosCompra)
+      .values({
+        empresaId,
+        docTipo: "anticipo",
+        modalidad: "Servicio",
+        numeroInterno,
+        tipoDocumentoId: tipo.id,
+        terceroId: proveedor.id,
+        folio: input.folio || null,
+        fechaEmision: input.fecha,
+        fechaContabilizacion: input.fecha,
+        fechaVencimiento: input.fecha,
+        monedaId: pedido.monedaId,
+        tipoCambio: tc.toString(),
+        montoExento: monto,
+        montoTotal: monto,
+        pedidoAnticipoId: pedido.id,
+        usuarioCreacionId: ctx.usuarioId,
+      })
+      .returning();
+    if (!doc) throw new Error("No se pudo crear el anticipo");
+    const glosaLinea = `Anticipo ${pedido.numeroInterno ?? ""}`.trim();
+    await tx.insert(documentosCompraLineas).values({
+      documentoCompraId: doc.id,
+      numeroLinea: 0,
+      glosa: glosaLinea,
+      cuentaImputacionId: cuentaAnticipo,
+      cantidad: "1",
+      precioUnitario: monto,
+      montoNeto: monto,
+      esExento: true,
+      montoImpuesto: "0",
+      cantidadPendiente: "0",
+    });
+
+    const glosa = `${glosaLinea} — ${proveedor.razonSocial}`;
+    const base = { centroCostoId: null, terceroId: proveedor.id, glosa };
+    const filas: FilaAsiento[] = [
+      { ...base, cuentaId: cuentaAnticipo, debe: input.monto, haber: 0 },
+      { ...base, cuentaId: cuentaPuente, debe: 0, haber: input.monto, monetaria: true },
+    ];
+    const errores: string[] = [];
+    if (moneda.extranjera) await aplicarMonedaExtranjera(tx, empresaId, doc.monedaId, tc, moneda, filas, errores);
+    const cuentas = await tx
+      .select()
+      .from(planCuentas)
+      .where(and(eq(planCuentas.empresaId, empresaId), inArray(planCuentas.id, [cuentaAnticipo, cuentaPuente])));
+    for (const f of filas) {
+      const c = cuentas.find((x) => x.id === f.cuentaId);
+      if (!c) throw new Error("Una cuenta del asiento no pertenece a esta empresa.");
+      if (!c.activa || !c.nivelImputable) errores.push(`La cuenta ${c.codigoCuenta} está inactiva o no es imputable.`);
+      if (c.id === cuentaAnticipo && c.clase !== "Activo") {
+        errores.push(`La cuenta de anticipos (${c.codigoCuenta}) debe ser de Activo.`);
+      }
+      if (c.id === cuentaPuente && (c.clase !== "Pasivo" || c.tipoCuenta !== "Proveedor")) {
+        errores.push(`La cuenta puente del proveedor (${c.codigoCuenta}) debe ser de tipo Pasivo/Proveedor.`);
+      }
+      if (moneda.extranjera && f.monetaria && (c.modoMoneda === "Funcional" || c.modoMoneda === "Local")) {
+        errores.push(`La cuenta ${c.codigoCuenta} del proveedor solo admite la moneda funcional: asígnale al proveedor una cuenta por pagar con modo de moneda "Cualquiera" (por ejemplo, Proveedores Extranjeros).`);
+      }
+    }
+    if (errores.length) throw new Error(errores[0]);
+
+    const { asiento, correlativo } = await persistirAsientoCompra(tx, empresaId, {
+      doc,
+      fechaContab: input.fecha,
+      glosaCabecera: moneda.extranjera ? glosaConMoneda(glosa, moneda, input.monto, tc) : glosa,
+      filas,
+    }, ctx);
+    const [final] = await tx
+      .update(documentosCompra)
+      .set({ estado: "contabilizado", asientoId: asiento.id, usuarioContabilizacionId: ctx.usuarioId, updatedAt: new Date() })
+      .where(eq(documentosCompra.id, doc.id))
+      .returning();
+    await registrarAuditoria(tx, {
+      empresaId,
+      ctx,
+      tabla: "documentos_compra",
+      registroId: doc.id,
+      etiqueta: etiquetaDoc(final!),
+      accion: "crear",
+      despues: { ...final!, asientoCorrelativo: correlativo },
+    });
+    return final!;
+  });
 }
 
 // ── Entrada de Mercadería (GRPO): stock + costo + asiento Existencias / GR-IR ──
@@ -2350,8 +2643,11 @@ export async function anularDocumentoCompra(
       .from(documentosCompra)
       .where(and(
         eq(documentosCompra.empresaId, empresaId),
-        eq(documentosCompra.documentoBaseId, id),
+        or(eq(documentosCompra.documentoBaseId, id), eq(documentosCompra.pedidoAnticipoId, id)),
       ));
+    if (doc.docTipo === "anticipo" && (await aplicacionesVigentes(tx, empresaId, "anticipoId", [id])).length) {
+      throw new Error("No se puede anular: el anticipo está descontado en una factura. Anula primero la factura.");
+    }
     const dependienteActivo = dependientes.find((d) => d.estado !== "anulado");
     if (dependienteActivo) {
       throw new Error(

@@ -1,5 +1,6 @@
 "use client";
 
+import { AplicarAnticipos } from "@/components/panel/aplicar-anticipos";
 import { AyudaError } from "@/components/panel/ayuda-error";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -208,6 +209,7 @@ export function DocumentoCompraForm({
   const terceroActual = watch("terceroId");
   const monedaActual = watch("monedaId");
   function cambiarMoneda(monedaId: string) {
+    if (monedaId !== getValues("monedaId") && getValues("anticipos")?.length) setValue("anticipos", []);
     setValue("monedaId", monedaId);
     if (monedaId === monedaFuncionalId) setValue("tipoCambio", 1);
   }
@@ -363,6 +365,7 @@ export function DocumentoCompraForm({
               setValue("condicionPagoDias", prov?.condicionPagoDias ?? 0);
               recomputarVencimiento(prov?.condicionPagoDias ?? 0);
               cambiarMoneda(prov?.monedaId ?? monedaFuncionalId);
+              if (getValues("anticipos")?.length) setValue("anticipos", []);
               const extranjero = prov?.esExtranjero
                 ? tiposDocumento.find((t) => (t as { codigoSii?: string }).codigoSii === CODIGO_EXTRANJERO[docTipo])
                 : undefined;
@@ -872,6 +875,18 @@ export function DocumentoCompraForm({
           </div>
         </CardContent>
       </Card>
+
+      {esFactura && !readOnly && (
+        <AplicarAnticipos
+          empresaId={empresaId}
+          terceroId={(terceroActual as string | undefined) ?? ""}
+          monedaId={monedaActual ?? ""}
+          docId={docId}
+          total={totales.total}
+          valor={watch("anticipos") ?? []}
+          onChange={(v) => setValue("anticipos", v, { shouldDirty: true })}
+        />
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         {!readOnly && (

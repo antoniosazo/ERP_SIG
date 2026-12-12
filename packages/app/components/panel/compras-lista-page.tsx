@@ -78,7 +78,9 @@ export async function ComprasListaPage({
       <TypographyHeading
         title={meta.titulo}
         description={
-          docTipo === "factura"
+          docTipo === "anticipo"
+            ? "Se piden desde una orden de compra abierta, con «Pedir anticipo». Lo que pagues queda disponible para descontarlo en la factura."
+            : docTipo === "factura"
             ? "Las facturas se guardan y contabilizan en una sola operación. Si una quedó en borrador, puedes completarla, reintentarla o descartarla."
             : meta.contabiliza
               ? "Al contabilizar se genera el asiento. Solo se edita mientras está en borrador."

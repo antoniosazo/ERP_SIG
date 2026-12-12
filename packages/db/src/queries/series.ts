@@ -66,6 +66,7 @@ const PREFIJO_COMPRA: Record<(typeof DOCUMENTO_COMPRA_TIPO)[number], string> = {
   factura: "FC-",
   nota_credito: "NCC-",
   nota_debito: "NDC-",
+  anticipo: "AN-",
 };
 
 /** Crea las series de numeración de los documentos de compra (una por tipo, idempotente). */

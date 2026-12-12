@@ -12,6 +12,7 @@ import { and, desc, eq, inArray, lte } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import { documentosCompra, empresas, monedas, pagos, pagosDocumentos, tiposCambio } from "../schema";
+import { aplicacionesVigentes } from "./anticipos-compra";
 
 type Exec = Pick<typeof db, "select"> | Tx;
 
@@ -165,8 +166,12 @@ export async function valorLibroCompra(
       eq(pagosDocumentos.documentoCompraId, documentoId),
     ));
   const libro = (d: { total: string; tc: string }) => redondearA(Number(d.total) * Number(d.tc), decimales);
+  const anticipos = await aplicacionesVigentes(exec, empresaId, "facturaId", [documentoId]);
   return redondearA(
-    libro(doc) - notas.reduce((a, n) => a + libro(n), 0) - aplicados.reduce((a, p) => a + Number(p.monto ?? 0), 0),
+    libro(doc) -
+      notas.reduce((a, n) => a + libro(n), 0) -
+      aplicados.reduce((a, p) => a + Number(p.monto ?? 0), 0) -
+      anticipos.reduce((a, p) => a + Number(p.proveedor ?? 0), 0),
     decimales,
   );
 }

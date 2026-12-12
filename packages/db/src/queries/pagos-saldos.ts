@@ -2,10 +2,13 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import { documentosCompra, documentosVenta, pagos, pagosDocumentos } from "../schema";
+import { aplicacionesVigentes } from "./anticipos-compra";
 
 export type SaldoDocumento = {
   total: number;
   notasCredito: number;
+  /** Anticipos descontados (solo compras). */
+  anticipos: number;
   pagado: number;
   saldo: number;
 };
@@ -13,7 +16,7 @@ export type SaldoDocumento = {
 const redondear = (n: number) => Math.round(n * 100) / 100;
 
 /**
- * Saldo de facturas / notas de débito: `total − notas de crédito contabilizadas contra el
+ * Saldo de facturas / notas de débito: `total − anticipos descontados − notas de crédito contabilizadas contra el
  * documento − pagos aplicados (de pagos no anulados)`. `tabla` indica si los ids son de
  * documentos de venta (cobros) o de compra (pagos a proveedores).
  */
@@ -75,12 +78,20 @@ export async function saldosDocumentos(
   const pagado = new Map<string, number>();
   for (const a of aplicados) if (a.doc) pagado.set(a.doc, (pagado.get(a.doc) ?? 0) + Number(a.monto));
 
+  const anticipos = new Map<string, number>();
+  if (tabla === "compra") {
+    for (const a of await aplicacionesVigentes(tx, empresaId, "facturaId", ids)) {
+      anticipos.set(a.facturaId, (anticipos.get(a.facturaId) ?? 0) + Number(a.monto));
+    }
+  }
+
   for (const id of ids) {
     const total = totales.get(id);
     if (total === undefined) continue;
     const nc = ncs.get(id) ?? 0;
     const pg = pagado.get(id) ?? 0;
-    out.set(id, { total, notasCredito: nc, pagado: pg, saldo: redondear(total - nc - pg) });
+    const ant = anticipos.get(id) ?? 0;
+    out.set(id, { total, notasCredito: nc, anticipos: ant, pagado: pg, saldo: redondear(total - nc - ant - pg) });
   }
   return out;
 }

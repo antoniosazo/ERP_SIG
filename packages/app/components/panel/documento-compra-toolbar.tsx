@@ -8,6 +8,7 @@ import {
 import { AsientoDialog } from "@/components/panel/asiento-dialog";
 import { ConfigFormularioDialog } from "@/components/panel/config-formulario-dialog";
 import { HistorialDocumentoDialog } from "@/components/panel/historial-documento-dialog";
+import { PedirAnticipoDialog, type DatosAnticipo } from "@/components/panel/pedir-anticipo-dialog";
 import { MapaRelacionesDialog } from "@/components/panel/mapa-relaciones-dialog";
 import { ReclamoSiiDialog } from "@/components/panel/reclamo-sii-dialog";
 import { TraerDesdeDialog, type DestinoTraer } from "@/components/panel/traer-desde-dialog";
@@ -38,6 +39,7 @@ export function DocumentoCompraToolbar({
   lineasPendientes,
   puedeVerContabilidad,
   tiposFactura,
+  anticipo,
 }: {
   empresaId: string;
   factura: FacturaDatos;
@@ -48,11 +50,14 @@ export function DocumentoCompraToolbar({
   lineasPendientes: LineaPendiente[];
   puedeVerContabilidad: boolean;
   tiposFactura: { id: string; label: string }[];
+  /** Solo en una orden abierta y con permiso para crear documentos. */
+  anticipo?: DatosAnticipo;
 }) {
   const generaAsiento =
     docTipo === "factura" ||
     docTipo === "nota_credito" ||
     docTipo === "nota_debito" ||
+    docTipo === "anticipo" ||
     docTipo === "entrada_mercaderia";
   const lineasInventario = lineasPendientes.filter((l) => l.esInventario);
   const lineasFacturablesDirectas = lineasPendientes.filter((l) => !l.esInventario);
@@ -90,6 +95,7 @@ export function DocumentoCompraToolbar({
           titulo={destinosPedido.length > 1 ? "Continuar la orden de compra" : `Crear ${destinosPedido[0]!.etiqueta.toLowerCase()} desde la orden`}
         />
       )}
+      {anticipo && <PedirAnticipoDialog empresaId={empresaId} pedidoId={docId} datos={anticipo} />}
       {puedeVerContabilidad && grpoPorFacturar && (
         <TraerDesdeDialog
           empresaId={empresaId}
