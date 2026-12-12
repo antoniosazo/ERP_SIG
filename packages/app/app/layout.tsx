@@ -6,6 +6,8 @@ import { leerColorScheme } from "@/lib/color-scheme";
 import { leerUiTheme } from "@/lib/ui-theme";
 import { SCRIPT_MODO } from "@/lib/workspace-script";
 import { AvisoFirmaPendiente } from "@/components/aviso-firma-pendiente";
+import { TeoChat } from "@/components/teo/teo-chat";
+import { obtenerSesion } from "@/lib/auth-helpers";
 import { SalidaDeMarco } from "@/components/panel/workspace-bridge";
 import "./globals.css";
 
@@ -33,7 +35,7 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const [ui, scheme] = await Promise.all([leerUiTheme(), leerColorScheme()]);
+  const [ui, scheme, session] = await Promise.all([leerUiTheme(), leerColorScheme(), obtenerSesion()]);
   return (
     // `suppressHydrationWarning`: SCRIPT_MODO marca el modo de pestañas en <html> antes de hidratar.
     <html lang="es" data-ui={ui} className={cn("h-full", scheme === "dark" && "dark")} suppressHydrationWarning>
@@ -52,6 +54,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <SalidaDeMarco />
         <Toaster scheme={scheme} />
         <AvisoFirmaPendiente />
+        {session?.user && <TeoChat />}
       </body>
     </html>
   );

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" role="img" aria-label="Teo">
+<path d="M20 12l24 14h32l24-14v66c0 22-17 36-40 36S20 100 20 78z" fill="#0f8f8f"/>
+<path d="M20 62c10 6 16 20 14 42C25 98 20 89 20 78zM100 62c-10 6-16 20-14 42 9-6 14-15 14-26z" fill="#0a6e6e"/>
+<rect x="28" y="38" width="32" height="32" rx="12" fill="#ffffff"/><rect x="60" y="38" width="32" height="32" rx="12" fill="#ffffff"/>
+<circle cx="44" cy="54" r="8" fill="#0f2a2d"/><circle cx="76" cy="54" r="8" fill="#0f2a2d"/><path d="M33 36l18 3M87 36l-18 3" stroke="#0f2a2d" stroke-width="4" stroke-linecap="round"/>
+<path d="M52 68h16l-8 12z" fill="#f2a91e"/>
+<rect x="46" y="86" width="12" height="10" rx="3" fill="#4dd9d9"/><rect x="62" y="86" width="12" height="10" rx="3" fill="#bdeeee"/><rect x="54" y="99" width="12" height="10" rx="3" fill="#bdeeee"/>
+<circle cx="101" cy="99" r="17" fill="#f2a91e"/><path d="M101 90v11" stroke="#0f2a2d" stroke-width="5" stroke-linecap="round"/><circle cx="101" cy="108" r="3" fill="#0f2a2d"/>
+</svg>

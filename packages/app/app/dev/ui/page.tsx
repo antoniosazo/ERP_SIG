@@ -9,6 +9,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { TEO_ESTADOS, TeoAvatar } from "@/components/teo/teo-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -112,6 +113,18 @@ export default function DevUiPage() {
       </Seccion>
 
       {/* ── PageHeader ─────────────────────────────────────────────────── */}
+      <Seccion titulo="Teo">
+        <div className="flex flex-wrap gap-8">
+          {TEO_ESTADOS.map((estado) => (
+            <div key={estado} className="flex flex-col items-center gap-2">
+              <TeoAvatar estado={estado} tamaño={96} />
+              <TeoAvatar estado={estado} tamaño={40} />
+              <p className="text-xs text-muted-foreground">{estado}</p>
+            </div>
+          ))}
+        </div>
+      </Seccion>
+
       <Seccion titulo="PageHeader">
         <div className="rounded-xl border border-border p-4">
           <PageHeader
