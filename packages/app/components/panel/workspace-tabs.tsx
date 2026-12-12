@@ -223,7 +223,7 @@ export function WorkspaceTabs({ empresaId }: { empresaId: string }) {
     if (window.location.pathname + window.location.search !== activa.url) {
       window.history.replaceState(null, "", activa.url);
     }
-    document.title = `${activa.titulo} · Tesela ERP`;
+    document.title = `${activa.titulo} · Tesela IA`;
   }, [empresaId, activa.url, activa.titulo]);
 
   useEffect(() => {

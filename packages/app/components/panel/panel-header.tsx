@@ -50,7 +50,7 @@ export function PanelHeader({
       >
         <PanelLeftIcon className="size-4" />
       </button>
-      <Image src="/login.png" alt="Tesela ERP" width={28} height={28} className="shrink-0" />
+      <Image src="/login.png" alt="Tesela IA" width={28} height={28} className="shrink-0" />
       <EmpresaSwitcher empresas={empresas} actual={empresaActual} puedeVerFirma={puedeVerFirma} puedeCambiarFirma={puedeCambiarFirma} soloEmpresas={soloEmpresas} />
 
       {periodoLabel && (
