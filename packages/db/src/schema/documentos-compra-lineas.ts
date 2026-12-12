@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { boolean, check, integer, numeric, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { idColumn, montoColumn, timestampsColumns } from "./columns.helpers";
 import { ivaRecuperableEnum } from "./enums";
+import { almacenes } from "./almacenes";
 import { categoriasContables } from "./categorias-contables";
 import { centrosCosto } from "./centros-costo";
 import { documentosCompra } from "./documentos-compra";
@@ -26,6 +27,8 @@ export const documentosCompraLineas = pgTable(
   numeroLinea: integer("numero_linea").notNull(),
   glosa: text("glosa"),
   productoId: uuid("producto_id").references(() => productos.id, { onDelete: "set null" }),
+  /** Solo en líneas de inventario; se fija al contabilizar. */
+  almacenId: uuid("almacen_id").references(() => almacenes.id),
   cuentaImputacionId: uuid("cuenta_imputacion_id")
     .notNull()
     .references(() => planCuentas.id, { onDelete: "restrict" }),

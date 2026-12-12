@@ -2,6 +2,7 @@ import type {
   listarCategorias,
   listarCentrosCosto,
   listarImpuestosDeEmpresa,
+  listarAlmacenes,
   listarMonedasDeEmpresa,
   listarPlanCuentasDeEmpresa,
   listarProductosParaCompra,
@@ -21,6 +22,7 @@ export type CatalogosCompraCrudos = {
   centros: Retorno<typeof listarCentrosCosto>;
   impuestos: Retorno<typeof listarImpuestosDeEmpresa>;
   monedas: Retorno<typeof listarMonedasDeEmpresa>;
+  almacenes: Retorno<typeof listarAlmacenes>;
   productos: Retorno<typeof listarProductosParaCompra>;
   facturasReferencia: Retorno<typeof listarDocumentosCompra>;
 };
@@ -56,9 +58,16 @@ export function opcionesFormularioCompra(
       .filter((i) => i.activo && (i.aplicaA === "Compra" || i.aplicaA === "Ambos"))
       .map((i) => ({ id: i.id, label: `${i.codigo} — ${i.nombre}`, tasa: Number(i.tasa) })),
     monedas: c.monedas.map((m) => ({ id: m.id, label: `${m.codigo} — ${m.nombre}` })),
+    almacenes: c.almacenes.map((a) => ({
+      id: a.id,
+      label: `${a.codigo} — ${a.nombre}`,
+      principal: a.esPrincipal,
+      activo: a.estado === "Activo",
+    })),
     productos: c.productos.map((p) => ({
       id: p.id,
       label: `${p.codigo} — ${p.nombre}`,
+      esInventario: p.esInventario,
       cuentaImputacionId: p.cuentaImputacionId,
       impuestoId: p.impuestoId,
       centroCostoId: p.centroCostoId,

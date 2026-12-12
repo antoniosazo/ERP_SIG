@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
-import { preciosEntrega, productoStock, productos, productosGrupos, stockMovimientos } from "../schema";
+import { almacenes, preciosEntrega, productoStock, productos, productosGrupos, stockMovimientos } from "../schema";
+import { cantidadConSigno, resolverAlmacen } from "./almacenes";
 
 const redondear = (x: number, decimales = 4) => {
   const f = 10 ** decimales;
@@ -57,7 +58,20 @@ export async function aplicarAjusteValorStock(
   });
 }
 
-/** Saldo actual de un producto (un almacén implícito por empresa). */
+/** Existencias de un producto en un almacén: la suma de sus movimientos. */
+export async function stockEnAlmacen(exec: Exec, empresaId: string, productoId: string, almacenId: string): Promise<number> {
+  const [row] = await exec
+    .select({ cantidad: sql<string>`coalesce(sum(${cantidadConSigno}), 0)` })
+    .from(stockMovimientos)
+    .where(and(
+      eq(stockMovimientos.empresaId, empresaId),
+      eq(stockMovimientos.productoId, productoId),
+      eq(stockMovimientos.almacenId, almacenId),
+    ));
+  return redondear(Number(row?.cantidad ?? 0), 6);
+}
+
+/** Saldo actual de un producto en toda la empresa; el costo promedio es único. */
 export async function obtenerStock(
   exec: Exec,
   empresaId: string,
@@ -88,7 +102,7 @@ export async function aplicarEntradaStock(
   tx: Tx,
   empresaId: string,
   productoId: string,
-  entrada: { cantidad: number; costoUnitario: number } & OrigenMov,
+  entrada: { cantidad: number; costoUnitario: number; almacenId: string } & OrigenMov,
 ) {
   const [saldo] = await tx
     .select()
@@ -121,6 +135,7 @@ export async function aplicarEntradaStock(
   await tx.insert(stockMovimientos).values({
     empresaId,
     productoId,
+    almacenId: entrada.almacenId,
     fecha: entrada.fecha,
     tipo: "entrada",
     cantidad: entrada.cantidad.toString(),
@@ -185,7 +200,8 @@ export async function aplicarReversaEntrada(
   const promPrev = saldo ? Number(saldo.costoPromedio) : 0;
   const cant = Number(mov.cantidad);
   const costoTotal = Number(mov.costoTotal);
-  if (!saldo || qtyPrev + 0.000001 < cant) {
+  const enAlmacen = mov.almacenId ? await stockEnAlmacen(tx, empresaId, mov.productoId, mov.almacenId) : qtyPrev;
+  if (!saldo || qtyPrev + 0.000001 < cant || enAlmacen + 0.000001 < cant) {
     throw new Error(
       "No se puede anular la entrada porque parte de la mercadería ya no está disponible.",
     );
@@ -211,6 +227,7 @@ export async function aplicarReversaEntrada(
   await tx.insert(stockMovimientos).values({
     empresaId,
     productoId: mov.productoId,
+    almacenId: mov.almacenId,
     fecha,
     tipo: "salida",
     cantidad: cant.toString(),
@@ -235,7 +252,7 @@ export async function aplicarSalidaStock(
   tx: Tx,
   empresaId: string,
   productoId: string,
-  salida: { cantidad: number } & OrigenMov,
+  salida: { cantidad: number; almacenId: string } & OrigenMov,
 ) {
   const [saldo] = await tx
     .select()
@@ -245,13 +262,14 @@ export async function aplicarSalidaStock(
 
   const qtyPrev = saldo ? Number(saldo.cantidad) : 0;
   const prom = saldo ? Number(saldo.costoPromedio) : 0;
-  if (salida.cantidad > qtyPrev + 0.000001) {
-    const [prod] = await tx
-      .select({ codigo: productos.codigo })
-      .from(productos)
-      .where(eq(productos.id, productoId));
+  // El saldo de la empresa está bloqueado: nadie más mueve este producto mientras se suma.
+  const enAlmacen = await stockEnAlmacen(tx, empresaId, productoId, salida.almacenId);
+  const disponible = Math.min(qtyPrev, enAlmacen);
+  if (salida.cantidad > disponible + 0.000001) {
+    const [prod] = await tx.select({ codigo: productos.codigo }).from(productos).where(eq(productos.id, productoId));
+    const [almacen] = await tx.select({ codigo: almacenes.codigo }).from(almacenes).where(eq(almacenes.id, salida.almacenId));
     throw new Error(
-      `No hay stock suficiente de ${prod?.codigo ?? productoId} (disponible ${qtyPrev}, se necesitan ${salida.cantidad}).`,
+      `No hay stock suficiente de ${prod?.codigo ?? productoId} en el almacén ${almacen?.codigo ?? ""} (disponible ${disponible}, se necesitan ${salida.cantidad}).`,
     );
   }
 
@@ -273,6 +291,7 @@ export async function aplicarSalidaStock(
   await tx.insert(stockMovimientos).values({
     empresaId,
     productoId,
+    almacenId: salida.almacenId,
     fecha: salida.fecha,
     tipo: "salida",
     cantidad: salida.cantidad.toString(),
@@ -306,6 +325,8 @@ export async function aplicarReversaSalida(
     .where(and(eq(stockMovimientos.id, movimientoOrigenId), eq(stockMovimientos.empresaId, empresaId)));
   if (!mov) throw new Error("El movimiento de stock a revertir no existe");
   if (mov.tipo !== "salida") throw new Error("Solo se revierten movimientos de salida");
+  // La mercadería vuelve a su almacén: no puede quedar en uno inactivo.
+  if (mov.almacenId) await resolverAlmacen(tx, empresaId, mov.almacenId);
 
   const [saldo] = await tx
     .select()
@@ -335,6 +356,7 @@ export async function aplicarReversaSalida(
   await tx.insert(stockMovimientos).values({
     empresaId,
     productoId: mov.productoId,
+    almacenId: mov.almacenId,
     fecha,
     tipo: "entrada",
     cantidad: cant.toString(),
@@ -351,18 +373,38 @@ export async function aplicarReversaSalida(
   return { saldoCantidad: nuevaQty, saldoCostoPromedio: nuevoProm };
 }
 
-/** Movimientos de un producto, más recientes primero. */
+/** Movimientos de un producto, más recientes primero, con el saldo de su almacén. */
 export async function listarKardex(empresaId: string, productoId: string) {
   return db
-    .select()
+    .select({
+      ...getTableColumns(stockMovimientos),
+      almacenCodigo: almacenes.codigo,
+      // Como el saldo de la empresa, se acumula en el orden en que se registraron los movimientos.
+      saldoAlmacen: sql<string | null>`case when ${stockMovimientos.almacenId} is null then null else
+        sum(${cantidadConSigno}) over (partition by ${stockMovimientos.almacenId} order by ${stockMovimientos.createdAt}, ${stockMovimientos.id}) end`,
+    })
     .from(stockMovimientos)
-    .where(
-      and(
-        eq(stockMovimientos.empresaId, empresaId),
-        eq(stockMovimientos.productoId, productoId),
-      ),
-    )
+    .leftJoin(almacenes, eq(almacenes.id, stockMovimientos.almacenId))
+    .where(and(eq(stockMovimientos.empresaId, empresaId), eq(stockMovimientos.productoId, productoId)))
     .orderBy(desc(stockMovimientos.fecha), desc(stockMovimientos.createdAt));
+}
+
+/** Existencias por producto y almacén (sin los que están en cero). */
+export async function listarStockPorAlmacen(empresaId: string) {
+  return db
+    .select({
+      productoId: stockMovimientos.productoId,
+      almacenId: almacenes.id,
+      almacenCodigo: almacenes.codigo,
+      almacenNombre: almacenes.nombre,
+      cantidad: sql<string>`sum(${cantidadConSigno})`,
+    })
+    .from(stockMovimientos)
+    .innerJoin(almacenes, eq(almacenes.id, stockMovimientos.almacenId))
+    .where(eq(stockMovimientos.empresaId, empresaId))
+    .groupBy(stockMovimientos.productoId, almacenes.id)
+    .having(sql`abs(sum(${cantidadConSigno})) > 0.000001`)
+    .orderBy(asc(almacenes.codigo));
 }
 
 /** Saldos de inventario de la empresa (solo productos con fila de stock). */

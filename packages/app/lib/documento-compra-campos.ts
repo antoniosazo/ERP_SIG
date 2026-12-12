@@ -31,6 +31,7 @@ export const CAMPOS_CABECERA: CampoDef[] = [
 /** Columnas de la grilla de líneas. */
 export const CAMPOS_LINEA: CampoDef[] = [
   { id: "productoId", label: "Artículo" },
+  { id: "almacenId", label: "Almacén" },
   { id: "cuentaImputacionId", label: "Cuenta de imputación", estructural: true },
   { id: "cantidad", label: "Cantidad", estructural: true },
   { id: "precioUnitario", label: "Precio unitario", estructural: true },

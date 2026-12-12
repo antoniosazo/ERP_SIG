@@ -60,6 +60,7 @@ export function montoGrIrParaCantidad(
 const lineaCompraSchema = z.object({
   glosa: z.string().trim().max(300).nullish(),
   productoId: uuid.nullish(),
+  almacenId: uuid.nullish(),
   cuentaImputacionId: uuid,
   categoriaContableId: uuid.nullish(),
   centroCostoId: uuid.nullish(),

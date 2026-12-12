@@ -24,6 +24,7 @@ import {
 import { etiquetaEstado, pasoSiguienteCompra, resumenErrores } from "@/lib/documentos-ux";
 import { useCambiosSinGuardar } from "@/components/panel/cambios-sin-guardar";
 import { aplicarConfig, CAMPOS_CABECERA, CAMPOS_LINEA } from "@/lib/documento-compra-campos";
+import { CeldaAlmacen, type AlmacenOpcion } from "@/components/panel/celda-almacen";
 import { COMPRA_TIPO_META } from "@/lib/compras";
 import { Badge } from "@/components/ui/badge";
 import { FlechaDetalle } from "@/components/panel/flecha-detalle";
@@ -68,6 +69,7 @@ const CODIGO_EXTRANJERO: Partial<Record<DocumentoCompraTipo, string>> = {
   nota_debito: "EXT-ND",
 };
 export type ProductoCompraOpcion = Opcion & {
+  esInventario: boolean;
   cuentaImputacionId: string | null;
   impuestoId: string | null;
   centroCostoId: string | null;
@@ -112,6 +114,7 @@ export function DocumentoCompraForm({
   impuestos,
   monedas,
   productos,
+  almacenes,
   docsReferencia,
   lineasPendientes,
   lineasFijas,
@@ -136,6 +139,7 @@ export function DocumentoCompraForm({
   centrosCosto: Opcion[];
   impuestos: (Opcion & { tasa: number })[];
   monedas: Opcion[];
+  almacenes: AlmacenOpcion[];
   productos: ProductoCompraOpcion[];
   docsReferencia: DocReferenciaOpcion[];
   /** Saldo pendiente por línea (cuando este documento viene de un pedido). */
@@ -192,8 +196,10 @@ export function DocumentoCompraForm({
   const esServicio = (watch("modalidad") ?? "Artículo") === "Servicio";
   // Como un documento de tipo Servicio de SAP B1: sin artículo del maestro; la descripción
   // va primero y es obligatoria, junto a la cuenta, el impuesto y el importe.
+  const conAlmacen = (docTipo === "pedido" || docTipo === "entrada_mercaderia") && almacenes.length > 1;
   const columnasLinea = useMemo(() => {
-    if (!esServicio) return colsLinea;
+    // La columna Almacén solo aporta donde se mueve stock y la empresa tiene más de uno.
+    if (!esServicio) return conAlmacen ? colsLinea : colsLinea.filter((c) => c.id !== "almacenId");
     const glosa = colsLinea.find((c) => c.id === "glosa") ?? {
       id: "glosa",
       label: "Glosa",
@@ -202,9 +208,9 @@ export function DocumentoCompraForm({
     };
     return [
       { ...glosa, label: "Descripción" },
-      ...colsLinea.filter((c) => c.id !== "productoId" && c.id !== "glosa"),
+      ...colsLinea.filter((c) => c.id !== "productoId" && c.id !== "almacenId" && c.id !== "glosa"),
     ];
-  }, [colsLinea, esServicio]);
+  }, [colsLinea, esServicio, conAlmacen]);
   const descGlobal = watch("descuentoGlobalPct");
   const terceroActual = watch("terceroId");
   const monedaActual = watch("monedaId");
@@ -533,6 +539,18 @@ export function DocumentoCompraForm({
 
   function renderCeldaLinea(id: string, i: number): ReactNode {
     switch (id) {
+      case "almacenId":
+        if (!productoPorId.get(watch(`lineas.${i}.productoId`) ?? "")?.esInventario) {
+          return <span className="text-muted-foreground">—</span>;
+        }
+        return (
+          <CeldaAlmacen
+            almacenes={almacenes}
+            value={watch(`lineas.${i}.almacenId`)}
+            onValueChange={(v) => setValue(`lineas.${i}.almacenId`, v, { shouldDirty: true })}
+            disabled={readOnly}
+          />
+        );
       case "productoId":
         return (
           <SelectorBuscable

@@ -3,6 +3,7 @@ import type {
   listarCentrosCosto,
   listarDocumentosVenta,
   listarImpuestosDeEmpresa,
+  listarAlmacenes,
   listarMonedasDeEmpresa,
   listarPlanCuentasDeEmpresa,
   listarProductosParaDocumento,
@@ -22,6 +23,7 @@ export type CatalogosVentaCrudos = {
   centros: Retorno<typeof listarCentrosCosto>;
   impuestos: Retorno<typeof listarImpuestosDeEmpresa>;
   monedas: Retorno<typeof listarMonedasDeEmpresa>;
+  almacenes: Retorno<typeof listarAlmacenes>;
   productos: Retorno<typeof listarProductosParaDocumento>;
   vendedores: Retorno<typeof listarUsuariosDeEmpresa>;
   facturas: Retorno<typeof listarDocumentosVenta>;
@@ -53,9 +55,16 @@ export function opcionesFormularioVenta(
       .map((i) => ({ id: i.id, label: `${i.codigo} — ${i.nombre}`, tasa: Number(i.tasa) })),
     monedas: c.monedas.map((m) => ({ id: m.id, label: `${m.codigo} — ${m.nombre}` })),
     vendedores: c.vendedores.map((u) => ({ id: u.id, label: u.nombre })),
+    almacenes: c.almacenes.map((a) => ({
+      id: a.id,
+      label: `${a.codigo} — ${a.nombre}`,
+      principal: a.esPrincipal,
+      activo: a.estado === "Activo",
+    })),
     productos: c.productos.map((p) => ({
       id: p.id,
       label: `${p.codigo} — ${p.nombre}`,
+      esInventario: p.esInventario,
       cuentaIngresoId: p.cuentaIngresoId,
       impuestoId: p.impuestoId,
       centroCostoId: p.centroCostoId,

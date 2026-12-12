@@ -24,6 +24,7 @@ export function codigoSiiPermitidoParaVenta(clase: DocumentoVentaClase, codigoSi
 const lineaSchema = z.object({
   glosa: z.string().trim().max(300).nullish(),
   productoId: uuid.nullish(),
+  almacenId: uuid.nullish(),
   cuentaIngresoId: uuid,
   categoriaContableId: uuid.nullish(),
   centroCostoId: uuid.nullish(),
@@ -32,7 +33,8 @@ const lineaSchema = z.object({
   precioUnitario: z.number().min(0),
   descuentoLineaPct: z.number().min(0).max(100).default(0),
   esExento: z.boolean().default(false),
-  fechaDiferimiento: fechaISO.nullish(),
+  // Una casilla de fecha sin llenar llega como "": es lo mismo que no indicarla.
+  fechaDiferimiento: z.union([fechaISO, z.literal("").transform(() => null)]).nullish(),
 });
 
 /** Guardado completo de un documento en borrador (cabecera + líneas). Totales los recalcula el backend. */

@@ -55,6 +55,7 @@ import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 import { periodoDe } from "./periodos";
 import { sembrarSeriesCompra, siguienteCodigo } from "./series";
+import { resolverAlmacen, validarAlmacenes } from "./almacenes";
 import { aplicarEntradaStock, aplicarReversaEntrada } from "./stock";
 
 const redondear = (x: number, decimales: number) => {
@@ -122,6 +123,7 @@ async function validarMaestrosDocumentoCompra(
     .where(and(eq(terceros.id, input.terceroId), eq(terceros.empresaId, empresaId)));
   if (!proveedor || proveedor.tipo !== "Proveedor") throw new Error("El proveedor no pertenece a esta empresa.");
   if (!proveedor.activo || proveedor.bloqueado) throw new Error("El proveedor está inactivo o bloqueado.");
+  await validarAlmacenes(tx, empresaId, input.lineas.map((l) => l.almacenId));
 
   if (ES_FACTURA_COMPRA.has(docTipo) && !input.folio?.trim()) throw new Error("Indica el folio SII.");
   if (input.fechaVencimiento < input.fechaEmision) {
@@ -788,6 +790,7 @@ async function guardarDocumentoCompraTx(
       glosa: l.glosa ?? null,
       productoId:
         input.modalidad === "Servicio" ? null : (previas[i]?.productoId ?? l.productoId ?? null),
+      almacenId: input.modalidad === "Servicio" ? null : (l.almacenId ?? previas[i]?.almacenId ?? null),
       cuentaImputacionId: previas[i]?.cuentaImputacionId ?? l.cuentaImputacionId,
       categoriaContableId: previas[i]?.categoriaContableId ?? l.categoriaContableId ?? null,
       centroCostoId: previas[i]?.centroCostoId ?? l.centroCostoId ?? null,
@@ -1071,6 +1074,7 @@ export async function traerDesdeDocumento(
         numeroLinea: i++,
         glosa: bl.glosa,
         productoId: bl.productoId,
+        almacenId: bl.almacenId,
         cuentaImputacionId: bl.cuentaImputacionId,
         categoriaContableId: bl.categoriaContableId,
         centroCostoId: bl.centroCostoId,
@@ -2205,7 +2209,7 @@ async function construirAsientoEntradaMercaderia(
   tx: Tx,
   empresaId: string,
   docId: string,
-): Promise<AsientoCompraConstruido & { lineasInventario: { productoId: string; cantidad: number; costoUnitario: number; cuentaId: string; centroCostoId: string | null }[] }> {
+): Promise<AsientoCompraConstruido & { lineasInventario: { lineaId: string; almacenId: string | null; productoId: string; cantidad: number; costoUnitario: number; cuentaId: string; centroCostoId: string | null }[] }> {
   const errores: string[] = [];
   const [doc] = await tx
     .select()
@@ -2252,6 +2256,8 @@ async function construirAsientoEntradaMercaderia(
     : [];
   const productoPorId = new Map(prods.map((p) => [p.id, p]));
   const lineasInventario: {
+    lineaId: string;
+    almacenId: string | null;
     productoId: string;
     cantidad: number;
     costoUnitario: number;
@@ -2274,6 +2280,8 @@ async function construirAsientoEntradaMercaderia(
     const montoNeto = Number(l.montoNeto);
     montosOrigen.push(montoNeto);
     lineasInventario.push({
+      lineaId: l.id,
+      almacenId: l.almacenId,
       productoId: producto.id,
       cantidad,
       costoUnitario: costoUnitarioNetoEntrada(
@@ -2574,7 +2582,10 @@ async function contabilizarDocumentoCompraTx(
       const built = await construirAsientoEntradaMercaderia(tx, empresaId, id);
       if (built.errores.length) throw new Error(built.errores[0]);
       for (const l of built.lineasInventario) {
+        const almacen = await resolverAlmacen(tx, empresaId, l.almacenId);
+        await tx.update(documentosCompraLineas).set({ almacenId: almacen.id }).where(eq(documentosCompraLineas.id, l.lineaId));
         await aplicarEntradaStock(tx, empresaId, l.productoId, {
+          almacenId: almacen.id,
           cantidad: l.cantidad,
           costoUnitario: l.costoUnitario,
           fecha: built.fechaContab,

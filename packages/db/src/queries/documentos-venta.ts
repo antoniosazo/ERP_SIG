@@ -23,6 +23,7 @@ import {
   productos,
   productosGrupos,
   stockMovimientos,
+  almacenes,
   terceros,
   tercerosContactos,
   tercerosGrupos,
@@ -41,7 +42,9 @@ import {
   aplicarReversaSalida,
   aplicarSalidaStock,
   obtenerStock,
+  stockEnAlmacen,
 } from "./stock";
+import { resolverAlmacen, validarAlmacenes } from "./almacenes";
 
 const redondear = (x: number, decimales: number) => {
   const f = 10 ** decimales;
@@ -92,6 +95,7 @@ async function validarMaestrosDocumentoVenta(
     .where(and(eq(terceros.id, input.terceroId), eq(terceros.empresaId, empresaId)));
   if (!cliente || cliente.tipo !== "Cliente") throw new Error("El cliente no pertenece a esta empresa.");
   if (!cliente.activo || cliente.bloqueado) throw new Error("El cliente está inactivo o bloqueado.");
+  await validarAlmacenes(tx, empresaId, input.lineas.map((l) => l.almacenId));
 
   if (!input.folio?.trim()) throw new Error("Indica el folio SII.");
   if (input.fechaVencimiento < input.fechaEmision) {
@@ -602,6 +606,7 @@ async function guardarDocumentoVentaTx(
     numeroLinea: i,
     glosa: l.glosa ?? null,
     productoId: input.modalidad === "Servicio" ? null : (l.productoId ?? null),
+    almacenId: input.modalidad === "Servicio" ? null : (l.almacenId ?? null),
     cuentaIngresoId: l.cuentaIngresoId,
     categoriaContableId: l.categoriaContableId ?? null,
     centroCostoId: l.centroCostoId ?? null,
@@ -907,14 +912,18 @@ async function construirAsientoVenta(
       : [];
     const grupoPorId = new Map(grupos.map((g) => [g.id, g]));
 
-    // Cantidad total por producto de inventario (para validar disponibilidad).
+    const almacenesEmpresa = await tx.select().from(almacenes).where(eq(almacenes.empresaId, empresaId));
+    const almacenDe = (id: string | null) => almacenesEmpresa.find((a) => (id ? a.id === id : a.esPrincipal));
+
+    // Cantidad total por producto y almacén (para validar disponibilidad).
     const cantPorProd = new Map<string, number>();
     for (const l of lineas) {
       const p = l.productoId ? prodPorId.get(l.productoId) : undefined;
       if (!p) continue;
       if (!p.esVenta) errores.push(`El artículo ${p.codigo} no está habilitado para venta.`);
       if (p.esInventario) {
-        cantPorProd.set(l.productoId!, (cantPorProd.get(l.productoId!) ?? 0) + Number(l.cantidad));
+        const clave = `${l.productoId}|${almacenDe(l.almacenId)?.id}`;
+        cantPorProd.set(clave, (cantPorProd.get(clave) ?? 0) + Number(l.cantidad));
       }
     }
 
@@ -939,12 +948,20 @@ async function construirAsientoVenta(
         continue;
       }
       const stock = await obtenerStock(tx, empresaId, l.productoId!);
-      const necesita = cantPorProd.get(l.productoId!) ?? 0;
-      if (!esCredito && necesita > (stock?.cantidad ?? 0) + 0.000001) {
-        errores.push(
-          `No hay stock suficiente de ${p.codigo} (disponible ${stock?.cantidad ?? 0}, se necesitan ${necesita}).`,
-        );
+      const almacen = almacenDe(l.almacenId);
+      if (!almacen || almacen.estado !== "Activo") {
+        errores.push(`El artículo ${p.codigo}: elige un almacén activo.`);
         continue;
+      }
+      if (!esCredito) {
+        const necesita = cantPorProd.get(`${l.productoId}|${almacen.id}`) ?? 0;
+        const disponible = Math.min(stock?.cantidad ?? 0, await stockEnAlmacen(tx, empresaId, l.productoId!, almacen.id));
+        if (necesita > disponible + 0.000001) {
+          errores.push(
+            `No hay stock suficiente de ${p.codigo} en el almacén ${almacen.codigo} (disponible ${disponible}, se necesitan ${necesita}).`,
+          );
+          continue;
+        }
       }
       const costoLinea = redondear(Number(l.cantidad) * (stock?.costoPromedio ?? 0), 4);
       if (costoLinea === 0) continue;
@@ -1239,7 +1256,12 @@ async function contabilizarDocumentoVentaTx(
   const fechaContab = doc.fechaContabilizacion ?? doc.fechaEmision;
   const esCredito = doc.clase === "Nota de Crédito";
   const lineasDoc = await tx
-    .select({ productoId: documentosVentaLineas.productoId, cantidad: documentosVentaLineas.cantidad })
+    .select({
+      id: documentosVentaLineas.id,
+      almacenId: documentosVentaLineas.almacenId,
+      productoId: documentosVentaLineas.productoId,
+      cantidad: documentosVentaLineas.cantidad,
+    })
     .from(documentosVentaLineas)
     .where(eq(documentosVentaLineas.documentoVentaId, id));
   const idsLinea = [...new Set(lineasDoc.map((l) => l.productoId).filter((x): x is string => !!x))];
@@ -1255,9 +1277,12 @@ async function contabilizarDocumentoVentaTx(
     const esInv = new Set(invRows.map((r) => r.id));
     for (const l of lineasDoc) {
       if (!l.productoId || !esInv.has(l.productoId) || Number(l.cantidad) === 0) continue;
+      const almacen = await resolverAlmacen(tx, empresaId, l.almacenId);
+      await tx.update(documentosVentaLineas).set({ almacenId: almacen.id }).where(eq(documentosVentaLineas.id, l.id));
       if (esCredito) {
         const stock = await obtenerStock(tx, empresaId, l.productoId);
         await aplicarEntradaStock(tx, empresaId, l.productoId, {
+          almacenId: almacen.id,
           cantidad: Number(l.cantidad),
           costoUnitario: stock?.costoPromedio ?? 0,
           fecha: fechaContab,
@@ -1267,6 +1292,7 @@ async function contabilizarDocumentoVentaTx(
         });
       } else {
         await aplicarSalidaStock(tx, empresaId, l.productoId, {
+          almacenId: almacen.id,
           cantidad: Number(l.cantidad),
           fecha: fechaContab,
           origenTabla: "documentos_venta",
@@ -1659,6 +1685,7 @@ export async function crearNotaCreditoDesdeFactura(
           numeroLinea: i,
           glosa: l.glosa,
           productoId: l.productoId,
+          almacenId: l.almacenId,
           cuentaIngresoId: l.cuentaIngresoId,
           categoriaContableId: l.categoriaContableId,
           centroCostoId: l.centroCostoId,

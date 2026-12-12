@@ -469,7 +469,7 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       await recibir(b, 30);
       const stock = async (id: string) => (await m.obtenerStock(m.db, empresa, id))!;
       // Se venden 4 de las 10 piezas A antes del reparto.
-      await m.db.transaction((tx) => m.aplicarSalidaStock(tx, empresa, a, { cantidad: 4, fecha: "2026-06-03", origenTabla: "documentos_venta", origenId: "00000000-0000-4000-8000-00000000000a" }));
+      await m.db.transaction(async (tx) => m.aplicarSalidaStock(tx, empresa, a, { almacenId: (await m.resolverAlmacen(tx, empresa, null)).id, cantidad: 4, fecha: "2026-06-03", origenTabla: "documentos_venta", origenId: "00000000-0000-4000-8000-00000000000a" }));
 
       const reparto = { carpetaId: carpeta.id, fecha: "2026-06-04", criterio: "valor" as const, documentoIds: [din.id, din2.id] };
       await assert.rejects(m.crearPrecioEntrega(empresa, { ...reparto, criterio: "peso" }, ctx), /Falta el peso del producto/);

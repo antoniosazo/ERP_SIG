@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
-import { listarKardex, listarProductos } from "@erp/db";
+import Link from "next/link";
+import { listarAlmacenes, listarKardex, listarProductos } from "@erp/db";
 import { TypographyHeading } from "@/components/ui/typography";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -25,15 +26,23 @@ const TIPO_LABEL: Record<string, string> = {
 
 export default async function KardexPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ empresaId: string; productoId: string }>;
+  searchParams: Promise<{ almacen?: string }>;
 }) {
   const { empresaId, productoId } = await params;
   await exigirVerRuta(empresaId, "/inventario/stock/[productoId]");
-  const [productos, movimientos] = await Promise.all([
+  const [{ almacen }, productos, todos, almacenes] = await Promise.all([
+    searchParams,
     listarProductos(empresaId),
     listarKardex(empresaId, productoId),
+    listarAlmacenes(empresaId),
   ]);
+  const varios = almacenes.length > 1;
+  const elegido = almacenes.find((a) => a.id === almacen);
+  const movimientos = elegido ? todos.filter((m) => m.almacenId === elegido.id) : todos;
+  const base = `/panel/${empresaId}/inventario/stock/${productoId}`;
   const producto = productos.find((p) => p.id === productoId);
   if (!producto) notFound();
 
@@ -43,8 +52,17 @@ export default async function KardexPage({
         title={`Kardex — ${producto.codigo} ${producto.nombre}`}
         description="Movimientos de inventario del producto, más recientes primero. El saldo es el estado justo después del movimiento."
       />
+      {varios && (
+        <nav aria-label="Filtrar por almacén" className="mb-4 flex flex-wrap gap-2">
+          {[{ id: "", label: "Todos" }, ...almacenes.map((a) => ({ id: a.id, label: a.codigo }))].map((a) => (
+            <Link key={a.id} href={a.id ? `${base}?almacen=${a.id}` : base}>
+              <Badge variant={(elegido?.id ?? "") === a.id ? "default" : "outline"}>{a.label}</Badge>
+            </Link>
+          ))}
+        </nav>
+      )}
       {movimientos.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Este producto no tiene movimientos.</p>
+        <p className="text-sm text-muted-foreground">No hay movimientos para mostrar.</p>
       ) : (
         <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10">
           <Table>
@@ -53,10 +71,12 @@ export default async function KardexPage({
                 <TableHead className="w-28">Fecha</TableHead>
                 <TableHead>Tipo</TableHead>
                 <TableHead>Glosa</TableHead>
+                {varios && <TableHead>Almacén</TableHead>}
                 <TableHead className="text-right">Cantidad</TableHead>
                 <TableHead className="text-right">Costo unit.</TableHead>
                 <TableHead className="text-right">Costo total</TableHead>
                 <TableHead className="text-right">Saldo cant.</TableHead>
+                {varios && <TableHead className="text-right">Saldo almacén</TableHead>}
                 <TableHead className="text-right">Saldo prom.</TableHead>
               </TableRow>
             </TableHeader>
@@ -70,10 +90,14 @@ export default async function KardexPage({
                     </Badge>
                   </TableCell>
                   <TableCell className="text-muted-foreground">{m.glosa ?? "—"}</TableCell>
+                  {varios && <TableCell className="font-mono">{m.almacenCodigo ?? "—"}</TableCell>}
                   <TableCell className="text-right tabular-nums">{num(m.cantidad, 4)}</TableCell>
                   <TableCell className="text-right tabular-nums">{num(m.costoUnitario, 4)}</TableCell>
                   <TableCell className="text-right tabular-nums">{num(m.costoTotal)}</TableCell>
                   <TableCell className="text-right tabular-nums">{num(m.saldoCantidad, 4)}</TableCell>
+                  {varios && (
+                    <TableCell className="text-right tabular-nums">{m.saldoAlmacen == null ? "—" : num(m.saldoAlmacen, 4)}</TableCell>
+                  )}
                   <TableCell className="text-right tabular-nums">
                     {num(m.saldoCostoPromedio, 4)}
                   </TableCell>

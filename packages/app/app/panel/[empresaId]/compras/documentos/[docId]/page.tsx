@@ -5,6 +5,7 @@ import {
   listarCategorias,
   listarCentrosCosto,
   listarImpuestosDeEmpresa,
+  listarAlmacenes,
   listarMonedasDeEmpresa,
   listarPlanCuentasDeEmpresa,
   listarProductosParaCompra,
@@ -132,8 +133,9 @@ export default async function DocumentoCompraDetallePage({
 
   const cfgParsed = configFormularioDocSchema.safeParse(configRaw ?? {});
   const config = cfgParsed.success ? cfgParsed.data : configFormularioDocSchema.parse({});
+  const almacenes = await listarAlmacenes(empresaId);
   const opciones = opcionesFormularioCompra(
-    { terceros, tiposDoc, cuentas, categorias, centros, impuestos, monedas, productos, facturasReferencia },
+    { terceros, tiposDoc, cuentas, categorias, centros, impuestos, monedas, almacenes, productos, facturasReferencia },
     documento.docTipo,
     { proveedorActualId: documento.terceroId, excluirDocumentoId: docId },
   );
@@ -288,6 +290,7 @@ export default async function DocumentoCompraDetallePage({
               ? lineas.map((l) => ({
                   glosa: l.glosa ?? "",
                   productoId: l.productoId ?? undefined,
+                  almacenId: l.almacenId ?? undefined,
                   cuentaImputacionId: l.cuentaImputacionId,
                   categoriaContableId: l.categoriaContableId ?? undefined,
                   centroCostoId: l.centroCostoId ?? undefined,

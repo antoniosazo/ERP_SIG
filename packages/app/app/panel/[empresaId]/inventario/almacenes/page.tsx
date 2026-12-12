@@ -14,7 +14,7 @@ export default async function AlmacenesPage({ params }: { params: Promise<{ empr
     <>
       <TypographyHeading
         title="Almacenes"
-        description="Lugares donde guardas la mercadería. Las existencias todavía no se separan por almacén."
+        description="Lugares donde guardas la mercadería."
       />
       <AlmacenesManager
         empresaId={empresaId}

@@ -22,6 +22,7 @@ import {
 import { etiquetaEstado, pasoSiguienteVenta, resumenErrores } from "@/lib/documentos-ux";
 import { useCambiosSinGuardar } from "@/components/panel/cambios-sin-guardar";
 import { aplicarConfig, CAMPOS_CABECERA, CAMPOS_LINEA } from "@/lib/documento-venta-campos";
+import { CeldaAlmacen, type AlmacenOpcion } from "@/components/panel/celda-almacen";
 import { VENTA_CLASE_META } from "@/lib/ventas";
 import { FlechaDetalle } from "@/components/panel/flecha-detalle";
 import { MontoInput } from "@/components/panel/monto-input";
@@ -60,6 +61,7 @@ import {
 export type Opcion = { id: string; label: string };
 export type ClienteOpcion = Opcion & { condicionPagoDias?: number };
 export type ProductoOpcion = Opcion & {
+  esInventario: boolean;
   cuentaIngresoId: string | null;
   impuestoId: string | null;
   centroCostoId: string | null;
@@ -108,6 +110,7 @@ export function DocumentoVentaForm({
   contactos,
   vendedores,
   productos,
+  almacenes,
   saldosReferencia,
 }: {
   empresaId: string;
@@ -132,6 +135,7 @@ export function DocumentoVentaForm({
   docsReferencia: Opcion[];
   contactos: Opcion[];
   vendedores: Opcion[];
+  almacenes: AlmacenOpcion[];
   productos: ProductoOpcion[];
   saldosReferencia?: Record<string, number>;
 }) {
@@ -179,8 +183,10 @@ export function DocumentoVentaForm({
   const esServicio = (watch("modalidad") ?? "Artículo") === "Servicio";
   // Como un documento de tipo Servicio de SAP B1: sin artículo del maestro; la descripción
   // va primero y es obligatoria, junto a la cuenta, el impuesto y el importe.
+  const conAlmacen = clase !== "Nota de Débito" && almacenes.length > 1;
   const columnasLinea = useMemo(() => {
-    if (!esServicio) return colsLinea;
+    // La columna Almacén solo aporta donde se mueve stock y la empresa tiene más de uno.
+    if (!esServicio) return conAlmacen ? colsLinea : colsLinea.filter((c) => c.id !== "almacenId");
     const glosa = colsLinea.find((c) => c.id === "glosa") ?? {
       id: "glosa",
       label: "Glosa",
@@ -189,9 +195,9 @@ export function DocumentoVentaForm({
     };
     return [
       { ...glosa, label: "Descripción" },
-      ...colsLinea.filter((c) => c.id !== "productoId" && c.id !== "glosa"),
+      ...colsLinea.filter((c) => c.id !== "productoId" && c.id !== "almacenId" && c.id !== "glosa"),
     ];
-  }, [colsLinea, esServicio]);
+  }, [colsLinea, esServicio, conAlmacen]);
   const descGlobal = watch("descuentoGlobalPct");
 
   const gFactor = 1 - (Number(descGlobal) || 0) / 100;
@@ -528,6 +534,18 @@ export function DocumentoVentaForm({
 
   function renderCeldaLinea(id: string, i: number): ReactNode {
     switch (id) {
+      case "almacenId":
+        if (!productoPorId.get(watch(`lineas.${i}.productoId`) ?? "")?.esInventario) {
+          return <span className="text-muted-foreground">—</span>;
+        }
+        return (
+          <CeldaAlmacen
+            almacenes={almacenes}
+            value={watch(`lineas.${i}.almacenId`)}
+            onValueChange={(v) => setValue(`lineas.${i}.almacenId`, v, { shouldDirty: true })}
+            disabled={readOnly}
+          />
+        );
       case "productoId":
         return (
           <SelectorBuscable

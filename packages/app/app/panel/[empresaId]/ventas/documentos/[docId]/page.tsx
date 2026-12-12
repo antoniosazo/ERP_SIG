@@ -6,6 +6,7 @@ import {
   listarCentrosCosto,
   listarDocumentosVenta,
   listarImpuestosDeEmpresa,
+  listarAlmacenes,
   listarMonedasDeEmpresa,
   listarPlanCuentasDeEmpresa,
   listarProductosParaDocumento,
@@ -138,8 +139,9 @@ export default async function DocumentoVentaDetallePage({
     .filter((t) => t.codigoSii === "61")
     .map((t) => ({ id: t.id, label: `${t.codigoSii} — ${t.nombre}` }));
   const saldoFactura = esFactura ? (saldos[docId] ?? Number(documento.montoTotal)) : 0;
+  const almacenes = await listarAlmacenes(empresaId);
   const opciones = opcionesFormularioVenta(
-    { terceros, tiposDoc, cuentas, categorias, centros, impuestos, monedas, productos, vendedores, facturas },
+    { terceros, tiposDoc, cuentas, categorias, centros, impuestos, monedas, almacenes, productos, vendedores, facturas },
     documento.clase,
     { clienteActualId: documento.terceroId, excluirDocumentoId: docId },
   );
@@ -217,6 +219,7 @@ export default async function DocumentoVentaDetallePage({
               ? lineas.map((l) => ({
                   glosa: l.glosa ?? "",
                   productoId: l.productoId ?? undefined,
+                  almacenId: l.almacenId ?? undefined,
                   cuentaIngresoId: l.cuentaIngresoId,
                   categoriaContableId: l.categoriaContableId ?? undefined,
                   centroCostoId: l.centroCostoId ?? undefined,

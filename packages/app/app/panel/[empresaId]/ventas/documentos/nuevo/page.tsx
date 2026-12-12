@@ -4,6 +4,7 @@ import {
   listarCentrosCosto,
   listarDocumentosVenta,
   listarImpuestosDeEmpresa,
+  listarAlmacenes,
   listarMonedasDeEmpresa,
   listarPlanCuentasDeEmpresa,
   listarProductosParaDocumento,
@@ -57,7 +58,8 @@ export default async function NuevoDocumentoVentaPage({
       obtenerEmpresa(empresaId),
     ]);
 
-  const opciones = opcionesFormularioVenta({ terceros, tiposDoc, cuentas, categorias, centros, impuestos, monedas, productos, vendedores, facturas }, clase);
+  const almacenes = await listarAlmacenes(empresaId);
+  const opciones = opcionesFormularioVenta({ terceros, tiposDoc, cuentas, categorias, centros, impuestos, monedas, almacenes, productos, vendedores, facturas }, clase);
   const cfg = configFormularioDocSchema.safeParse(configRaw ?? {});
   const config = cfg.success ? cfg.data : configFormularioDocSchema.parse({});
   const hoy = new Date().toISOString().slice(0, 10);

@@ -1,6 +1,7 @@
 import { date, index, numeric, pgTable, text, uuid } from "drizzle-orm/pg-core";
 import { idColumn, montoColumn, timestampsColumns } from "./columns.helpers";
 import { stockMovimientoTipoEnum } from "./enums";
+import { almacenes } from "./almacenes";
 import { asientosContables } from "./asientos-contables";
 import { empresas } from "./empresas";
 import { productos } from "./productos";
@@ -20,6 +21,8 @@ export const stockMovimientos = pgTable(
     productoId: uuid("producto_id")
       .notNull()
       .references(() => productos.id, { onDelete: "restrict" }),
+    // Los ajustes de valor no tienen almacén. Si falta en otro movimiento, un trigger pone el principal.
+    almacenId: uuid("almacen_id").references(() => almacenes.id),
     fecha: date("fecha").notNull(),
     tipo: stockMovimientoTipoEnum("tipo").notNull(),
     cantidad: numeric("cantidad", { precision: 19, scale: 6 }).notNull(),
@@ -33,5 +36,8 @@ export const stockMovimientos = pgTable(
     glosa: text("glosa"),
     ...timestampsColumns,
   },
-  (t) => [index("stock_movimientos_empresa_producto_fecha_idx").on(t.empresaId, t.productoId, t.fecha)],
+  (t) => [
+    index("stock_movimientos_empresa_producto_fecha_idx").on(t.empresaId, t.productoId, t.fecha),
+    index("stock_movimientos_empresa_almacen_idx").on(t.empresaId, t.almacenId, t.productoId),
+  ],
 );
