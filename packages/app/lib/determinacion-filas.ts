@@ -11,6 +11,7 @@ export const FILAS_DETERMINACION: { contexto: DeterminacionContexto; rol: Determ
   { contexto: "compra", rol: "gasto", label: "Gasto de compra por defecto", ayuda: "Cuenta de imputación por defecto para líneas de compra." },
   { contexto: "compra", rol: "inventario", label: "Existencias (general)", ayuda: "Cuenta de existencias: cargo en la Entrada de Mercadería y haber del costo de venta." },
   { contexto: "compra", rol: "gr_ir", label: "Cuenta puente GR-IR", ayuda: "Transitorio de pasivo entre la recepción y la factura de compra." },
+  { contexto: "compra", rol: "costos_importacion", label: "Costos de importación por distribuir", ayuda: "Activo donde se juntan derechos, flete, seguro y gastos de cada importación hasta repartirlos en el inventario." },
   { contexto: "compra", rol: "anticipo_proveedor", label: "Anticipos a proveedores", ayuda: "Activo donde queda lo anticipado hasta que llega la factura. Sin esta cuenta no se puede pedir un anticipo." },
   { contexto: "compra", rol: "diferencia_cambio", label: "Diferencia de cambio", ayuda: "Ganancia o pérdida al facturar o pagar en moneda extranjera a una tasa distinta." },
   { contexto: "impuesto", rol: "iva_debito", label: "IVA débito fiscal", ayuda: "Fallback cuando el impuesto de venta no tiene cuenta asignada." },

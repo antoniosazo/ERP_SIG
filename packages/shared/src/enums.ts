@@ -217,6 +217,8 @@ export const DOCUMENTO_VENTA_CLASE = ["Factura", "Nota de Crédito", "Nota de D�
 // documentos_venta.estado
 export const DOCUMENTO_VENTA_ESTADO = ["borrador", "contabilizado", "anulado"] as const;
 
+export const CARPETA_IMPORTACION_ESTADO = ["abierta", "cerrada"] as const;
+
 // documentos_compra.doc_tipo — flujo documental de compras (SAP: OPOR/OPDN/OPCH).
 // `entrada_mercaderia` se define ya pero su flujo se implementa en la Fase B.
 // documentos_compra/venta.modalidad — como el tipo "Artículo / Servicio" de SAP Business One:
@@ -232,6 +234,8 @@ export const DOCUMENTO_COMPRA_TIPO = [
   "nota_debito",
   /** Factura de anticipo a un proveedor: no mueve inventario; se descuenta en la factura final. */
   "anticipo",
+  /** Declaración de ingreso (DIN, documento 914): derechos e IVA de importación. */
+  "din",
 ] as const;
 
 // documentos_compra.estado — `pedido` usa borrador→abierto→cerrado/anulado (no contabiliza);
@@ -291,6 +295,8 @@ export const DETERMINACION_ROL = [
   "gasto_depreciacion",
   /** Activo donde queda lo anticipado a proveedores hasta aplicarlo en una factura. */
   "anticipo_proveedor",
+  /** Activo donde se acumulan derechos, flete y otros gastos de importación hasta repartirlos. */
+  "costos_importacion",
   "cuenta_compensacion_capitalizacion",
   // Fallback general para bajas de Activo Fijo (Fase 2) — mismo patrón de dos niveles.
   "utilidad_baja",

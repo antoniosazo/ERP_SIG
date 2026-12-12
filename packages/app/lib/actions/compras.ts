@@ -47,7 +47,7 @@ function mensajeError(error: unknown): string {
 }
 
 function rev(empresaId: string, docId?: string) {
-  for (const slug of ["pedidos", "anticipos", "entradas", "facturas", "notas-credito", "notas-debito", "gr-ir"]) {
+  for (const slug of ["pedidos", "anticipos", "din", "importaciones", "entradas", "facturas", "notas-credito", "notas-debito", "gr-ir"]) {
     revalidatePath(`/panel/${empresaId}/compras/${slug}`);
   }
   if (docId) revalidatePath(`/panel/${empresaId}/compras/documentos/${docId}`);

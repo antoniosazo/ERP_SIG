@@ -61,6 +61,8 @@ export const AYUDAS_ERROR: readonly AyudaError[] = [
   ),
   cuenta("gr-ir", /cuenta puente GR-IR/, "En «Cuenta puente GR-IR», elige la cuenta transitoria de pasivo."),
   cuenta("diferencia-cambio", /cuenta de diferencia de cambio/, "En «Diferencia de cambio», elige la cuenta de resultado."),
+  cuenta("costos-importacion", /costos de importación por distribuir/, "En «Costos de importación por distribuir», elige una cuenta de activo."),
+  cuenta("iva-importacion", /Falta la cuenta de IVA crédito fiscal/, "En «IVA crédito fiscal», elige la cuenta."),
   cuenta("anticipo-proveedor", /cuenta de anticipos a proveedores/, "En «Anticipos a proveedores», elige una cuenta de activo."),
   cuenta("existencias", /cuenta de Existencias/, "En «Existencias (general)», elige la cuenta de inventario."),
   cuenta("costo-venta", /cuenta de Costo de venta/, "En «Costo de venta (general)», elige la cuenta de costo."),

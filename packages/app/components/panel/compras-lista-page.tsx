@@ -11,6 +11,7 @@ import {
   type DocumentoCompraTipo,
 } from "@erp/shared";
 import { notFound } from "next/navigation";
+import { DinDialog } from "@/components/panel/din-dialog";
 import { DocumentosCompraLista } from "@/components/panel/documentos-compra-lista";
 import { COMPRA_TIPO_META } from "@/lib/compras";
 import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
@@ -78,7 +79,9 @@ export async function ComprasListaPage({
       <TypographyHeading
         title={meta.titulo}
         description={
-          docTipo === "anticipo"
+          docTipo === "din"
+            ? "Derechos e IVA de importación. Se registran con «Registrar DIN», aquí o desde la carpeta de importación."
+            : docTipo === "anticipo"
             ? "Se piden desde una orden de compra abierta, con «Pedir anticipo». Lo que pagues queda disponible para descontarlo en la factura."
             : docTipo === "factura"
             ? "Las facturas se guardan y contabilizan en una sola operación. Si una quedó en borrador, puedes completarla, reintentarla o descartarla."
@@ -87,6 +90,17 @@ export async function ComprasListaPage({
               : "La orden de compra formaliza el pedido al proveedor (no es un documento tributario). Controla el saldo pendiente por línea y puede convertirse en recepción o factura."
         }
       />
+      {docTipo === "din" && puedeEditar && (
+        <div className="flex justify-end">
+          <DinDialog
+            empresaId={empresaId}
+            hoy={new Date().toISOString().slice(0, 10)}
+            proveedores={terceros
+              .filter((t) => t.tipoTercero === "Proveedor" && t.activo && !t.bloqueado)
+              .map((t) => ({ id: t.id, label: `${t.razonSocial} (${t.rut})` }))}
+          />
+        </div>
+      )}
       <DocumentosCompraLista
         key={[consulta.estado, consulta.q, consulta.desde, consulta.hasta, consulta.terceroId, resultado.pagina].join("|")}
         empresaId={empresaId}

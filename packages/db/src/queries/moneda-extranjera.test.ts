@@ -22,7 +22,7 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
   let proveedor: string;
   let producto: string;
   let metodoBanco: string;
-  const cta = {} as Record<"existencias" | "grir" | "proveedores" | "precio" | "cambio" | "banco" | "gasto" | "anticipo", string>;
+  const cta = {} as Record<"existencias" | "grir" | "proveedores" | "precio" | "cambio" | "banco" | "gasto" | "anticipo" | "costos" | "iva", string>;
   const tipoDoc = {} as Record<string, string>;
 
   before(async () => {
@@ -57,6 +57,9 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       cta.banco = await nueva("T.6", activo);
       cta.gasto = await nueva("T.7", { clase: "Costos y Gastos", tipoCuenta: "Otra" } as never);
       cta.anticipo = await nueva("T.8", activo);
+      cta.costos = await nueva("T.9", activo);
+      cta.iva = await nueva("T.10", activo);
+      await m.db.update(m.impuestos).set({ cuentaContableId: cta.iva }).where(and(eq(m.impuestos.empresaId, empresa), eq(m.impuestos.tipo, "IVA Crédito")));
       await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "anticipo_proveedor", cuentaId: cta.anticipo });
       await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "gr_ir", cuentaId: cta.grir });
       await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "diferencia_cambio", cuentaId: cta.cambio });
@@ -378,6 +381,60 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
         m.registrarPago(empresa, { tipo: "Efectuado", terceroId: proveedor, fechaPago: "2026-04-01", fechaContabilizacion: "2026-04-01", tipoCambio: 950, medios: [{ metodoPagoId: metodoBanco, monto: 15 }], aplicaciones: [{ documentoId: factura.id, monto: 10 }] }, ctx),
         /anticipos en moneda extranjera/,
       );
+    });
+  });
+
+  test("carpeta de importación y DIN: costos, IVA crédito, pago y resumen", async () => {
+    await m.conFirma(firma, async () => {
+      const carpeta = await m.crearCarpetaImportacion(empresa, { descripcion: "Embarque 1", fechaApertura: "2026-05-02" }, ctx);
+      assert.equal(carpeta.codigo, "IMP-2026-001");
+      assert.equal(m.TIPOS_DTE_BANDEJA.has(914), false, "la DIN no entra por la bandeja del SII");
+      const agente = (await m.crearTercero(empresa, { rut: "77111111-6", razonSocial: "Agente de Aduana", tipoTercero: "Proveedor" })).id;
+      await m.db.update(m.terceros).set({ cuentaContableAsociadaId: cta.proveedores }).where(eq(m.terceros.id, agente));
+      const din = { carpetaId: carpeta.id, terceroId: agente, folio: "3010-1", fecha: "2026-05-02", cif: 10000, derecho: 600, iva: 2014 };
+
+      await assert.rejects(m.crearDin(empresa, din, ctx), /costos de importación/);
+      await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "costos_importacion", cuentaId: cta.costos });
+      await assert.rejects(m.crearDin(empresa, { ...din, carpetaId: "00000000-0000-4000-8000-0000000000ff" }, ctx), /no existe/);
+      await assert.rejects(m.crearDin(empresa, { ...din, derecho: 0, iva: 0 }, ctx), /Indica el IVA/);
+
+      const { resultado: doc, cambio } = await delta(() => m.crearDin(empresa, din, ctx));
+      assert.deepEqual(cambio, { costos: 600, iva: 2014, proveedores: -2614 });
+      assert.equal(Number(doc.montoTotal), 2614);
+      await assert.rejects(m.crearDin(empresa, din, ctx), /ya está registrada/);
+
+      const pago = await m.registrarPago(empresa, { tipo: "Efectuado", terceroId: agente, fechaPago: "2026-05-03", fechaContabilizacion: "2026-05-03", medios: [{ metodoPagoId: metodoBanco, monto: 2614 }], aplicaciones: [{ documentoId: doc.id, monto: 2614 }] }, ctx);
+      await assert.rejects(m.anularDocumentoCompra(doc.id, empresa, "error", "2026-05-04", ctx), /pagos aplicados/);
+      await m.anularPago(pago.pago.id, empresa, "error", ctx);
+      await m.anularDocumentoCompra(doc.id, empresa, "error", "2026-05-04", ctx);
+      const otra = await m.crearDin(empresa, { ...din, derecho: 650 }, ctx);
+      assert.equal(otra.folio, "3010-1");
+
+      // La orden puesta en la carpeta la heredan el anticipo, la entrada y la factura.
+      const orden = await m.crearDocumentoCompra(empresa, { docTipo: "pedido", terceroId: proveedor } as never, ctx);
+      await guardar(orden.id, "pedido", { fecha: "2026-05-05", tc: 900, precio: 10, cantidad: 10 });
+      await m.asignarCarpetaDocumento(empresa, orden.id, carpeta.id, ctx);
+      const anticipo = await m.crearAnticipoCompra(empresa, { pedidoId: orden.id, monto: 10, fecha: "2026-05-05", tipoCambio: 900 }, ctx);
+      const entrada = await m.traerDesdeDocumento(empresa, { documentoBaseId: orden.id, docTipoDestino: "entrada_mercaderia", lineas: [{ lineaBaseId: (await lineasDe(orden.id))[0]!.id, cantidad: 10 }] }, ctx);
+      await guardar(entrada.id, "entrada_mercaderia", { fecha: "2026-05-06", tc: 900, precio: 10, cantidad: 10, tipo: "EXT" });
+      assert.equal(anticipo.carpetaId, carpeta.id);
+      assert.equal(entrada.carpetaId, carpeta.id);
+
+      const vista = (await m.obtenerCarpetaImportacion(empresa, carpeta.id))!;
+      assert.equal(vista.resumen.mercaderia, 90000);
+      assert.equal(vista.resumen.costos, 650);
+      assert.equal(vista.resumen.ivaImportacion, 2014);
+      assert.equal(vista.resumen.total, 90650);
+
+      // Sacar y volver a poner la orden arrastra lo que quedó suelto.
+      for (const d of vista.documentos.filter((d) => d.docTipo !== "din" && d.estado !== "anulado")) {
+        await m.asignarCarpetaDocumento(empresa, d.id, null, ctx);
+      }
+      assert.equal(await m.asignarCarpetaDocumento(empresa, entrada.id, carpeta.id, ctx), 3);
+
+      await m.cambiarEstadoCarpeta(empresa, carpeta.id, "cerrada", ctx);
+      await assert.rejects(m.asignarCarpetaDocumento(empresa, orden.id, null, ctx), /cerrada/);
+      await assert.rejects(m.crearDin(empresa, { ...din, folio: "3010-2" }, ctx), /cerrada/);
     });
   });
 });

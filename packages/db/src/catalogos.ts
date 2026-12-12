@@ -177,6 +177,7 @@ const TIPOS_DOCUMENTO_SEED = [
   { codigoSii: "EXT", nombre: "Factura de proveedor extranjero", tipoOperacion: "Compra" as const, afectoIva: false, documentoRelacionable: true },
   { codigoSii: "EXT-NC", nombre: "Nota de crédito de proveedor extranjero", tipoOperacion: "Compra" as const, afectoIva: false, documentoRelacionable: true },
   { codigoSii: "EXT-ND", nombre: "Nota de débito de proveedor extranjero", tipoOperacion: "Compra" as const, afectoIva: false, documentoRelacionable: true },
+  { codigoSii: "914", nombre: "Declaración de ingreso (DIN)", tipoOperacion: "Compra" as const, afectoIva: true, documentoRelacionable: true },
   { codigoSii: "ANT", nombre: "Factura de anticipo a proveedor", tipoOperacion: "Compra" as const, afectoIva: false, documentoRelacionable: true },
 ];
 

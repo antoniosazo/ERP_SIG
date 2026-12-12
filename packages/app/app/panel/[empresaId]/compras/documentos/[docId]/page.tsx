@@ -22,6 +22,8 @@ import {
   anticiposDeFactura,
   anticiposDePedido,
   facturasDeAnticipo,
+  listarCarpetasImportacion,
+  obtenerDatosDin,
 } from "@erp/db";
 import {
   CODIGOS_SII_COMPRA_POR_TIPO,
@@ -33,6 +35,8 @@ import { opcionesFormularioCompra } from "@/lib/compras-catalogos";
 import { cadenaDeDocumentos } from "@/lib/mapa-cadena";
 import { CadenaDocumentos } from "@/components/panel/cadena-documentos";
 import { CLAVE_FORM_DOC_COMPRA } from "@/lib/documento-compra-campos";
+import { CarpetaDeDocumento } from "@/components/panel/carpetas-importacion";
+import { DinDetalle } from "@/components/panel/din-detalle";
 import { DocumentoCompraForm } from "@/components/panel/documento-compra-form";
 import { DocumentoCompraToolbar } from "@/components/panel/documento-compra-toolbar";
 import { VolverBoton } from "@/components/panel/volver-boton";
@@ -97,6 +101,10 @@ export default async function DocumentoCompraDetallePage({
     documento.docTipo === "pedido" ? anticiposDePedido(empresaId, docId) : Promise.resolve([]),
     documento.docTipo === "anticipo" ? facturasDeAnticipo(empresaId, docId) : Promise.resolve([]),
   ]);
+  const [carpetas, datosDin] = await Promise.all([
+    listarCarpetasImportacion(empresaId),
+    documento.docTipo === "din" ? obtenerDatosDin(empresaId, docId) : Promise.resolve(null),
+  ]);
   const [empresa, productosDoc] = await Promise.all([
     obtenerEmpresa(empresaId),
     productosPorIds(
@@ -106,7 +114,7 @@ export default async function DocumentoCompraDetallePage({
   ]);
   const proveedor = terceros.find((t) => t.id === documento.terceroId);
   const tipoDoc = tiposDoc.find((t) => t.id === documento.tipoDocumentoId);
-  const pagable = documento.docTipo === "factura" || documento.docTipo === "nota_debito" || documento.docTipo === "anticipo";
+  const pagable = documento.docTipo === "factura" || documento.docTipo === "nota_debito" || documento.docTipo === "anticipo" || documento.docTipo === "din";
   const saldoDoc =
     documento.estado === "contabilizado" && pagable
       ? (await saldosDocumentos(db, empresaId, "compra", [docId])).get(docId)
@@ -151,12 +159,31 @@ export default async function DocumentoCompraDetallePage({
           {documento.pedidoAnticipoId && <EnlaceDetalle href={`/panel/${empresaId}/compras/documentos/${documento.pedidoAnticipoId}`}>Ver orden de compra</EnlaceDetalle>}
         </div>
       )}
+      {carpetas.length > 0 && (
+        <>
+          {documento.carpetaId && (
+            <div className="my-3"><EnlaceDetalle href={`/panel/${empresaId}/compras/importaciones/${documento.carpetaId}`}>Ver carpeta de importación</EnlaceDetalle></div>
+          )}
+          {acceso.permisos.has("compras.documentos.editar") && (
+            <CarpetaDeDocumento
+              empresaId={empresaId}
+              documentoId={docId}
+              carpetaId={documento.carpetaId}
+              carpetas={carpetas
+                .filter((c) => c.estado === "abierta" || c.id === documento.carpetaId)
+                .map((c) => ({ id: c.id, label: `${c.codigo} · ${c.descripcion}` }))}
+            />
+          )}
+        </>
+      )}
       {cadena && <div className="my-3"><CadenaDocumentos etapas={cadena} /></div>}
       <TypographyHeading
-        title={`${documento.numeroInterno ?? ""} ${documento.docTipo === "pedido" ? "orden de compra" : documento.docTipo === "anticipo" ? "anticipo a proveedor" : documento.docTipo}`.trim()}
+        title={`${documento.numeroInterno ?? ""} ${documento.docTipo === "pedido" ? "orden de compra" : documento.docTipo === "anticipo" ? "anticipo a proveedor" : documento.docTipo === "din" ? "declaración de ingreso" : documento.docTipo}`.trim()}
         description={
           documento.docTipo === "factura"
             ? "Factura contabilizada automáticamente. Una vez contabilizada solo se editan la fecha de vencimiento y la de contabilización."
+            : documento.docTipo === "din"
+              ? "Declaración de ingreso: derechos e IVA de importación. No se edita: si está mal, se anula."
             : documento.docTipo === "anticipo"
               ? "Factura de anticipo pedida desde una orden de compra. No lleva IVA y no se edita: si está mal, se anula."
             : documento.docTipo === "pedido"
@@ -197,7 +224,27 @@ export default async function DocumentoCompraDetallePage({
             esInventario: productos.find((p) => p.id === l.productoId)?.esInventario ?? false,
           }))}
       />
-      <DocumentoCompraForm
+      {documento.docTipo === "din" ? (
+        <DinDetalle
+          empresaId={empresaId}
+          docId={docId}
+          puedeAnular={puedeAnular}
+          hoy={hoy}
+          datos={{
+            numeroInterno: documento.numeroInterno,
+            folio: documento.folio,
+            fecha: documento.fechaEmision,
+            proveedor: proveedor?.razonSocial ?? "—",
+            estado: documento.estado,
+            cifUsd: datosDin?.cifUsd == null ? null : Number(datosDin.cifUsd),
+            cif: Number(datosDin?.cif ?? 0),
+            derecho: Number(datosDin?.derecho ?? 0),
+            otros: Number(datosDin?.otros ?? 0),
+            iva: Number(documento.montoImpuesto),
+            total: Number(documento.montoTotal),
+          }}
+        />
+      ) : <DocumentoCompraForm
         empresaId={empresaId}
         docId={docId}
         docTipo={documento.docTipo}
@@ -267,7 +314,7 @@ export default async function DocumentoCompraDetallePage({
                   },
                 ],
         }}
-      />
+      />}
 
       {anticiposFactura.length > 0 && documento.estado === "contabilizado" && (
         <TablaAnticipos

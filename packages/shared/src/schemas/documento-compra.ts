@@ -25,6 +25,7 @@ export const CODIGOS_SII_COMPRA_POR_TIPO: Partial<Record<DocumentoCompraTipo, re
   nota_debito: ["56", "EXT-ND"],
   // ANT: documento interno de anticipo (factura proforma); no es DTE.
   anticipo: ["ANT"],
+  din: ["914"],
 };
 
 export function codigoSiiPermitidoParaCompra(tipo: DocumentoCompraTipo, codigoSii: string) {
@@ -165,3 +166,31 @@ export const traerDesdeDocumentoSchema = z.object({
   });
 });
 export type TraerDesdeDocumentoInput = z.infer<typeof traerDesdeDocumentoSchema>;
+
+/** Declaración de ingreso. Todos los montos son los de la declaración, en la moneda funcional. */
+export const crearDinSchema = z
+  .object({
+    carpetaId: uuid.nullish(),
+    /** A quién se le paga: agente de aduana o Tesorería. */
+    terceroId: uuid,
+    folio: z.string().trim().min(1, "Indica el número de la declaración").max(40),
+    fecha: fechaISO,
+    fechaVencimiento: fechaISO.nullish(),
+    /** Informativos: valor aduanero de la declaración. */
+    cifUsd: z.number().min(0).nullish(),
+    cif: z.number().min(0).default(0),
+    derecho: z.number().min(0).default(0),
+    otros: z.number().min(0).default(0),
+    iva: z.number().min(0).default(0),
+    glosa: z.string().trim().max(500).nullish(),
+  })
+  .refine((v) => v.derecho + v.otros + v.iva > 0, { path: ["iva"], message: "Indica el IVA, el derecho u otros cargos de la declaración" });
+export type CrearDinInput = z.input<typeof crearDinSchema>;
+
+export const carpetaImportacionSchema = z.object({
+  descripcion: z.string().trim().min(1, "Describe el embarque").max(200),
+  /** Conocimiento de embarque, guía aérea u otra referencia. */
+  referencia: z.string().trim().max(80).nullish(),
+  fechaApertura: fechaISO,
+});
+export type CarpetaImportacionInput = z.infer<typeof carpetaImportacionSchema>;

@@ -26,6 +26,7 @@ import {
   CARTOLA_MOVIMIENTO_ESTADO,
   DIRECCION_TIPO,
   DOCUMENTO_COMPRA_ESTADO,
+  CARPETA_IMPORTACION_ESTADO,
   DOCUMENTO_COMPRA_TIPO,
   CHEQUE_ESTADO,
   CHEQUE_TIPO,
@@ -100,6 +101,8 @@ export const documentoVentaClaseEnum = pgEnum("documento_venta_clase", [...DOCUM
 export const documentoVentaEstadoEnum = pgEnum("documento_venta_estado", [
   ...DOCUMENTO_VENTA_ESTADO,
 ]);
+export const carpetaImportacionEstadoEnum = pgEnum("carpeta_importacion_estado", [...CARPETA_IMPORTACION_ESTADO]);
+
 export const documentoCompraTipoEnum = pgEnum("documento_compra_tipo", [
   ...DOCUMENTO_COMPRA_TIPO,
 ]);

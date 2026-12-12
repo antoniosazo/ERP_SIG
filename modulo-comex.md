@@ -1,6 +1,6 @@
 # Módulo de Comercio Exterior (importaciones) — Análisis
 
-**Estado:** propuesta. Nada de esto está implementado.
+**Estado:** etapas 1, 2 y 3 publicadas; etapa 4 pendiente. Las secciones 1 a 5 son el análisis original.
 **Fecha de la revisión:** 12 de diciembre de 2026.
 **Referencia:** SAP Business One (factura de anticipo de acreedores y «precios de entrega»).
 **Alcance:** importaciones, dentro del módulo de Compras. No incluye exportaciones.
@@ -152,3 +152,25 @@ Publicada en producción (migración `0006_short_meteorite`).
 
 **No incluye:** anticipos de clientes; anticipos sin orden de compra.
 
+## Estado de la etapa 3 (carpeta y DIN)
+
+Publicada en producción (migración `0007_huge_nextwave`).
+
+**Cómo funciona:** Compras → Importaciones → «Nueva carpeta» → se agregan la orden y los demás documentos (los enlazados entran solos) → «Registrar DIN» → la carpeta muestra mercadería, costos por distribuir, costo puesto en bodega e IVA de importación.
+
+| Registro de la DIN | Debe | Haber |
+| --- | --- | --- |
+| Derecho y otros cargos | Costos de importación por distribuir | |
+| IVA de importación | IVA crédito fiscal | |
+| Total | | Cuenta por pagar de quien se le paga |
+
+**Criterios usados (por confirmar con el contador):**
+
+- La DIN se registra en pesos, con los montos de la declaración. El CIF es informativo.
+- Se paga al proveedor que se elija (agente de aduana o Tesorería).
+- El IVA de importación se toma como crédito recuperable completo y a la fecha de la declaración.
+- El costo puesto en bodega de la carpeta suma las entradas de mercadería y lo cargado a la cuenta de costos.
+
+**Configuración por empresa:** regla «Costos de importación por distribuir» en Determinación de cuentas (cuenta de activo).
+
+**No incluye:** el reparto de los costos en el inventario (etapa 4). Hasta entonces quedan en la cuenta de costos y solo se sacan con un asiento manual. Tampoco hay libro de compras ni F29 en el sistema, así que la DIN no aparece en ningún informe de IVA. Las notas de crédito y débito creadas a mano no heredan la carpeta de su factura: se agregan desde la carpeta.

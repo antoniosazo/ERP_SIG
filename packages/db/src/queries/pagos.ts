@@ -50,9 +50,9 @@ async function validarPeriodo(empresaId: string, tipo: "Recibido" | "Efectuado",
 }
 
 const TIPO_DOC_PAGABLE_VENTA = new Set(["Factura", "Nota de Débito"]);
-const TIPO_DOC_PAGABLE_COMPRA = new Set(["factura", "nota_debito", "anticipo"]);
+const TIPO_DOC_PAGABLE_COMPRA = new Set(["factura", "nota_debito", "anticipo", "din"]);
 
-const NOMBRE_DOC_COMPRA: Record<string, string> = { factura: "Factura", nota_debito: "Nota de Débito", anticipo: "Anticipo" };
+const NOMBRE_DOC_COMPRA: Record<string, string> = { factura: "Factura", nota_debito: "Nota de Débito", anticipo: "Anticipo", din: "DIN" };
 
 // ── Documentos abiertos de un tercero ───────────────────────────────────────
 

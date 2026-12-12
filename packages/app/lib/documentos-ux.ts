@@ -19,6 +19,7 @@ export function pasoSiguienteCompra(docTipo: string, estado: string, esNuevo: bo
   }
   if (docTipo === "pedido" && estado === "abierto") return "Orden vigente. Cuando llegue la mercadería o la factura, usa «Continuar con…».";
   if (docTipo === "entrada_mercaderia" && estado === "contabilizado") return "Entrada contabilizada. Cuando llegue la factura, usa «Traer a factura».";
+  if (docTipo === "din" && estado === "contabilizado") return "Declaración contabilizada. Registra el pago desde «Registrar pago».";
   if (docTipo === "anticipo" && estado === "contabilizado") return "Anticipo contabilizado. Págalo con «Registrar pago»: lo pagado se descuenta después en la factura.";
   if (docTipo === "factura" && estado === "contabilizado") return "Factura contabilizada. Registra el pago desde «Registrar pago».";
   return null;

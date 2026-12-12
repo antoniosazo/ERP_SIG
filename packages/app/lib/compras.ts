@@ -30,6 +30,7 @@ export const COMPRA_TIPO_META: Record<
     singular: "nota de débito",
     contabiliza: true,
   },
+  din: { slug: "din", titulo: "Declaraciones de ingreso (DIN)", singular: "declaración de ingreso", contabiliza: true },
   anticipo: {
     slug: "anticipos",
     titulo: "Anticipos a proveedores",

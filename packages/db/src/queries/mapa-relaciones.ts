@@ -414,6 +414,7 @@ const TIPO_COMPRA: Record<string, string> = {
   entrada_mercaderia: "Entrada de mercadería",
   factura: "Factura de compra",
   anticipo: "Anticipo a proveedor",
+  din: "Declaración de ingreso",
   nota_credito: "Nota de crédito (compra)",
   nota_debito: "Nota de débito (compra)",
 };

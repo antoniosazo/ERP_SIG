@@ -4,6 +4,8 @@ import {
   destinoDesdeDocumentoPermitido,
   montoGrIrParaCantidad,
   type CrearAnticipoCompraInput,
+  type CrearDinInput,
+  crearDinSchema,
   type CrearDocumentoCompraInput,
   type DocumentoCompraTipo,
   type GuardarDocumentoCompraInput,
@@ -15,6 +17,8 @@ import type { Tx } from "../client";
 import {
   asientosContables,
   asientosLineas,
+  carpetasImportacion,
+  compraDin,
   categoriasContables,
   centrosCosto,
   compraAnticiposAplicaciones,
@@ -45,6 +49,7 @@ import {
   type ContextoMoneda,
   type FilaConMoneda,
 } from "./moneda-extranjera";
+import { exigirCarpetaAbierta } from "./importaciones";
 import { saldosDocumentos, tienePagosAplicados } from "./pagos-saldos";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
@@ -585,6 +590,7 @@ async function crearDocumentoCompraTx(
   ctx?: AuditoriaCtx,
 ) {
   if (input.docTipo === "anticipo") throw new Error("Los anticipos se crean desde la orden de compra.");
+  if (input.docTipo === "din") throw new Error("La declaración de ingreso se registra desde Compras → Importaciones.");
   await validarTipoDocumentoCompra(tx, input.tipoDocumentoId, input.docTipo);
   const [tercero] = await tx
     .select({
@@ -1050,6 +1056,7 @@ export async function traerDesdeDocumento(
         descuentoGlobalPct: base.descuentoGlobalPct,
         condicionPagoDias: base.condicionPagoDias,
         documentoBaseId: base.id,
+        carpetaId: base.carpetaId,
         usuarioCreacionId: ctx?.usuarioId ?? null,
       })
       .returning();
@@ -1879,6 +1886,7 @@ export async function crearAnticipoCompra(empresaId: string, input: CrearAnticip
         montoExento: monto,
         montoTotal: monto,
         pedidoAnticipoId: pedido.id,
+        carpetaId: pedido.carpetaId,
         usuarioCreacionId: ctx.usuarioId,
       })
       .returning();
@@ -1929,6 +1937,177 @@ export async function crearAnticipoCompra(empresaId: string, input: CrearAnticip
       doc,
       fechaContab: input.fecha,
       glosaCabecera: moneda.extranjera ? glosaConMoneda(glosa, moneda, input.monto, tc) : glosa,
+      filas,
+    }, ctx);
+    const [final] = await tx
+      .update(documentosCompra)
+      .set({ estado: "contabilizado", asientoId: asiento.id, usuarioContabilizacionId: ctx.usuarioId, updatedAt: new Date() })
+      .where(eq(documentosCompra.id, doc.id))
+      .returning();
+    await registrarAuditoria(tx, {
+      empresaId,
+      ctx,
+      tabla: "documentos_compra",
+      registroId: doc.id,
+      etiqueta: etiquetaDoc(final!),
+      accion: "crear",
+      despues: { ...final!, asientoCorrelativo: correlativo },
+    });
+    return final!;
+  });
+}
+
+// ── Declaración de ingreso (DIN) ──
+
+/** Cuenta de IVA crédito: la del impuesto de la empresa o la regla general. */
+async function ivaCreditoImportacion(tx: Tx, empresaId: string) {
+  const candidatos = await tx
+    .select({ id: impuestos.id, cuenta: impuestos.cuentaContableId })
+    .from(impuestos)
+    .where(and(eq(impuestos.empresaId, empresaId), eq(impuestos.tipo, "IVA Crédito"), eq(impuestos.activo, true)))
+    .orderBy(asc(impuestos.codigo));
+  const impuesto = candidatos.find((c) => c.cuenta) ?? candidatos[0];
+  const cuentaId = impuesto?.cuenta ?? (await resolverCuentaGeneral(tx, empresaId, "impuesto", "iva_credito"));
+  return { impuestoId: impuesto?.id ?? null, cuentaId };
+}
+
+/**
+ * Registra y contabiliza una declaración de ingreso: el derecho y otros cargos van a costos por
+ * distribuir, el IVA a crédito fiscal y el total queda por pagar. Montos en moneda funcional.
+ */
+export async function crearDin(empresaId: string, entrada: CrearDinInput, ctx: AuditoriaCtx) {
+  const input = crearDinSchema.parse(entrada);
+  return db.transaction(async (tx) => {
+    const [empresa] = await tx.select({ monedaId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
+    if (!empresa) throw new Error("La empresa no existe.");
+    const [proveedor] = await tx
+      .select()
+      .from(terceros)
+      .where(and(eq(terceros.id, input.terceroId), eq(terceros.empresaId, empresaId)));
+    if (!proveedor || proveedor.tipoTercero !== "Proveedor" || !proveedor.activo || proveedor.bloqueado) {
+      throw new Error("Elige un proveedor activo a quien pagar la declaración.");
+    }
+    if (input.carpetaId) await exigirCarpetaAbierta(tx, empresaId, input.carpetaId);
+
+    const periodo = await periodoDe(empresaId, input.fecha);
+    if (!periodo) throw new Error("No hay un periodo contable para la fecha de contabilización. Genera el ejercicio.");
+    if (PERIODO_BLOQUEA_COMPRA.has(periodo.estado)) {
+      throw new Error(`El periodo ${periodo.anio}-${String(periodo.mes).padStart(2, "0")} está bloqueado para compras.`);
+    }
+
+    const [tipo] = await tx.select({ id: tiposDocumento.id }).from(tiposDocumento).where(eq(tiposDocumento.codigoSii, "914"));
+    if (!tipo) throw new Error("Falta el tipo de documento 914.");
+    // Una declaración se registra una sola vez, se pague a quien se pague. La anulada libera su número.
+    const previas = await tx
+      .select({ id: documentosCompra.id, estado: documentosCompra.estado, numeroInterno: documentosCompra.numeroInterno })
+      .from(documentosCompra)
+      .where(and(eq(documentosCompra.empresaId, empresaId), eq(documentosCompra.docTipo, "din"), eq(documentosCompra.folio, input.folio)));
+    const viva = previas.find((d) => d.estado !== "anulado");
+    if (viva) throw new Error(`La declaración ${input.folio} ya está registrada (${viva.numeroInterno}).`);
+    for (const d of previas) {
+      const folio = `${input.folio} (anulada ${d.numeroInterno})`;
+      await tx.update(documentosCompra).set({ folio }).where(eq(documentosCompra.id, d.id));
+      await registrarAuditoria(tx, {
+        empresaId, ctx, tabla: "documentos_compra", registroId: d.id, etiqueta: d.numeroInterno ?? "DIN",
+        accion: "editar", antes: { folio: input.folio }, despues: { folio },
+      });
+    }
+
+    const costo = redondear(input.derecho + input.otros, 2);
+    const total = redondear(costo + input.iva, 2);
+    let cuentaCosto: string | null = null;
+    if (costo > 0) {
+      cuentaCosto = await resolverCuentaGeneral(tx, empresaId, "compra", "costos_importacion");
+      if (!cuentaCosto) throw new Error("Configura la cuenta de costos de importación por distribuir en Determinación de cuentas.");
+    }
+    const iva = await ivaCreditoImportacion(tx, empresaId);
+    if (input.iva > 0 && !iva.cuentaId) throw new Error("Falta la cuenta de IVA crédito fiscal en Determinación de cuentas.");
+
+    const grupo = proveedor.grupoId
+      ? (await tx.select().from(tercerosGrupos).where(and(eq(tercerosGrupos.id, proveedor.grupoId), eq(tercerosGrupos.empresaId, empresaId))))[0]
+      : undefined;
+    const cuentaPuente =
+      proveedor.cuentaContableAsociadaId ??
+      grupo?.cuentaContableAsociadaId ??
+      (await resolverCuentaGeneral(tx, empresaId, "compra", "cuenta_por_pagar"));
+    if (!cuentaPuente) {
+      throw new Error("El proveedor no tiene cuenta puente, su grupo tampoco, y no hay regla GENERAL de cuenta por pagar.");
+    }
+
+    await sembrarSeriesCompra(tx, empresaId);
+    const numeroInterno = await siguienteCodigo(tx, empresaId, "compra", "din");
+    const [doc] = await tx
+      .insert(documentosCompra)
+      .values({
+        empresaId,
+        docTipo: "din",
+        modalidad: "Servicio",
+        numeroInterno,
+        tipoDocumentoId: tipo.id,
+        terceroId: proveedor.id,
+        folio: input.folio,
+        fechaEmision: input.fecha,
+        fechaContabilizacion: input.fecha,
+        fechaVencimiento: input.fechaVencimiento ?? input.fecha,
+        monedaId: empresa.monedaId,
+        tipoCambio: "1",
+        montoExento: costo.toString(),
+        montoImpuesto: input.iva.toString(),
+        montoTotal: total.toString(),
+        glosa: input.glosa || null,
+        carpetaId: input.carpetaId ?? null,
+        usuarioCreacionId: ctx.usuarioId,
+      })
+      .returning();
+    if (!doc) throw new Error("No se pudo crear la declaración");
+    await tx.insert(compraDin).values({
+      documentoId: doc.id,
+      cifUsd: input.cifUsd?.toString() ?? null,
+      cif: input.cif.toString(),
+      derecho: input.derecho.toString(),
+      otros: input.otros.toString(),
+    });
+    const glosaLinea = `DIN ${input.folio}`;
+    const cuentaLinea = cuentaCosto ?? iva.cuentaId!;
+    await tx.insert(documentosCompraLineas).values({
+      documentoCompraId: doc.id,
+      numeroLinea: 0,
+      glosa: "Derechos, otros cargos e IVA de importación",
+      cuentaImputacionId: cuentaLinea,
+      impuestoId: input.iva > 0 ? iva.impuestoId : null,
+      cantidad: "1",
+      precioUnitario: costo.toString(),
+      montoNeto: costo.toString(),
+      esExento: true,
+      montoImpuesto: input.iva.toString(),
+      cantidadPendiente: "0",
+    });
+
+    const glosa = `${glosaLinea} — ${proveedor.razonSocial}`;
+    const base = { centroCostoId: null, terceroId: proveedor.id, glosa };
+    const filas: FilaAsiento[] = [];
+    if (costo > 0) filas.push({ ...base, cuentaId: cuentaCosto!, debe: costo, haber: 0 });
+    if (input.iva > 0) filas.push({ ...base, cuentaId: iva.cuentaId!, debe: input.iva, haber: 0 });
+    filas.push({ ...base, cuentaId: cuentaPuente, debe: 0, haber: total });
+
+    const cuentas = await tx
+      .select()
+      .from(planCuentas)
+      .where(and(eq(planCuentas.empresaId, empresaId), inArray(planCuentas.id, filas.map((f) => f.cuentaId))));
+    for (const f of filas) {
+      const c = cuentas.find((x) => x.id === f.cuentaId);
+      if (!c) throw new Error("Una cuenta del asiento no pertenece a esta empresa.");
+      if (!c.activa || !c.nivelImputable) throw new Error(`La cuenta ${c.codigoCuenta} está inactiva o no es imputable.`);
+      if (c.id === cuentaCosto && c.clase !== "Activo") throw new Error(`La cuenta de costos de importación (${c.codigoCuenta}) debe ser de Activo.`);
+      if (c.id === cuentaPuente && (c.clase !== "Pasivo" || c.tipoCuenta !== "Proveedor")) {
+        throw new Error(`La cuenta puente del proveedor (${c.codigoCuenta}) debe ser de tipo Pasivo/Proveedor.`);
+      }
+    }
+
+    const { asiento, correlativo } = await persistirAsientoCompra(tx, empresaId, {
+      doc,
+      fechaContab: input.fecha,
+      glosaCabecera: glosa,
       filas,
     }, ctx);
     const [final] = await tx

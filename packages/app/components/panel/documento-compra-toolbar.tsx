@@ -58,6 +58,7 @@ export function DocumentoCompraToolbar({
     docTipo === "nota_credito" ||
     docTipo === "nota_debito" ||
     docTipo === "anticipo" ||
+    docTipo === "din" ||
     docTipo === "entrada_mercaderia";
   const lineasInventario = lineasPendientes.filter((l) => l.esInventario);
   const lineasFacturablesDirectas = lineasPendientes.filter((l) => !l.esInventario);

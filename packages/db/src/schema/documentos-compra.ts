@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { idColumn, montoColumn, timestampsColumns } from "./columns.helpers";
 import { documentoCompraEstadoEnum, documentoCompraTipoEnum, documentoModalidadEnum } from "./enums";
 import { asientosContables } from "./asientos-contables";
+import { carpetasImportacion } from "./carpetas-importacion";
 import { empresas } from "./empresas";
 import { monedas } from "./monedas";
 import { terceros } from "./terceros";
@@ -63,6 +64,7 @@ export const documentosCompra = pgTable(
     pedidoAnticipoId: uuid("pedido_anticipo_id").references((): AnyPgColumn => documentosCompra.id, {
       onDelete: "set null",
     }),
+    carpetaId: uuid("carpeta_id").references(() => carpetasImportacion.id, { onDelete: "set null" }),
     asientoId: uuid("asiento_id").references(() => asientosContables.id, { onDelete: "set null" }),
     asientoReversaId: uuid("asiento_reversa_id").references(() => asientosContables.id, { onDelete: "set null" }),
     usuarioCreacionId: uuid("usuario_creacion_id").references(() => usuarios.id, {
@@ -104,4 +106,15 @@ export const compraAnticiposAplicaciones = pgTable("compra_anticipos_aplicacione
   montoProveedorFuncional: montoColumn("monto_proveedor_funcional"),
   /** Lo que descarga de la cuenta de anticipos (a la tasa del anticipo). */
   montoAnticipoFuncional: montoColumn("monto_anticipo_funcional"),
+});
+
+/** Datos propios de una declaración de ingreso (el IVA y el total van en la cabecera). */
+export const compraDin = pgTable("compra_din", {
+  documentoId: uuid("documento_id")
+    .primaryKey()
+    .references(() => documentosCompra.id, { onDelete: "cascade" }),
+  cifUsd: montoColumn("cif_usd"),
+  cif: montoColumn("cif").notNull().default("0"),
+  derecho: montoColumn("derecho").notNull().default("0"),
+  otros: montoColumn("otros").notNull().default("0"),
 });
