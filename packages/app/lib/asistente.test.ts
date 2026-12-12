@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { detalleDelSistema, INSTRUCCIONES } from "./asistente/conocimiento";
 import { leerMensajes, limpiarError, nombreDePantalla, pantallasVisibles } from "./asistente/contexto";
+import { GUIAS, textoDeGuia } from "./guias/texto";
 import { fueraDeHorario } from "./asistente/horario";
 import { responder } from "./asistente/responder";
 
@@ -131,6 +132,18 @@ describe("lo que Teo cuenta del sistema", () => {
       assert.ok(detalleDelSistema(true).includes(tecnico));
       assert.ok(!detalleDelSistema(false).includes(tecnico));
       assert.ok(!INSTRUCCIONES.includes(tecnico));
+    }
+  });
+});
+
+describe("guías que Teo puede leer", () => {
+  test("cada una tiene sus pasos y preguntas, sin rutas internas", () => {
+    for (const guia of GUIAS) {
+      const texto = textoDeGuia(guia.contenido);
+      assert.match(texto, /## Pasos/);
+      assert.match(texto, /## Preguntas frecuentes/);
+      assert.ok(texto.length > 2000, `${guia.id} quedó muy corta`);
+      assert.doesNotMatch(texto, /\[object|\/panel\/|^\/(activos|contabilidad|tesoreria|configuracion)/m);
     }
   });
 });

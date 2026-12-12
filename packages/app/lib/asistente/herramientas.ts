@@ -7,6 +7,7 @@ import {
 import type { Permiso } from "@erp/shared";
 import { FILAS_DETERMINACION } from "@/lib/determinacion-filas";
 import { limpiarError } from "@/lib/asistente/contexto";
+import { GUIAS, textoDeGuia } from "@/lib/guias/texto";
 
 export type Herramienta = { nombre: string; descripcion: string; consultar: (empresaId: string) => Promise<string> };
 
@@ -76,5 +77,14 @@ const TODAS: (Herramienta & { permiso: Permiso })[] = [
   },
 ];
 
-export const herramientasPara = (permisos: ReadonlySet<string>): Herramienta[] =>
-  TODAS.filter((h) => permisos.has(h.permiso));
+/** Las guías de Capacitación son para cualquiera: no traen datos de la empresa. */
+const DE_GUIAS: Herramienta[] = GUIAS.map((g) => ({
+  nombre: `ver_guia_${g.id}`,
+  descripcion: `Guía oficial de uso de Tesela ERP sobre ${g.titulo}. Úsala antes de explicar cómo se hace algo de ese tema en el sistema.`,
+  consultar: async () => textoDeGuia(g.contenido),
+}));
+
+export const herramientasPara = (permisos: ReadonlySet<string>): Herramienta[] => [
+  ...TODAS.filter((h) => permisos.has(h.permiso)),
+  ...DE_GUIAS,
+];
