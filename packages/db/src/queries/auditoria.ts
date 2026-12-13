@@ -19,19 +19,28 @@ type RegistrarArgs = {
 };
 
 /** Inserta una fila de bitácora. Se llama dentro de la misma transacción que la mutación. */
+const filaDeAuditoria = (a: RegistrarArgs) => ({
+  empresaId: a.empresaId,
+  usuarioId: a.ctx.usuarioId,
+  usuarioNombre: a.ctx.usuarioNombre,
+  tablaAfectada: a.tabla,
+  registroId: a.registroId,
+  etiqueta: a.etiqueta,
+  accion: a.accion,
+  valoresAnteriores: a.antes === undefined ? null : (a.antes as object),
+  valoresNuevos: a.despues === undefined ? null : (a.despues as object),
+  motivo: a.ctx.motivo ?? null,
+});
+
 export async function registrarAuditoria(tx: Tx, a: RegistrarArgs): Promise<void> {
-  await tx.insert(bitacoraAuditoria).values({
-    empresaId: a.empresaId,
-    usuarioId: a.ctx.usuarioId,
-    usuarioNombre: a.ctx.usuarioNombre,
-    tablaAfectada: a.tabla,
-    registroId: a.registroId,
-    etiqueta: a.etiqueta,
-    accion: a.accion,
-    valoresAnteriores: a.antes === undefined ? null : (a.antes as object),
-    valoresNuevos: a.despues === undefined ? null : (a.despues as object),
-    motivo: a.ctx.motivo ?? null,
-  });
+  await tx.insert(bitacoraAuditoria).values(filaDeAuditoria(a));
+}
+
+/** Lo mismo para muchos registros a la vez (cargas masivas). */
+export async function registrarAuditoriaEnLote(tx: Tx, registros: RegistrarArgs[]): Promise<void> {
+  for (let i = 0; i < registros.length; i += 500) {
+    await tx.insert(bitacoraAuditoria).values(registros.slice(i, i + 500).map(filaDeAuditoria));
+  }
 }
 
 export type FiltrosAuditoria = {

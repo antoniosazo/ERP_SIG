@@ -42,6 +42,32 @@ export async function siguienteCodigo(
   return codigo;
 }
 
+/** Reserva `cantidad` códigos de una serie, saltando los que ya usa alguien (códigos heredados). */
+export async function reservarCodigos(
+  tx: Tx,
+  empresaId: string,
+  ambito: SerieAmbito,
+  clave: string,
+  cantidad: number,
+  ocupados: ReadonlySet<string> = new Set(),
+): Promise<string[]> {
+  if (cantidad === 0) return [];
+  const [serie] = await tx
+    .select()
+    .from(seriesNumeracion)
+    .where(and(eq(seriesNumeracion.empresaId, empresaId), eq(seriesNumeracion.ambito, ambito), eq(seriesNumeracion.clave, clave)))
+    .for("update");
+  if (!serie) throw new Error(`No hay serie de numeración para ${ambito}/${clave}`);
+  const codigos: string[] = [];
+  let proximo = serie.proximo;
+  while (codigos.length < cantidad) {
+    const codigo = `${serie.prefijo}${String(proximo++).padStart(serie.digitos, "0")}`;
+    if (!ocupados.has(codigo)) codigos.push(codigo);
+  }
+  await tx.update(seriesNumeracion).set({ proximo, updatedAt: new Date() }).where(eq(seriesNumeracion.id, serie.id));
+  return codigos;
+}
+
 /** Crea la serie de correlativo interno de documentos de venta (idempotente). */
 export async function sembrarSeriesVenta(tx: Tx, empresaId: string): Promise<void> {
   await tx

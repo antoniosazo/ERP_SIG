@@ -23,6 +23,7 @@ import {
   TrendingUpIcon,
   UsersIcon,
   WalletIcon,
+  UploadIcon,
 } from "lucide-react";
 
 export type Item = { href: string; label: string; icon: typeof LayoutGridIcon; exact?: boolean };
@@ -43,6 +44,7 @@ export const GRUPOS: Grupo[] = [
         items: [
           { href: "/configuracion/empresa", label: "Detalles de la empresa", icon: Building2Icon },
           { href: "/configuracion/visualizacion", label: "Visualización", icon: Settings2Icon },
+          { href: "/configuracion/carga-inicial", label: "Carga inicial", icon: UploadIcon },
           { href: "/configuracion/periodos", label: "Períodos contables", icon: CalendarDaysIcon },
           { href: "/configuracion/usuarios", label: "Usuarios", icon: UsersIcon },
           { href: "/configuracion/auditoria", label: "Auditoría", icon: HistoryIcon },

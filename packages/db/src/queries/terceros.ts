@@ -55,7 +55,7 @@ function esExtranjero(input: { rut: string; esExtranjero?: boolean }) {
   return !!input.esExtranjero || normalizarRut(input.rut) === RUT_GENERICO_EXTRANJERO;
 }
 
-function valoresEditables(input: EditarTerceroInput) {
+export function valoresEditables(input: EditarTerceroInput) {
   return {
     rut: normalizarRut(input.rut),
     razonSocial: input.razonSocial,

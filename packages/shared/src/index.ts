@@ -33,6 +33,7 @@ export * from "./schemas/tercero-grupo";
 export * from "./schemas/documento-venta";
 export * from "./schemas/documento-compra";
 export * from "./schemas/producto";
+export * from "./schemas/carga-inicial";
 export * from "./schemas/preferencias";
 export * from "./schemas/periodo";
 export * from "./schemas/auth";

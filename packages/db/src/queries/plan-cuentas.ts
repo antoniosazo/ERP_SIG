@@ -106,7 +106,7 @@ export async function listarPlanCuentasDeEmpresa(empresaId: string, exec: Pick<t
 }
 
 /** Serializa las ediciones del árbol y mantiene las validaciones dentro de la transacción. */
-async function cargarPlanParaEdicion(tx: Tx, empresaId: string) {
+export async function cargarPlanParaEdicion(tx: Tx, empresaId: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`plan-cuentas:${empresaId}`}))`);
   return tx.select().from(planCuentas).where(eq(planCuentas.empresaId, empresaId)).orderBy(asc(planCuentas.id)).for("update");
 }

@@ -4,7 +4,7 @@ import { db } from "../client";
 import type { Tx } from "../client";
 import { productos, productosGrupos } from "../schema";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
-import { sembrarSeriesProducto, siguienteCodigo } from "./series";
+import { sembrarSeriesProducto, reservarCodigos } from "./series";
 
 const etiqueta = (p: { codigo: string; nombre: string }) => `${p.codigo} — ${p.nombre}`;
 
@@ -33,7 +33,7 @@ async function validarRefs(tx: Tx, empresaId: string, input: CrearProductoInput 
 }
 
 /** Campos comunes de INSERT/UPDATE (el `codigo` se maneja aparte en cada función). */
-function valores(input: CrearProductoInput | EditarProductoInput) {
+export function valoresDeProducto(input: CrearProductoInput | EditarProductoInput) {
   // Regla de negocio: un "Servicio" nunca controla inventario.
   const esInventario = input.tipo === "Servicio" ? false : input.esInventario;
   return {
@@ -64,10 +64,13 @@ export async function crearProducto(
     await validarRefs(tx, empresaId, input);
     // El código se asigna automáticamente y es inmutable.
     await sembrarSeriesProducto(tx, empresaId);
-    const codigo = await siguienteCodigo(tx, empresaId, "producto", "codigo");
+    // La carga inicial admite códigos propios: la serie salta los que ya estén tomados, leyéndolos
+    // de una vez (pueden ser miles seguidos).
+    const tomados = await tx.select({ codigo: productos.codigo }).from(productos).where(eq(productos.empresaId, empresaId));
+    const [codigo] = await reservarCodigos(tx, empresaId, "producto", "codigo", 1, new Set(tomados.map((p) => p.codigo)));
     const [prod] = await tx
       .insert(productos)
-      .values({ empresaId, codigo, ...valores(input) })
+      .values({ empresaId, codigo: codigo!, ...valoresDeProducto(input) })
       .returning();
     if (!prod) throw new Error("No se pudo crear el producto");
     if (ctx) {
@@ -101,7 +104,7 @@ export async function actualizarProducto(
 
     const [prod] = await tx
       .update(productos)
-      .set({ ...valores(input), codigo: antes.codigo, updatedAt: new Date() })
+      .set({ ...valoresDeProducto(input), codigo: antes.codigo, updatedAt: new Date() })
       .where(and(eq(productos.id, productoId), eq(productos.empresaId, empresaId)))
       .returning();
     if (!prod) throw new Error("No se pudo actualizar el producto");
