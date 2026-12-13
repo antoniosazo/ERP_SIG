@@ -132,8 +132,9 @@ export async function obtenerDepositoConDetalle(depositoId: string, empresaId: s
 // ── Depósito ────────────────────────────────────────────────────────────────
 
 export async function registrarDeposito(empresaId: string, input: RegistrarDepositoInput, ctx: AuditoriaCtx) {
-  await validarPeriodo(empresaId, input.fechaContabilizacion);
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    await validarPeriodo(empresaId, input.fechaContabilizacion, tx);
     const [empresa] = await tx
       .select({ monedaFuncionalId: empresas.monedaFuncionalId })
       .from(empresas)
@@ -371,8 +372,9 @@ export async function protestarCheque(
   input: ProtestarChequeInput,
   ctx: AuditoriaCtx,
 ) {
-  await validarPeriodo(empresaId, input.fecha);
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    await validarPeriodo(empresaId, input.fecha, tx);
     const [cheque] = await tx
       .select()
       .from(cheques)

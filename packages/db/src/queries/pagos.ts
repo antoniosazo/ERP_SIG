@@ -1,4 +1,4 @@
-import type { RegistrarPagoInput } from "@erp/shared";
+import type { AplicacionPagoInput, RegistrarPagoInput } from "@erp/shared";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
@@ -212,6 +212,68 @@ async function lineasDirectas(tx: Tx, empresaId: string, cuentas: NonNullable<Re
   return resolverLineasAsiento(lineas, maestros, "");
 }
 
+/**
+ * Los documentos deben ser del tercero, estar contabilizados, admitir pagos y tener saldo para lo
+ * que se aplica. Quedan bloqueados. Devuelve su moneda, que es una sola.
+ */
+async function exigirDocumentosPagables(
+  tx: Tx,
+  empresaId: string,
+  datos: { tabla: "venta" | "compra"; terceroId: string; monedaFuncionalId: string; aplicaciones: { documentoId: string; monto: number }[] },
+): Promise<string> {
+  const esRecibido = datos.tabla === "venta";
+  const docIds = datos.aplicaciones.map((a) => a.documentoId);
+  const docs = esRecibido
+    ? await tx
+        .select({
+          id: documentosVenta.id,
+          terceroId: documentosVenta.terceroId,
+          estado: documentosVenta.estado,
+          monedaId: documentosVenta.monedaId,
+          tipo: documentosVenta.clase,
+          numero: documentosVenta.numeroInterno,
+        })
+        .from(documentosVenta)
+        .where(and(eq(documentosVenta.empresaId, empresaId), inArray(documentosVenta.id, docIds)))
+        .for("update")
+    : await tx
+        .select({
+          id: documentosCompra.id,
+          terceroId: documentosCompra.terceroId,
+          estado: documentosCompra.estado,
+          monedaId: documentosCompra.monedaId,
+          tipo: documentosCompra.docTipo,
+          numero: documentosCompra.numeroInterno,
+        })
+        .from(documentosCompra)
+        .where(and(eq(documentosCompra.empresaId, empresaId), inArray(documentosCompra.id, docIds)))
+        .for("update");
+  const docPorId = new Map(docs.map((d) => [d.id, d]));
+  const saldos = await saldosDocumentos(tx, empresaId, datos.tabla, docIds);
+  let monedaId: string | null = null;
+  for (const a of datos.aplicaciones) {
+    const d = docPorId.get(a.documentoId);
+    if (!d) throw new Error("Un documento a pagar no existe en esta empresa");
+    const etiqueta = d.numero ?? d.id;
+    if (d.terceroId !== datos.terceroId) throw new Error(`El documento ${etiqueta} es de otro tercero`);
+    if (d.estado !== "contabilizado") throw new Error(`El documento ${etiqueta} no está contabilizado`);
+    const pagable = esRecibido ? TIPO_DOC_PAGABLE_VENTA.has(d.tipo) : TIPO_DOC_PAGABLE_COMPRA.has(d.tipo);
+    if (!pagable) throw new Error(`El documento ${etiqueta} no admite pagos (solo facturas y notas de débito)`);
+    if (esRecibido && d.monedaId !== datos.monedaFuncionalId) {
+      throw new Error(`El documento ${etiqueta} está en moneda extranjera: los cobros en moneda extranjera aún no están habilitados`);
+    }
+    if (monedaId && d.monedaId !== monedaId) {
+      throw new Error("Un pago solo puede aplicarse a documentos de una misma moneda.");
+    }
+    monedaId = d.monedaId;
+    const saldo = saldos.get(a.documentoId)?.saldo ?? 0;
+    if (a.monto > saldo + TOLERANCIA) {
+      throw new Error(`El monto aplicado al documento ${etiqueta} (${a.monto}) supera su saldo (${saldo})`);
+    }
+  }
+  return monedaId!;
+}
+
 export async function registrarPago(empresaId: string, input: RegistrarPagoInput, ctx: AuditoriaCtx) {
   const esRecibido = input.tipo === "Recibido";
   let cuentas = input.cuentas ?? [];
@@ -337,54 +399,12 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
     const funcionalPorDoc = new Map<string, number>();
     const docIds = input.aplicaciones.map((a) => a.documentoId);
     if (docIds.length) {
-      const docs =
-        tablaDoc === "venta"
-          ? await tx
-              .select({
-                id: documentosVenta.id,
-                terceroId: documentosVenta.terceroId,
-                estado: documentosVenta.estado,
-                monedaId: documentosVenta.monedaId,
-                tipo: documentosVenta.clase,
-                numero: documentosVenta.numeroInterno,
-              })
-              .from(documentosVenta)
-              .where(and(eq(documentosVenta.empresaId, empresaId), inArray(documentosVenta.id, docIds)))
-              .for("update")
-          : await tx
-              .select({
-                id: documentosCompra.id,
-                terceroId: documentosCompra.terceroId,
-                estado: documentosCompra.estado,
-                monedaId: documentosCompra.monedaId,
-                tipo: documentosCompra.docTipo,
-                numero: documentosCompra.numeroInterno,
-              })
-              .from(documentosCompra)
-              .where(and(eq(documentosCompra.empresaId, empresaId), inArray(documentosCompra.id, docIds)))
-              .for("update");
-      const docPorId = new Map(docs.map((d) => [d.id, d]));
-      const saldos = await saldosDocumentos(tx, empresaId, tablaDoc, docIds);
-      for (const a of input.aplicaciones) {
-        const d = docPorId.get(a.documentoId);
-        if (!d) throw new Error("Un documento a pagar no existe en esta empresa");
-        const etiqueta = d.numero ?? d.id;
-        if (d.terceroId !== input.terceroId) throw new Error(`El documento ${etiqueta} es de otro tercero`);
-        if (d.estado !== "contabilizado") throw new Error(`El documento ${etiqueta} no está contabilizado`);
-        const pagable = esRecibido ? TIPO_DOC_PAGABLE_VENTA.has(d.tipo) : TIPO_DOC_PAGABLE_COMPRA.has(d.tipo);
-        if (!pagable) throw new Error(`El documento ${etiqueta} no admite pagos (solo facturas y notas de débito)`);
-        if (esRecibido && d.monedaId !== empresa.monedaFuncionalId) {
-          throw new Error(`El documento ${etiqueta} está en moneda extranjera: los cobros en moneda extranjera aún no están habilitados`);
-        }
-        if (monedaPagoId && d.monedaId !== monedaPagoId) {
-          throw new Error("Un pago solo puede aplicarse a documentos de una misma moneda.");
-        }
-        monedaPagoId = d.monedaId;
-        const saldo = saldos.get(a.documentoId)?.saldo ?? 0;
-        if (a.monto > saldo + TOLERANCIA) {
-          throw new Error(`El monto aplicado al documento ${etiqueta} (${a.monto}) supera su saldo (${saldo})`);
-        }
-      }
+      monedaPagoId = await exigirDocumentosPagables(tx, empresaId, {
+        tabla: tablaDoc,
+        terceroId: input.terceroId!,
+        monedaFuncionalId: empresa.monedaFuncionalId!,
+        aplicaciones: input.aplicaciones,
+      });
     }
 
     const cuentaTercero = tercero ? await cuentaDelTercero(tx, empresaId, tercero, esRecibido) : null;
@@ -716,6 +736,181 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
 
 // ── Anular ──────────────────────────────────────────────────────────────────
 
+/** Sin ese pago, ni lo pagado de un anticipo queda bajo lo descontado ni una factura sin respaldo. */
+async function exigirRespaldoDeAnticipos(
+  tx: Tx,
+  empresaId: string,
+  pagoId: string,
+  aplicados: { id: string | null; monto: string }[],
+  mensaje: string,
+) {
+  const ids = aplicados.map((a) => a.id).filter((x): x is string => !!x);
+  const saldos = await saldosAnticipos(tx, empresaId, ids);
+  const bajoLoAplicado = [...saldos].some(([id, s]) => {
+    const deEstePago = aplicados.filter((a) => a.id === id).reduce((a, x) => a + Number(x.monto), 0);
+    return s.aplicado > 0 && s.pagado - deEstePago < s.aplicado - TOLERANCIA;
+  });
+  if (bajoLoAplicado || agravaDescubierto(await descubiertoDeAnticipos(tx, empresaId, ids), await descubiertoDeAnticipos(tx, empresaId, ids, pagoId))) {
+    throw new Error(mensaje);
+  }
+}
+
+// ── Aplicar después lo que quedó a cuenta ───────────────────────────────────
+
+/**
+ * Lo que sobró de un cobro o pago ya está en la cuenta del cliente o proveedor, así que aplicarlo
+ * a un documento (o quitarlo) no genera asiento: solo cambia qué documento queda pagado.
+ */
+async function pagoParaAplicar(tx: Tx, empresaId: string, pagoId: string) {
+  const [pago] = await tx
+    .select()
+    .from(pagos)
+    .where(and(eq(pagos.id, pagoId), eq(pagos.empresaId, empresaId)))
+    .for("update");
+  if (!pago) throw new Error("El pago no existe en esta empresa");
+  if (pago.estado !== "contabilizado") throw new Error("El pago está anulado");
+  if (!pago.terceroId) throw new Error("Un pago directo a cuentas no se aplica a documentos");
+  const [empresa] = await tx.select({ monedaId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
+  if (pago.monedaId !== empresa!.monedaId) throw new Error("Por ahora solo se aplican pagos en la moneda funcional.");
+  const [protestado] = await tx
+    .select({ numero: cheques.numero })
+    .from(cheques)
+    .where(and(eq(cheques.pagoId, pagoId), eq(cheques.estado, "protestado")))
+    .limit(1);
+  if (protestado) {
+    throw new Error(`El cheque N° ${protestado.numero} de este pago fue protestado: sus aplicaciones ya no se pueden cambiar.`);
+  }
+  return { ...pago, terceroId: pago.terceroId, monedaFuncionalId: empresa!.monedaId! };
+}
+
+/**
+ * Sin asiento solo se puede calzar dentro de una misma cuenta: si el cliente o proveedor cambió de
+ * cuenta entre el pago y el documento, las dos quedarían abiertas en el mayor.
+ */
+async function exigirMismaCuenta(
+  tx: Tx,
+  pago: { asientoId: string | null; terceroId: string },
+  tabla: "venta" | "compra",
+  documentoIds: string[],
+) {
+  const cuentasDe = async (asientoId: string) =>
+    (await tx
+      .select({ cuentaId: asientosLineas.cuentaId })
+      .from(asientosLineas)
+      .where(and(eq(asientosLineas.asientoId, asientoId), eq(asientosLineas.terceroId, pago.terceroId)))).map((l) => l.cuentaId);
+  const delPago = new Set(await cuentasDe(pago.asientoId!));
+  const documentos = tabla === "venta" ? documentosVenta : documentosCompra;
+  const docs = await tx
+    .select({ asientoId: documentos.asientoId, numero: documentos.numeroInterno })
+    .from(documentos)
+    .where(inArray(documentos.id, documentoIds));
+  for (const d of docs) {
+    if (!d.asientoId || !(await cuentasDe(d.asientoId)).some((c) => delPago.has(c))) {
+      throw new Error(`El documento ${d.numero} quedó en otra cuenta contable que este pago, así que no se puede aplicar: anula el pago y vuelve a registrarlo contra el documento.`);
+    }
+  }
+}
+
+export async function aplicarSaldoPago(
+  empresaId: string,
+  pagoId: string,
+  aplicaciones: AplicacionPagoInput[],
+  ctx: AuditoriaCtx,
+) {
+  const nuevas = aplicaciones.map((a) => ({ ...a, monto: redondear(a.monto) }));
+  if (!nuevas.length || nuevas.some((a) => !(a.monto > 0))) throw new Error("Indica cuánto aplicar a cada documento");
+  if (new Set(nuevas.map((a) => a.documentoId)).size !== nuevas.length) throw new Error("Un documento no puede repetirse");
+
+  return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    const pago = await pagoParaAplicar(tx, empresaId, pagoId);
+    const esRecibido = pago.tipo === "Recibido";
+    const total = redondear(nuevas.reduce((a, x) => a + x.monto, 0));
+    const disponible = redondear(Number(pago.montoTotal) - (await sumaAplicada(tx, pago.id)));
+    if (total > disponible + 0.005) {
+      throw new Error(`Lo que se aplica (${total.toLocaleString("es-CL")}) supera lo disponible del pago (${disponible.toLocaleString("es-CL")}).`);
+    }
+    const moneda = await exigirDocumentosPagables(tx, empresaId, {
+      tabla: esRecibido ? "venta" : "compra",
+      terceroId: pago.terceroId,
+      monedaFuncionalId: pago.monedaFuncionalId,
+      aplicaciones: nuevas,
+    });
+    if (moneda !== pago.monedaFuncionalId) throw new Error("Por ahora solo se aplica a documentos en la moneda funcional.");
+    await exigirMismaCuenta(tx, pago, esRecibido ? "venta" : "compra", nuevas.map((a) => a.documentoId));
+
+    await tx.insert(pagosDocumentos).values(
+      nuevas.map((a) => ({
+        pagoId,
+        documentoCompraId: esRecibido ? null : a.documentoId,
+        documentoVentaId: esRecibido ? a.documentoId : null,
+        montoAplicado: a.monto.toString(),
+        montoAplicadoFuncional: a.monto.toString(),
+      })),
+    );
+    await guardarAplicado(tx, empresaId, pago, { aplicado: nuevas }, ctx);
+  });
+}
+
+/** Devuelve a cuenta todo lo que este pago tenía aplicado a un documento. */
+export async function quitarAplicacionPago(empresaId: string, pagoId: string, documentoId: string, ctx: AuditoriaCtx) {
+  return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    const pago = await pagoParaAplicar(tx, empresaId, pagoId);
+    const columna = pago.tipo === "Recibido" ? pagosDocumentos.documentoVentaId : pagosDocumentos.documentoCompraId;
+    const filas = await tx
+      .select({ id: columna, monto: pagosDocumentos.montoAplicado })
+      .from(pagosDocumentos)
+      .where(and(eq(pagosDocumentos.pagoId, pago.id), eq(columna, documentoId)));
+    if (!filas.length) throw new Error("Este pago no tiene nada aplicado a ese documento");
+    if (pago.tipo === "Efectuado") {
+      await exigirRespaldoDeAnticipos(tx, empresaId, pago.id, filas, "Este pago respalda un anticipo ya descontado en una factura: anula primero la factura.");
+    }
+    await tx.delete(pagosDocumentos).where(and(eq(pagosDocumentos.pagoId, pago.id), eq(columna, documentoId)));
+    await guardarAplicado(tx, empresaId, pago, { quitado: documentoId }, ctx);
+  });
+}
+
+/** Lo aplicado por un pago, según sus filas: la misma cifra para validar y para guardar. */
+async function sumaAplicada(tx: Tx, pagoId: string) {
+  const filas = await tx.select({ monto: pagosDocumentos.montoAplicado }).from(pagosDocumentos).where(eq(pagosDocumentos.pagoId, pagoId));
+  return redondear(filas.reduce((a, x) => a + Number(x.monto), 0));
+}
+
+/** Para la bitácora: a qué documentos, por su número, y cuánto. */
+async function describirCambio(tx: Tx, tipo: string, cambio: { aplicado: { documentoId: string; monto: number }[] } | { quitado: string }) {
+  const tabla = tipo === "Recibido" ? documentosVenta : documentosCompra;
+  const ids = "quitado" in cambio ? [cambio.quitado] : cambio.aplicado.map((a) => a.documentoId);
+  const filas = await tx.select({ id: tabla.id, numero: tabla.numeroInterno }).from(tabla).where(inArray(tabla.id, ids));
+  const numero = (id: string) => filas.find((f) => f.id === id)?.numero ?? id;
+  return "quitado" in cambio
+    ? `Quitado de ${numero(cambio.quitado)}`
+    : cambio.aplicado.map((a) => `${numero(a.documentoId)}: ${a.monto.toLocaleString("es-CL")}`).join(", ");
+}
+
+async function guardarAplicado(
+  tx: Tx,
+  empresaId: string,
+  pago: { id: string; numeroInterno: string; montoAplicado: string; tipo: string },
+  cambio: { aplicado: { documentoId: string; monto: number }[] } | { quitado: string },
+  ctx: AuditoriaCtx,
+) {
+  const montoAplicado = await sumaAplicada(tx, pago.id);
+  await tx.update(pagos).set({ montoAplicado: montoAplicado.toString(), updatedAt: new Date() }).where(eq(pagos.id, pago.id));
+  if (ctx) {
+    await registrarAuditoria(tx, {
+      empresaId,
+      ctx,
+      tabla: "pagos",
+      registroId: pago.id,
+      etiqueta: pago.numeroInterno,
+      accion: "editar",
+      antes: { montoAplicado: Number(pago.montoAplicado) },
+      despues: { montoAplicado, documentos: await describirCambio(tx, pago.tipo, cambio) },
+    });
+  }
+}
+
 export async function anularPago(pagoId: string, empresaId: string, motivo: string, ctx: AuditoriaCtx) {
   return db.transaction(async (tx) => {
     await bloquearOperaciones(tx, empresaId);
@@ -747,16 +942,7 @@ export async function anularPago(pagoId: string, empresaId: string, motivo: stri
       .select({ id: pagosDocumentos.documentoCompraId, monto: pagosDocumentos.montoAplicado })
       .from(pagosDocumentos)
       .where(eq(pagosDocumentos.pagoId, pagoId));
-    const ids = aplicados.map((a) => a.id).filter((x): x is string => !!x);
-    const saldos = await saldosAnticipos(tx, empresaId, ids);
-    // Ni el total pagado puede quedar bajo lo descontado, ni alguna factura sin respaldo a su fecha.
-    const bajoLoAplicado = [...saldos].some(([id, s]) => {
-      const deEstePago = aplicados.filter((a) => a.id === id).reduce((a, x) => a + Number(x.monto), 0);
-      return s.aplicado > 0 && s.pagado - deEstePago < s.aplicado - TOLERANCIA;
-    });
-    if (bajoLoAplicado || agravaDescubierto(await descubiertoDeAnticipos(tx, empresaId, ids), await descubiertoDeAnticipos(tx, empresaId, ids, pagoId))) {
-      throw new Error("Este pago respalda un anticipo ya descontado en una factura: anula primero la factura.");
-    }
+    await exigirRespaldoDeAnticipos(tx, empresaId, pago.id, aplicados, "Este pago respalda un anticipo ya descontado en una factura: anula primero la factura.");
 
     const original = await tx.select().from(asientosLineas).where(eq(asientosLineas.asientoId, pago.asientoId));
     const [cab] = await tx.select().from(asientosContables).where(eq(asientosContables.id, pago.asientoId));
@@ -955,5 +1141,19 @@ export async function obtenerPagoConDetalle(pagoId: string, empresaId: string) {
   const moneda = await contextoMoneda(db, empresaId, pago.monedaId);
   const monedaExtranjera = moneda.extranjera ? moneda.codigo : null;
   const anticipo = pago.terceroId ? Math.max(redondear(Number(pago.montoTotal) - Number(pago.montoAplicado)), 0) : 0;
-  return { pago, monedaExtranjera, tercero: tercero ?? null, medios, cuentas, aplicaciones, anticipo, asiento, reversa };
+  // Con un cheque protestado las aplicaciones quedan como las dejó el protesto.
+  const [protestado] = await db
+    .select({ id: cheques.id })
+    .from(cheques)
+    .where(and(eq(cheques.pagoId, pagoId), eq(cheques.estado, "protestado")))
+    .limit(1);
+  const aplicable = !!pago.terceroId && pago.estado === "contabilizado" && !monedaExtranjera && !protestado;
+  // Sin protesto, lo aplicado en varias veces a un documento se muestra junto.
+  const filas = protestado
+    ? aplicaciones
+    : [...aplicaciones.reduce((mapa, x) => {
+        const previa = mapa.get(x.documentoId);
+        return mapa.set(x.documentoId, previa ? { ...previa, montoAplicado: redondear(previa.montoAplicado + x.montoAplicado) } : x);
+      }, new Map<string, (typeof aplicaciones)[number]>()).values()];
+  return { pago, monedaExtranjera, tercero: tercero ?? null, medios, cuentas, aplicaciones: filas, anticipo, aplicable, asiento, reversa };
 }

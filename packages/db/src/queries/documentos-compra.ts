@@ -463,10 +463,12 @@ export async function pagosDeDocumentoCompra(empresaId: string, documentoId: str
     numeroInterno: pagos.numeroInterno,
     fechaPago: pagos.fechaPago,
     estado: pagos.estado,
-    montoAplicado: pagosDocumentos.montoAplicado,
+    // Una fila por pago: suma lo aplicado en varias veces y lo reabierto por protestos.
+      montoAplicado: sql<string>`sum(${pagosDocumentos.montoAplicado})`,
   }).from(pagosDocumentos)
     .innerJoin(pagos, eq(pagos.id, pagosDocumentos.pagoId))
     .where(and(eq(pagos.empresaId, empresaId), eq(pagosDocumentos.documentoCompraId, documentoId)))
+    .groupBy(pagos.id)
     .orderBy(desc(pagos.fechaPago), desc(pagos.createdAt));
 }
 

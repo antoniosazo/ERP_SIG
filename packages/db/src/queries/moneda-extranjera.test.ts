@@ -717,6 +717,18 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
     });
   });
 
+  test("lo pagado a cuenta se aplica después a un anticipo; si ya se descontó, no se puede quitar", async () => {
+    await m.conFirma(firma, async () => {
+      const { anticipo, entradaId } = await ordenConAnticipo(10, 100, 300, clp, { anticipo: 1, recepcion: 1 });
+      const { pago } = await m.registrarPago(empresa, { tipo: "Efectuado", terceroId: proveedor, fechaPago: "2026-03-05", fechaContabilizacion: "2026-03-05", medios: [{ metodoPagoId: metodoBanco, monto: 300 }], aplicaciones: [] }, ctx);
+      await m.aplicarSaldoPago(empresa, pago.id, [{ documentoId: anticipo.id, monto: 300 }], ctx);
+      const factura = await facturarCon(entradaId, 10, 100, 1, "INV-AP1", [{ anticipoId: anticipo.id, monto: 300 }], clp);
+      await factura.contabilizar();
+      await assert.rejects(m.quitarAplicacionPago(empresa, pago.id, anticipo.id, ctx), /anula primero la factura/);
+      await assert.rejects(m.anularPago(pago.id, empresa, "x", ctx), /anula primero la factura/);
+    });
+  });
+
   test("un costo ya repartido no cambia de fecha", async () => {
     await m.conFirma(firma, async () => {
       const { carpeta } = await carpetaConRecepcion("Fecha movida", "2026-07-10");

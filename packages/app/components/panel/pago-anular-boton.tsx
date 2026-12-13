@@ -10,7 +10,7 @@ export function PagoAnularBoton({ empresaId, pagoId }: { empresaId: string; pago
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   function anular() {
-    const motivo = prompt("Motivo de la anulación:");
+    const motivo = prompt("Anular reabre todos los documentos a los que se aplicó este pago, también los aplicados después. Motivo de la anulación:");
     if (!motivo?.trim()) return;
     startTransition(async () => {
       const r = await anularPagoAction(empresaId, pagoId, { motivo });

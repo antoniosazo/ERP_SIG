@@ -7,5 +7,5 @@ import type { Tx } from "../client";
  * esperando a otra que la espera a ella, y lo que se valida no cambia hasta confirmar.
  */
 export async function bloquearOperaciones(tx: Tx, empresaId: string) {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`operaciones:${empresaId}`}, 0))`);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`operaciones:${empresaId.toLowerCase()}`}, 0))`);
 }

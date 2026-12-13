@@ -81,6 +81,13 @@ export const registrarPagoSchema = z
   });
 export type RegistrarPagoInput = z.infer<typeof registrarPagoSchema>;
 
+/** Aplicar después a documentos lo que un cobro o pago dejó a cuenta. */
+export const aplicarSaldoSchema = z
+  .array(aplicacionSchema)
+  .min(1, "Indica cuánto aplicar")
+  .max(200)
+  .refine((a) => new Set(a.map((x) => x.documentoId)).size === a.length, "Un documento no puede repetirse");
+
 export const anularPagoSchema = z.object({
   motivo: z.string().trim().min(1, "Indica el motivo").max(500),
 });

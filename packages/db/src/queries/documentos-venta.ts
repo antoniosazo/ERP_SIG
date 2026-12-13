@@ -4,7 +4,7 @@ import {
   type DocumentoVentaClase,
   type GuardarDocumentoVentaInput,
 } from "@erp/shared";
-import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import {
@@ -396,7 +396,8 @@ export async function pagosDeDocumentoVenta(empresaId: string, documentoId: stri
       numeroInterno: pagos.numeroInterno,
       fechaPago: pagos.fechaPago,
       estado: pagos.estado,
-      montoAplicado: pagosDocumentos.montoAplicado,
+      // Una fila por pago: suma lo aplicado en varias veces y lo reabierto por protestos.
+      montoAplicado: sql<string>`sum(${pagosDocumentos.montoAplicado})`,
     })
     .from(pagosDocumentos)
     .innerJoin(pagos, eq(pagos.id, pagosDocumentos.pagoId))
@@ -404,6 +405,7 @@ export async function pagosDeDocumentoVenta(empresaId: string, documentoId: stri
       eq(pagos.empresaId, empresaId),
       eq(pagosDocumentos.documentoVentaId, documentoId),
     ))
+    .groupBy(pagos.id)
     .orderBy(desc(pagos.fechaPago), desc(pagos.createdAt));
 }
 

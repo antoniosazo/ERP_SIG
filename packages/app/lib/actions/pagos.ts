@@ -1,10 +1,20 @@
 "use server";
 
-import { anularPago, listarAuditoriaDeRegistro, listarDocumentosAbiertos, registrarPago, type DocumentoAbierto } from "@erp/db";
+import {
+  anularPago,
+  aplicarSaldoPago,
+  listarAuditoriaDeRegistro,
+  listarDocumentosAbiertos,
+  quitarAplicacionPago,
+  registrarPago,
+  type DocumentoAbierto,
+} from "@erp/db";
 import {
   anularPagoSchema,
+  aplicarSaldoSchema,
   registrarPagoSchema,
   type AnularPagoInput,
+  type AplicacionPagoInput,
   type PagoTipo,
   type RegistrarPagoInput,
 } from "@erp/shared";
@@ -94,6 +104,39 @@ export async function anularPagoAction(
     await anularPago(pagoId, empresaId, parsed.data.motivo, auditCtx(session));
     revalidar(empresaId);
     revalidatePath(`/panel/${empresaId}/tesoreria`, "layout");
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: mensajeError(error) };
+  }
+}
+
+/** Aplica a documentos lo que el cobro o pago dejó a cuenta. */
+export async function aplicarSaldoPagoAction(
+  empresaId: string,
+  pagoId: string,
+  aplicaciones: AplicacionPagoInput[],
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const session = await requirePermiso(empresaId, "tesoreria.pagos.crear");
+  const parsed = aplicarSaldoSchema.safeParse(aplicaciones);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
+  try {
+    await aplicarSaldoPago(empresaId, pagoId, parsed.data, auditCtx(session));
+    revalidar(empresaId);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: mensajeError(error) };
+  }
+}
+
+export async function quitarAplicacionPagoAction(
+  empresaId: string,
+  pagoId: string,
+  documentoId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const session = await requirePermiso(empresaId, "tesoreria.pagos.anular");
+  try {
+    await quitarAplicacionPago(empresaId, pagoId, documentoId, auditCtx(session));
+    revalidar(empresaId);
     return { ok: true };
   } catch (error) {
     return { ok: false, error: mensajeError(error) };

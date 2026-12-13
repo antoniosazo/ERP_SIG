@@ -6,6 +6,7 @@ import {
   listarPlanCuentasDeEmpresa,
   listarMetodosPago,
   listarPagos,
+  listarDocumentosAbiertos,
   listarTerceros,
   obtenerMovimientoPorRegistrar,
   obtenerPagoConDetalle,
@@ -19,6 +20,7 @@ import { HistorialDocumentoDialog } from "@/components/panel/historial-documento
 import { MapaRelacionesDialog } from "@/components/panel/mapa-relaciones-dialog";
 import { TerceroEnlace } from "@/components/panel/tercero-enlace";
 import { PagoAnularBoton } from "@/components/panel/pago-anular-boton";
+import { PagoAplicar, QuitarAplicacion } from "@/components/panel/pago-aplicar";
 import { PagoForm } from "@/components/panel/pago-form";
 import { PagosLista } from "@/components/panel/pagos-lista";
 import { VolverBoton } from "@/components/panel/volver-boton";
@@ -174,7 +176,14 @@ export async function PagoDetallePage({
   const meta = PAGO_META[tipo];
   const d = await obtenerPagoConDetalle(pagoId, empresaId);
   if (!d || d.pago.tipo !== tipo) notFound();
-  const { pago, monedaExtranjera, tercero, medios, cuentas, aplicaciones, anticipo, asiento, reversa } = d;
+  const { pago, monedaExtranjera, tercero, medios, cuentas, aplicaciones, anticipo, aplicable, asiento, reversa } = d;
+  const permisos = aplicable ? (await obtenerAccesoEmpresa(empresaId))?.permisos : undefined;
+  const puedeAplicar = !!permisos?.has("tesoreria.pagos.crear");
+  const puedeQuitar = !!permisos?.has("tesoreria.pagos.anular");
+  const porAplicar =
+    puedeAplicar && anticipo > 0.005
+      ? (await listarDocumentosAbiertos(empresaId, tipo, tercero!.id)).filter((doc) => doc.saldo > 0.005 && !doc.monedaExtranjera)
+      : null;
   const total = Number(pago.montoTotal);
   const aplicado = Number(pago.montoAplicado);
   const anulado = pago.estado === "anulado";
@@ -303,6 +312,7 @@ export async function PagoDetallePage({
                     <th>Emisión</th>
                     <th className="text-right">Total</th>
                     <th className="text-right">Aplicado</th>
+                    {puedeQuitar && <th />}
                   </tr>
                 </thead>
                 <tbody>
@@ -320,6 +330,11 @@ export async function PagoDetallePage({
                       <td>{a.fechaEmision}</td>
                       <td className="text-right tabular-nums">{monedaExtranjera && `${monedaExtranjera} `}{fmt(a.total)}</td>
                       <td className="text-right tabular-nums">{monedaExtranjera && `${monedaExtranjera} `}{fmt(a.montoAplicado)}</td>
+                      {puedeQuitar && (
+                        <td className="text-right">
+                          <QuitarAplicacion empresaId={empresaId} pagoId={pago.id} documentoId={a.documentoId} />
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -328,6 +343,8 @@ export async function PagoDetallePage({
           </CardContent>
         </Card>
       )}
+
+      {porAplicar && <PagoAplicar empresaId={empresaId} pagoId={pago.id} disponible={anticipo} documentos={porAplicar} />}
 
       {asiento && <AsientoTabla empresaId={empresaId} a={asiento} titulo="Asiento" />}
       {reversa && <AsientoTabla empresaId={empresaId} a={reversa} titulo="Asiento de reversa" />}
