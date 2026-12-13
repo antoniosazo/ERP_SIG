@@ -1,9 +1,11 @@
+import { PERIODO_ESTADOS_BLOQUEADOS } from "@erp/shared";
 import type { CambiarEstadoPeriodoInput } from "@erp/shared";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
-import { periodosContables } from "../schema";
+import { cierresEjercicio, periodosContables } from "../schema";
 import { registrarAuditoria } from "./auditoria";
+import { bloquearOperaciones } from "./bloqueos";
 
 /** Dado un `YYYY-MM-DD`, calcula el rango [inicio, fin] del mes calendario que lo contiene. */
 export function rangoDelMes(fechaISO: string): { anio: number; mes: number; fechaInicio: string; fechaFin: string } {
@@ -36,8 +38,8 @@ export async function periodoDe(empresaId: string, fechaISO: string, exec: Pick<
 }
 
 /** Periodos contables de una empresa, ordenados cronológicamente. */
-export async function listarPeriodos(empresaId: string) {
-  return db
+export async function listarPeriodos(empresaId: string, exec: Pick<typeof db, "select"> | Tx = db) {
+  return exec
     .select()
     .from(periodosContables)
     .where(eq(periodosContables.empresaId, empresaId))
@@ -77,6 +79,14 @@ function mesAnteriorDe(anio: number, mes: number): { anio: number; mes: number }
   return mes === 1 ? { anio: anio - 1, mes: 12 } : { anio, mes: mes - 1 };
 }
 
+export async function exigirPeriodoAbierto(tx: Tx, empresaId: string, fecha: string) {
+  const periodo = await periodoDe(empresaId, fecha, tx);
+  if (!periodo) throw new Error("No hay un período contable para esa fecha. Genera el ejercicio.");
+  if ((PERIODO_ESTADOS_BLOQUEADOS as readonly string[]).includes(periodo.estado)) {
+    throw new Error(`El período ${periodo.anio}-${String(periodo.mes).padStart(2, "0")} está bloqueado.`);
+  }
+}
+
 /**
  * Cambia el "Status del período" (estilo SAP B1) aplicando las reglas del diseño (3.12):
  * cierres secuenciales (no se puede bloquear/cerrar un mes si el anterior sigue
@@ -93,44 +103,59 @@ export async function cambiarEstadoPeriodo(
     usuarioNombre,
   }: CambiarEstadoPeriodoInput & { usuarioId?: string; usuarioNombre?: string },
 ) {
-  const [periodo] = await db
-    .select()
-    .from(periodosContables)
-    .where(and(eq(periodosContables.id, periodoId), eq(periodosContables.empresaId, empresaId)));
-  if (!periodo) throw new Error("El periodo no existe en esta empresa");
-
-  if (periodo.estado === estado) return periodo;
-
-  const cierra = estado !== "Desbloqueado";
-  // "Reabrir" (exige motivo) solo aplica a un periodo que se cerró de verdad; abrir por
-  // primera vez uno recién generado (nace `Bloqueado`, sin `fechaCierre`) no lo es.
-  const reabre = estado === "Desbloqueado" && periodo.fechaCierre !== null;
-
-  if (reabre && !motivo?.trim()) {
-    throw new Error("Debes indicar un motivo para reabrir un periodo");
-  }
-
-  if (cierra) {
-    const anterior = mesAnteriorDe(periodo.anio, periodo.mes);
-    const [previo] = await db
-      .select({ estado: periodosContables.estado, anio: periodosContables.anio, mes: periodosContables.mes })
-      .from(periodosContables)
-      .where(
-        and(
-          eq(periodosContables.empresaId, empresaId),
-          eq(periodosContables.anio, anterior.anio),
-          eq(periodosContables.mes, anterior.mes),
-        ),
-      );
-    if (previo && previo.estado === "Desbloqueado") {
-      throw new Error(
-        `No puedes cerrar ${periodo.anio}-${String(periodo.mes).padStart(2, "0")} mientras ` +
-          `${previo.anio}-${String(previo.mes).padStart(2, "0")} siga desbloqueado (los cierres son secuenciales)`,
-      );
-    }
-  }
-
   return db.transaction(async (tx) => {
+    // El mismo bloqueo que toman el cierre del ejercicio y las operaciones: el mes no cambia
+    // mientras una está registrando, ni mientras se está cerrando su año.
+    await bloquearOperaciones(tx, empresaId);
+    const [periodo] = await tx
+      .select()
+      .from(periodosContables)
+      .where(and(eq(periodosContables.id, periodoId), eq(periodosContables.empresaId, empresaId)))
+      .for("update");
+    if (!periodo) throw new Error("El periodo no existe en esta empresa");
+
+    if (periodo.estado === estado) return periodo;
+
+    // Lo que se registre en un ejercicio cerrado queda fuera de su asiento de cierre.
+    if (estado !== "Bloqueado") {
+      const [cierre] = await tx
+        .select({ estado: cierresEjercicio.estado })
+        .from(cierresEjercicio)
+        .where(and(eq(cierresEjercicio.empresaId, empresaId), eq(cierresEjercicio.anio, periodo.anio)));
+      if (cierre?.estado === "contabilizado") {
+        throw new Error(`El ejercicio ${periodo.anio} está cerrado: sus meses solo pueden estar bloqueados. Reábrelo primero en Cierre de ejercicio.`);
+      }
+    }
+
+    const cierra = estado !== "Desbloqueado";
+    // "Reabrir" (exige motivo) solo aplica a un periodo que se cerró de verdad; abrir por
+    // primera vez uno recién generado (nace `Bloqueado`, sin `fechaCierre`) no lo es.
+    const reabre = estado === "Desbloqueado" && periodo.fechaCierre !== null;
+
+    if (reabre && !motivo?.trim()) {
+      throw new Error("Debes indicar un motivo para reabrir un periodo");
+    }
+
+    if (cierra) {
+      const anterior = mesAnteriorDe(periodo.anio, periodo.mes);
+      const [previo] = await tx
+        .select({ estado: periodosContables.estado, anio: periodosContables.anio, mes: periodosContables.mes })
+        .from(periodosContables)
+        .where(
+          and(
+            eq(periodosContables.empresaId, empresaId),
+            eq(periodosContables.anio, anterior.anio),
+            eq(periodosContables.mes, anterior.mes),
+          ),
+        );
+      if (previo && previo.estado === "Desbloqueado") {
+        throw new Error(
+          `No puedes cerrar ${periodo.anio}-${String(periodo.mes).padStart(2, "0")} mientras ` +
+            `${previo.anio}-${String(previo.mes).padStart(2, "0")} siga desbloqueado (los cierres son secuenciales)`,
+        );
+      }
+    }
+
     const [actualizado] = await tx
       .update(periodosContables)
       .set({

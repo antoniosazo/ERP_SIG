@@ -19,6 +19,7 @@ import {
 } from "../schema";
 import { cuadroEvolucion } from "./activos-fijos";
 import { resolverCuentaClase } from "./activos-fijos-clases";
+import { exigirPeriodoAbierto } from "./periodos";
 import { calcularCuotaLineal, mesesDepreciablesHasta, periodoDepreciable } from "./activos-fijos-motor";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
@@ -191,6 +192,7 @@ export async function aplicarCorreccionMonetaria(
   }
 
   return db.transaction(async (tx) => {
+    await exigirPeriodoAbierto(tx, empresaId, `${anio}-12-31`);
     const [existente] = await tx
       .select({ id: activosFijosDocumentos.id })
       .from(activosFijosDocumentos)

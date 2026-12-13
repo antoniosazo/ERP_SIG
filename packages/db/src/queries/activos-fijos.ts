@@ -43,7 +43,7 @@ import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { bloquearOperaciones } from "./bloqueos";
 import { exigirSinConciliar } from "./conciliacion";
-import { periodoDe } from "./periodos";
+import { exigirPeriodoAbierto, periodoDe } from "./periodos";
 import { sembrarSeriesActivoFijo, siguienteCodigo } from "./series";
 
 const PERIODO_BLOQUEA_AF = new Set<string>(PERIODO_ESTADOS_BLOQUEADOS);
@@ -192,8 +192,9 @@ async function sumarLineasAF(
   activoId: string,
   libro: LibroContable,
   tipos: ActivoFijoDocTipo[],
+  exec: Pick<typeof db, "select"> | Tx = db,
 ): Promise<number> {
-  const [row] = await db
+  const [row] = await exec
     .select({ total: sql<string>`coalesce(sum(${activosFijosDocumentosLineas.importe}), 0)` })
     .from(activosFijosDocumentosLineas)
     .innerJoin(activosFijosDocumentos, eq(activosFijosDocumentosLineas.documentoId, activosFijosDocumentos.id))
@@ -215,8 +216,9 @@ async function sumarAjusteDepAcumulada(
   activoId: string,
   libro: LibroContable,
   tipos: ActivoFijoDocTipo[],
+  exec: Pick<typeof db, "select"> | Tx = db,
 ): Promise<number> {
-  const [row] = await db
+  const [row] = await exec
     .select({ total: sql<string>`coalesce(sum(${activosFijosDocumentosLineas.depAcumuladaRetirada}), 0)` })
     .from(activosFijosDocumentosLineas)
     .innerJoin(activosFijosDocumentos, eq(activosFijosDocumentosLineas.documentoId, activosFijosDocumentos.id))
@@ -238,20 +240,20 @@ async function sumarAjusteDepAcumulada(
  * `DEP` + `DEP_MAN` contabilizadas menos la dep. acumulada retirada por bajas más la
  * ajustada por CM. Fuente única de verdad (`activos_fijos_documentos_lineas`) —
  * `activos_fijos_valores_periodo` es solo caché de secuenciación del lote mensual, no el
- * saldo real. Usa `db` directo (no `tx`), igual que `periodoDe`: se llama tanto de
- * lecturas sueltas como desde dentro de una transacción, siempre sobre documentos ya
- * contabilizados antes de esa operación.
+ * saldo real. Dentro de una transacción hay que pasarle `tx`: pedir otra conexión
+ * del pool con bloqueos tomados puede dejarlo colgado.
  */
 async function resumenCostoActivo(
   empresaId: string,
   activoId: string,
   libro: LibroContable,
+  exec: Pick<typeof db, "select"> | Tx = db,
 ): Promise<{ costo: number; depAcumulada: number }> {
-  const altas = await sumarLineasAF(empresaId, activoId, libro, ["CAP", "MEJ", "CM"]);
-  const bajasCosto = await sumarLineasAF(empresaId, activoId, libro, ["BAJA_VTA", "BAJA_CAST"]);
-  const depreciado = await sumarLineasAF(empresaId, activoId, libro, ["DEP", "DEP_MAN"]);
-  const bajasDep = await sumarAjusteDepAcumulada(empresaId, activoId, libro, ["BAJA_VTA", "BAJA_CAST"]);
-  const cmDep = await sumarAjusteDepAcumulada(empresaId, activoId, libro, ["CM"]);
+  const altas = await sumarLineasAF(empresaId, activoId, libro, ["CAP", "MEJ", "CM"], exec);
+  const bajasCosto = await sumarLineasAF(empresaId, activoId, libro, ["BAJA_VTA", "BAJA_CAST"], exec);
+  const depreciado = await sumarLineasAF(empresaId, activoId, libro, ["DEP", "DEP_MAN"], exec);
+  const bajasDep = await sumarAjusteDepAcumulada(empresaId, activoId, libro, ["BAJA_VTA", "BAJA_CAST"], exec);
+  const cmDep = await sumarAjusteDepAcumulada(empresaId, activoId, libro, ["CM"], exec);
   return { costo: altas - bajasCosto, depAcumulada: depreciado - bajasDep + cmDep };
 }
 
@@ -438,7 +440,7 @@ async function capitalizarOMejorar(
 ): Promise<{ documentoId: string; asientoId: string; libro: LibroContable }[]> {
   if (!activo.claseId) throw new Error("El activo no tiene clase asignada");
 
-  const periodo = await periodoDe(empresaId, input.fecha);
+  const periodo = await periodoDe(empresaId, input.fecha, tx);
   if (!periodo) throw new Error("No hay un periodo contable para la fecha indicada. Genera el ejercicio.");
   if (PERIODO_BLOQUEA_AF.has(periodo.estado)) {
     throw new Error(`El periodo ${periodo.anio}-${String(periodo.mes).padStart(2, "0")} está bloqueado.`);
@@ -825,6 +827,7 @@ export async function transferirClase(
   ctx: AuditoriaCtx,
 ) {
   return db.transaction(async (tx) => {
+    await exigirPeriodoAbierto(tx, empresaId, input.fecha);
     const [activo] = await tx
       .select()
       .from(activosFijos)
@@ -885,7 +888,7 @@ export async function transferirClase(
         throw new Error(`Configura la cuenta de Activo Fijo (clase o regla GENERAL) para el libro ${v.libro}.`);
       }
 
-      const { costo } = await resumenCostoActivo(empresaId, activoId, v.libro);
+      const { costo } = await resumenCostoActivo(empresaId, activoId, v.libro, tx);
       const requiereReclasificacion = ctaVieja !== ctaNueva && costo > 0;
 
       await tx.insert(activosFijosDocumentosLineas).values({
@@ -1004,7 +1007,7 @@ export async function bajaActivo(activoId: string, empresaId: string, input: Baj
     if (activo.estado !== "Activo") throw new Error("Solo se da de baja un activo en estado Activo");
     if (!activo.claseId) throw new Error("El activo no tiene clase asignada");
 
-    const periodo = await periodoDe(empresaId, input.fecha);
+    const periodo = await periodoDe(empresaId, input.fecha, tx);
     if (!periodo) throw new Error("No hay un periodo contable para la fecha indicada. Genera el ejercicio.");
     if (PERIODO_BLOQUEA_AF.has(periodo.estado)) {
       throw new Error(`El periodo ${periodo.anio}-${String(periodo.mes).padStart(2, "0")} está bloqueado.`);
@@ -1064,7 +1067,7 @@ export async function bajaActivo(activoId: string, empresaId: string, input: Baj
     let asientoId: string | null = null;
 
     for (const v of valoraciones) {
-      const { costo, depAcumulada } = await resumenCostoActivo(empresaId, activoId, v.libro);
+      const { costo, depAcumulada } = await resumenCostoActivo(empresaId, activoId, v.libro, tx);
       if (costo <= 0) continue;
 
       const costoRetirado = costo * pct;

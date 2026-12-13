@@ -84,6 +84,8 @@ describe("copia de prueba de una empresa", { skip: !disponible && "sin Postgres 
     // Y una revalorización de ese stock.
     await d.update(m.productosGrupos).set({ cuentaAumentoLibroMayorDefaultId: imputables[1]!.id }).where(eq(m.productosGrupos.id, grupo.id));
     await m.crearRevalorizacion(id, { fecha: "2026-01-11", lineas: [{ productoId: articulo.id, costoNuevo: 120 }] }, ctx);
+    // Y ese año cerrado: copiar y borrar deben seguir funcionando.
+    await d.insert(m.cierresEjercicio).values({ empresaId: id, anio: 2026, cuentaResultadoId: imputables[1]!.id, montoResultado: "0", estado: "contabilizado" } as never);
   }
 
   before(async () => {

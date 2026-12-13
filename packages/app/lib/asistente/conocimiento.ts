@@ -75,6 +75,7 @@ Cuentas de un documento:
 
 Períodos:
 - Para contabilizar, el período de la fecha debe existir y no estar bloqueado. Las empresas nuevas parten con su primer período bloqueado.
+- Los meses de un ejercicio cerrado solo pueden estar bloqueados: para corregir algo de ese año hay que reabrir primero el ejercicio en Cierre de ejercicio.
 
 Errores conocidos y cómo se resuelven (la pantalla "Determinación de cuentas" es Reglas de imputación):
 ${AYUDAS_ERROR.map((a) => `- ${a.pantalla}: ${a.pasos}`).join("\n")}`;

@@ -198,7 +198,10 @@ export async function copiarDatosDeEmpresa(tx: Tx, empresaId: string): Promise<{
       return sql`${nombre(`c${i}`)} as (insert into ${nombre(n)} (${sql.join(t.columnas.map((c) => nombre(c.nombre)), sql`, `)})
         select ${sql.join(valores, sql`, `)} from ${nombre(n)} s where ${deLaEmpresa(n, t, tablas, empresaId)} returning 1)`;
     });
+  // La copia repite asientos de años ya cerrados, que la base rechaza fuera de aquí (migración 0020).
+  await tx.execute(sql`select set_config('erp.copiando_empresa', 'si', true)`);
   await tx.execute(sql`with ${sql.join(inserciones, sql`, `)} select 1`);
+  await tx.execute(sql`select set_config('erp.copiando_empresa', '', true)`);
 
   const [copia] = await tx.select({ id: empresas.id }).from(empresas).where(eq(empresas.copiaDeEmpresaId, empresaId));
   await rehacerHuellas(tx, copia!.id);

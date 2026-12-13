@@ -1,7 +1,8 @@
 import { hoyEnChile } from "@erp/shared";
 import type { CerrarEjercicioInput } from "@erp/shared";
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, lte, sql } from "drizzle-orm";
 import { db } from "../client";
+import type { Tx } from "../client";
 import { asientosContables, asientosLineas, cierresEjercicio, periodosContables, planCuentas } from "../schema";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
@@ -49,9 +50,9 @@ export type EstadoCierreEjercicio = {
  * (períodos abiertos, año anterior sin cerrar, año ya cerrado). Misma lectura que usa
  * `cerrarEjercicio` para validar, así la UI puede mostrar el motivo antes de intentarlo.
  */
-export async function estadoCierreEjercicio(empresaId: string, anio: number): Promise<EstadoCierreEjercicio> {
+export async function estadoCierreEjercicio(empresaId: string, anio: number, exec: Pick<typeof db, "select"> | Tx = db): Promise<EstadoCierreEjercicio> {
   const bloqueos: string[] = [];
-  const periodos = await listarPeriodos(empresaId);
+  const periodos = await listarPeriodos(empresaId, exec);
   const delAnio = periodos.filter((p) => p.anio === anio);
   if (delAnio.length < 12) {
     bloqueos.push(`Faltan períodos de ${anio}: genera el ejercicio completo antes de cerrarlo.`);
@@ -62,7 +63,7 @@ export async function estadoCierreEjercicio(empresaId: string, anio: number): Pr
 
   const anioAnteriorTienePeriodos = periodos.some((p) => p.anio === anio - 1);
   const [cierreAnterior] = anioAnteriorTienePeriodos
-    ? await db
+    ? await exec
         .select({ estado: cierresEjercicio.estado })
         .from(cierresEjercicio)
         .where(and(eq(cierresEjercicio.empresaId, empresaId), eq(cierresEjercicio.anio, anio - 1)))
@@ -71,7 +72,7 @@ export async function estadoCierreEjercicio(empresaId: string, anio: number): Pr
     bloqueos.push(`Cierra primero el ejercicio ${anio - 1} (los cierres son secuenciales).`);
   }
 
-  const [cierreRow] = await db
+  const [cierreRow] = await exec
     .select()
     .from(cierresEjercicio)
     .where(and(eq(cierresEjercicio.empresaId, empresaId), eq(cierresEjercicio.anio, anio)));
@@ -79,9 +80,9 @@ export async function estadoCierreEjercicio(empresaId: string, anio: number): Pr
     bloqueos.push(`El ejercicio ${anio} ya está cerrado. Reábrelo si necesitas corregirlo.`);
   }
 
-  const plan = await listarPlanCuentasDeEmpresa(empresaId);
+  const plan = await listarPlanCuentasDeEmpresa(empresaId, exec);
   const porId = new Map(plan.map((c) => [c.id, c]));
-  const rows = await db
+  const rows = await exec
     .select({
       cuentaId: asientosLineas.cuentaId,
       debe: sql<string>`coalesce(sum(${asientosLineas.montoDebeFuncional}), 0)`,
@@ -138,7 +139,14 @@ export async function estadoCierreEjercicio(empresaId: string, anio: number): Pr
 
 export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioInput, ctx: AuditoriaCtx) {
   return db.transaction(async (tx) => {
-    const estado = await estadoCierreEjercicio(empresaId, input.anio);
+    // Espera a las operaciones en curso y a quien esté cambiando un período: lo que se suma no cambia.
+    await bloquearOperaciones(tx, empresaId);
+    // El número del asiento se toma antes que el bloqueo del cierre, en el mismo orden que quien
+    // registra (número y después asiento): al revés se esperarían uno al otro.
+    const correlativo = await siguienteCorrelativoAsiento(tx, empresaId, input.anio);
+    // Espera a los asientos del año que se están registrando y detiene a los que vengan.
+    await tx.execute(sql`select pg_advisory_xact_lock(bloqueo_cierre(${empresaId}::uuid, ${input.anio}::int))`);
+    const estado = await estadoCierreEjercicio(empresaId, input.anio, tx);
     if (estado.bloqueos.length) throw new Error(estado.bloqueos[0]);
     if (estado.lineas.length === 0) throw new Error(`No hay movimientos de resultado en ${input.anio}: nada que cerrar.`);
 
@@ -151,7 +159,6 @@ export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioI
     if (cuenta.clase !== "Patrimonio") throw new Error(`La cuenta ${cuenta.codigoCuenta} debe ser de Patrimonio`);
 
     const fecha = `${input.anio}-12-31`;
-    const correlativo = await siguienteCorrelativoAsiento(tx, empresaId, input.anio);
     const [asiento] = await tx
       .insert(asientosContables)
       .values({
@@ -255,14 +262,15 @@ export async function reabrirEjercicio(empresaId: string, anio: number, motivo: 
     if (!cierre) throw new Error(`El ejercicio ${anio} no está cerrado`);
     if (cierre.estado !== "contabilizado" || !cierre.asientoId) throw new Error(`El ejercicio ${anio} no está cerrado`);
 
-    // No se puede reabrir un año si el siguiente ya está cerrado (mismo principio secuencial).
-    const [siguiente] = await tx
-      .select({ estado: cierresEjercicio.estado })
+    // Los cierres son secuenciales: no se reabre un año con otro posterior cerrado, aunque entre
+    // ambos falte alguno.
+    const [posterior] = await tx
+      .select({ anio: cierresEjercicio.anio })
       .from(cierresEjercicio)
-      .where(and(eq(cierresEjercicio.empresaId, empresaId), eq(cierresEjercicio.anio, anio + 1)));
-    if (siguiente?.estado === "contabilizado") {
-      throw new Error(`Reabre primero el ejercicio ${anio + 1} (los cierres son secuenciales).`);
-    }
+      .where(and(eq(cierresEjercicio.empresaId, empresaId), gt(cierresEjercicio.anio, anio), eq(cierresEjercicio.estado, "contabilizado")))
+      .orderBy(desc(cierresEjercicio.anio))
+      .limit(1);
+    if (posterior) throw new Error(`Reabre primero el ejercicio ${posterior.anio} (los cierres son secuenciales).`);
 
     await exigirSinConciliar(tx, cierre.asientoId);
 

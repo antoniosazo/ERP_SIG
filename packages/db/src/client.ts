@@ -171,6 +171,25 @@ export const db = drizzle(
   { schema },
 );
 
+/**
+ * Las reglas que aplica la propia base (SQLSTATE `ERP01`) traen un mensaje para la persona; drizzle
+ * lo envuelve en «Failed query: …», así que se devuelve solo el mensaje.
+ */
+function errorDeRegla(error: unknown): unknown {
+  for (let e = error as { code?: unknown; message?: string; cause?: unknown } | undefined; e; e = e.cause as typeof e) {
+    if (e.code === "ERP01") return new Error(e.message);
+  }
+  return error;
+}
+const transaccion = db.transaction.bind(db);
+db.transaction = (async (...args: Parameters<typeof transaccion>) => {
+  try {
+    return await transaccion(...args);
+  } catch (error) {
+    throw errorDeRegla(error);
+  }
+}) as typeof db.transaction;
+
 /** Base de una firma por URL, sin pasar por el contexto (migraciones y alta de firmas). */
 export function dbDeUrl(url: string) {
   return drizzle(poolDeUrl(url), { schema });

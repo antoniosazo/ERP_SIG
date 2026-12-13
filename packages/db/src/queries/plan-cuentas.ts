@@ -97,8 +97,8 @@ export async function clonarPlanDeCuentas(
 }
 
 /** Árbol de `plan_cuentas` de una empresa, ordenado por código. */
-export async function listarPlanCuentasDeEmpresa(empresaId: string) {
-  return db
+export async function listarPlanCuentasDeEmpresa(empresaId: string, exec: Pick<typeof db, "select"> = db) {
+  return exec
     .select()
     .from(planCuentas)
     .where(eq(planCuentas.empresaId, empresaId))

@@ -1,0 +1,233 @@
+/** Cierre de ejercicio y estados de período con una base real (necesita el Postgres local); sin él se omite. */
+import assert from "node:assert/strict";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import type { CambiarEstadoPeriodoInput } from "@erp/shared";
+import { config } from "dotenv";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import pg from "pg";
+
+config({ path: path.resolve(import.meta.dirname, "../../../../.env"), quiet: true });
+process.env.FIRMAS_PROVEEDOR = "servidor";
+const disponible = !!process.env.PLATAFORMA_DATABASE_URL && !!process.env.FIRMAS_DATABASE_URL;
+
+describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres local configurado" }, () => {
+  const sufijo = Date.now().toString().slice(-7);
+  const ctx = { usuarioId: "00000000-0000-4000-8000-000000000006", usuarioNombre: "Prueba" } as never;
+  let m: typeof import("../index");
+  let firma: string;
+  let empresa: string;
+  let resultado: string;
+
+  before(async () => {
+    m = await import("../index");
+    await m.migrarPlataforma();
+    firma = (await m.crearFirmaContable({ rut: `2${sufijo}-1`, razonSocial: "Cierres", planContratado: "Basico", estado: "Activa" })).id;
+    await m.conFirma(firma, async () => {
+      const [clp] = await m.db.select().from(m.monedas).where(and(isNull(m.monedas.empresaId), eq(m.monedas.codigo, "CLP")));
+      await m.db.insert(m.usuarios).values({ id: (ctx as { usuarioId: string }).usuarioId, nombre: "Prueba", email: "cierres@example.com" });
+      const [plantilla] = await m.db.select().from(m.planCuentasPlantillas).limit(1);
+      empresa = (await m.crearEmpresaConInicializacion({ rut: "76000000-0", razonSocial: "Cerrada", giro: "x", regimenTributario: "General", monedaFuncionalId: clp!.id, permiteMultimoneda: false, aplicaIfrs: false, planCuentasPlantillaId: plantilla!.id, fechaPrimerPeriodoContable: "2026-01-01", estado: "Activa" } as never, ctx)).id;
+      await m.generarEjercicio(empresa, 2026);
+      await m.generarEjercicio(empresa, 2027);
+
+      // Un gasto de 2026, para que haya algo que cerrar.
+      const plan = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.empresaId, empresa));
+      const imputable = (clase: string) => plan.find((c) => c.clase === clase && c.nivelImputable && c.activa)!.id;
+      resultado = imputable("Patrimonio");
+      const [asiento] = await m.db.insert(m.asientosContables)
+        .values({ empresaId: empresa, usuarioId: (ctx as { usuarioId: string }).usuarioId, correlativo: 1, fecha: "2026-06-15", glosa: "Gasto", tipo: "manual", origen: "manual", estado: "contabilizado" } as never)
+        .returning();
+      const linea = (cuentaId: string, debe: string, haber: string) => ({ asientoId: asiento!.id, cuentaId, glosa: "Gasto", montoDebeOrigen: debe, montoHaberOrigen: haber, monedaOrigenId: clp!.id, tipoCambioAplicado: "1", montoDebeFuncional: debe, montoHaberFuncional: haber });
+      await m.db.insert(m.asientosLineas).values([linea(imputable("Costos y Gastos"), "100", "0"), linea(imputable("Activo"), "0", "100")]);
+      await m.db.insert(m.factoresCorreccionMonetaria).values({ anio: 2026, mes: 12, factorPorcentaje: "3" } as never).onConflictDoNothing();
+    });
+  });
+
+  after(async () => {
+    if (!m) return;
+    const { firmasContables } = m.plataforma;
+    const [fila] = await m.dbPlataforma.select().from(firmasContables).where(eq(firmasContables.id, firma));
+    await m.dbPlataforma.delete(firmasContables).where(eq(firmasContables.id, firma));
+    await m.cerrarConexiones();
+    const base = (fila as { baseDatos?: string } | undefined)?.baseDatos;
+    if (!base) return;
+    const servidor = new pg.Client({ connectionString: process.env.FIRMAS_DATABASE_URL });
+    await servidor.connect();
+    await servidor.query(`drop database if exists "${base}" with (force)`);
+    await servidor.end();
+  });
+
+  const periodo = async (anio: number, mes: number) =>
+    (await m.db.select().from(m.periodosContables).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, anio), eq(m.periodosContables.mes, mes))))[0]!;
+  const poner = async (anio: number, mes: number, estado: CambiarEstadoPeriodoInput["estado"]) =>
+    m.cambiarEstadoPeriodo((await periodo(anio, mes)).id, empresa, { estado, motivo: "Prueba" });
+  const cerrar = () => m.cerrarEjercicio(empresa, { anio: 2026, cuentaResultadoId: resultado }, ctx);
+  const reabrir = () => m.reabrirEjercicio(empresa, 2026, "Corregir", ctx);
+  const ABIERTOS = ["Desbloqueado", "Bloqueado excepto ventas", "Período de cierre"] as const;
+
+  test("con el ejercicio cerrado sus meses solo pueden estar bloqueados", async () => {
+    await m.conFirma(firma, async () => {
+      assert.equal((await cerrar()).resultado, -100);
+      for (const mes of [3, 12]) {
+        for (const estado of ABIERTOS) await assert.rejects(poner(2026, mes, estado), /ejercicio 2026 está cerrado/);
+        assert.equal((await periodo(2026, mes)).estado, "Bloqueado");
+      }
+      // Otro año no se ve afectado.
+      assert.equal((await poner(2027, 1, "Desbloqueado")).estado, "Desbloqueado");
+      await poner(2027, 1, "Bloqueado");
+    });
+  });
+
+  test("en un ejercicio cerrado tampoco escriben la transferencia de clase ni la corrección monetaria", async () => {
+    await m.conFirma(firma, async () => {
+      const inexistente = "00000000-0000-4000-8000-0000000000ff";
+      await assert.rejects(m.transferirClase(inexistente, empresa, { claseId: inexistente, fecha: "2026-06-30" } as never, ctx), /está bloqueado/);
+      await assert.rejects(m.aplicarCorreccionMonetaria(empresa, { anio: 2026, modo: "real" } as never, ctx), /está bloqueado/);
+      assert.equal((await m.db.select().from(m.activosFijosDocumentos).where(eq(m.activosFijosDocumentos.empresaId, empresa))).length, 0);
+    });
+  });
+
+  test("al reabrir el ejercicio los meses se pueden abrir de nuevo", async () => {
+    await m.conFirma(firma, async () => {
+      await reabrir();
+      for (const estado of ABIERTOS) assert.equal((await poner(2026, 12, estado)).estado, estado);
+      await assert.rejects(cerrar(), /sin bloquear/);
+      await poner(2026, 12, "Bloqueado");
+    });
+  });
+
+  /** Hasta que otra conexión esté detenida esperando un bloqueo de aviso. */
+  const hastaQueEspere = async () => {
+    for (let i = 0; i < 200; i++) {
+      const [{ n }] = (await m.db.execute(sql`select count(*)::int n from pg_locks l join pg_database d on d.oid = l.database where d.datname = current_database() and l.locktype = 'advisory' and not l.granted`)).rows as [{ n: number }];
+      if (n > 0) return;
+      await new Promise((listo) => setTimeout(listo, 25));
+    }
+    throw new Error("Nadie quedó esperando el bloqueo.");
+  };
+
+  let numero = 100;
+  /** Un asiento sin líneas: basta para probar la regla de la base. */
+  const asentar = (fecha: string, estado: "contabilizado" | "borrador" = "contabilizado") =>
+    m.db.transaction(async (tx) => (await tx.insert(m.asientosContables)
+      .values({ empresaId: empresa, usuarioId: (ctx as { usuarioId: string }).usuarioId, correlativo: estado === "borrador" ? null : ++numero, fecha, glosa: "Directo", tipo: "manual", origen: "manual", estado } as never)
+      .returning())[0]!);
+
+  // Necesitan dos conexiones: una tiene tomado el bloqueo mientras la otra espera.
+  const mientras = async (cambio: (tx: Parameters<Parameters<typeof m.db.transaction>[0]>[0]) => Promise<unknown>, operacion: () => Promise<unknown>, error: RegExp) => {
+    let intento!: Promise<unknown>;
+    await m.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`operaciones:${empresa}`}, 0))`);
+      intento = assert.rejects(operacion(), error);
+      await hastaQueEspere();
+      await cambio(tx);
+    });
+    await intento;
+  };
+
+  test("el cierre espera a quien está abriendo un mes", { skip: process.env.FIRMAS_DB_POOL_MAX === "1" }, async () => {
+    await m.conFirma(firma, async () => {
+      const diciembre = await periodo(2026, 12);
+      await mientras((tx) => tx.update(m.periodosContables).set({ estado: "Desbloqueado" }).where(eq(m.periodosContables.id, diciembre.id)), cerrar, /sin bloquear/);
+      await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(eq(m.periodosContables.id, diciembre.id));
+    });
+  });
+
+  test("abrir un mes espera a quien está cerrando el año", { skip: process.env.FIRMAS_DB_POOL_MAX === "1" }, async () => {
+    await m.conFirma(firma, async () => {
+      // La fila del cierre reabierto vuelve a quedar vigente, como al terminar un cierre.
+      await mientras((tx) => tx.update(m.cierresEjercicio).set({ estado: "contabilizado" }).where(eq(m.cierresEjercicio.empresaId, empresa)), () => poner(2026, 12, "Desbloqueado"), /está cerrado/);
+    });
+  });
+
+  test("la base no admite asientos en un ejercicio cerrado, los escriba quien los escriba", async () => {
+    await m.conFirma(firma, async () => {
+      // El cierre quedó vigente en la prueba anterior o se vuelve a hacer aquí.
+      const [cierre] = await m.db.select().from(m.cierresEjercicio).where(eq(m.cierresEjercicio.empresaId, empresa));
+      if (cierre!.estado !== "contabilizado") await cerrar();
+      await assert.rejects(asentar("2026-06-30"), (e: Error) => e.message.startsWith("El ejercicio 2026 está cerrado"));
+      const borrador = await asentar("2026-06-30", "borrador");
+      await assert.rejects(m.db.transaction((tx) => tx.update(m.asientosContables).set({ estado: "contabilizado", correlativo: 99 }).where(eq(m.asientosContables.id, borrador.id))), /está cerrado/);
+      // Ni moviendo hacia adentro o hacia afuera uno de otro año.
+      const otro = await asentar("2027-03-01");
+      const mover = (id: string, fecha: string) => m.db.transaction((tx) => tx.update(m.asientosContables).set({ fecha }).where(eq(m.asientosContables.id, id)));
+      await assert.rejects(mover(otro.id, "2026-12-31"), /está cerrado/);
+      const [viejo] = await m.db.select().from(m.asientosContables).where(and(eq(m.asientosContables.empresaId, empresa), eq(m.asientosContables.glosa, "Gasto")));
+      await assert.rejects(mover(viejo!.id, "2027-03-01"), /está cerrado/);
+      // Reabierto, vuelve a admitir; y se puede cerrar otra vez.
+      await reabrir();
+      await asentar("2026-06-30", "borrador");
+      await cerrar();
+    });
+  });
+
+  test("un año posterior cerrado impide reabrir, aunque falte uno entre medio", async () => {
+    await m.conFirma(firma, async () => {
+      const [cierre] = await m.db.select().from(m.cierresEjercicio).where(eq(m.cierresEjercicio.empresaId, empresa));
+      await m.db.insert(m.cierresEjercicio).values({ empresaId: empresa, anio: 2028, cuentaResultadoId: cierre!.cuentaResultadoId, montoResultado: "0", estado: "contabilizado" } as never);
+      await assert.rejects(reabrir(), /Reabre primero el ejercicio 2028/);
+      await m.db.delete(m.cierresEjercicio).where(and(eq(m.cierresEjercicio.empresaId, empresa), eq(m.cierresEjercicio.anio, 2028)));
+    });
+  });
+
+  test("un asiento espera a quien está cerrando su año", { skip: process.env.FIRMAS_DB_POOL_MAX === "1" }, async () => {
+    await m.conFirma(firma, async () => {
+      await reabrir();
+      let intento!: Promise<unknown>;
+      await m.db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(bloqueo_cierre(${empresa}::uuid, 2026))`);
+        intento = assert.rejects(asentar("2026-06-30"), /está cerrado/);
+        await hastaQueEspere();
+        await tx.update(m.cierresEjercicio).set({ estado: "contabilizado" }).where(eq(m.cierresEjercicio.empresaId, empresa));
+      });
+      await intento;
+    });
+  });
+
+  test("el cierre espera a los asientos del año que se están registrando", { skip: process.env.FIRMAS_DB_POOL_MAX === "1" }, async () => {
+    await m.conFirma(firma, async () => {
+      await reabrir();
+      const antes = (await m.estadoCierreEjercicio(empresa, 2026)).resultado;
+      let cierre!: ReturnType<typeof cerrar>;
+      await m.db.transaction(async (tx) => {
+        const [gasto] = await tx.select().from(m.asientosContables).where(and(eq(m.asientosContables.empresaId, empresa), eq(m.asientosContables.glosa, "Gasto")));
+        const lineas = await tx.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, gasto!.id));
+        // Otro gasto igual, que todavía no confirma cuando parte el cierre.
+        const [nuevo] = await tx.insert(m.asientosContables)
+          .values({ empresaId: empresa, usuarioId: (ctx as { usuarioId: string }).usuarioId, correlativo: 500, fecha: "2026-07-01", glosa: "Gasto tardío", tipo: "manual", origen: "manual", estado: "contabilizado" } as never)
+          .returning();
+        await tx.insert(m.asientosLineas).values(lineas.map(({ id: _i, ...l }) => ({ ...l, asientoId: nuevo!.id })));
+        cierre = cerrar();
+        await hastaQueEspere();
+      });
+      assert.equal((await cierre).resultado, antes - 100);
+    });
+  });
+
+  // Con una sola conexión en el pool, leer con `db` dentro de la transacción la dejaría colgada.
+  test("la transferencia de clase y la baja de un activo con dos libros leen con su misma transacción", async () => {
+    await m.conFirma(firma, async () => {
+      await m.db.update(m.empresas).set({ aplicaIfrs: true }).where(eq(m.empresas.id, empresa));
+      await poner(2027, 3, "Desbloqueado");
+      const plan = (await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.empresaId, empresa))).filter((c) => c.nivelImputable && c.activa);
+      const [a, b, c] = plan.filter((x) => x.clase === "Activo");
+      const clase = async (codigo: string, ctaActivo: string) => {
+        const creada = await m.crearClaseActivoFijo(empresa, { codigo, nombre: codigo, tipoActivo: "Tangible", activa: true });
+        for (const libro of ["Tributario", "IFRS"] as const) {
+          await m.guardarCuentasClase(creada.id, empresa, { libro, ctaActivo, ctaDepAcumulada: b!.id, ctaCompensacionCapitalizacion: c!.id, ctaValorLibroBaja: c!.id, ctaUtilidadBaja: c!.id, ctaPerdidaBaja: c!.id });
+        }
+        return creada.id;
+      };
+      const origen = await clase("MAQ", a!.id);
+      const destino = await clase("VEH", c!.id);
+      const valoracion = (libro: "Tributario" | "IFRS") => ({ libro, metodoDep: "Lineal" as const, reglaInicio: "Mes siguiente" as const, reglaBaja: "Hasta mes anterior" as const, fechaInicioDep: "2027-03-01", vidaUtilMeses: 36, valorResidual: 0, regimenDepreciacion: "Normal" as const });
+      const activo = await m.crearActivoFijo(empresa, { descripcion: "Torno", claseId: origen, valoraciones: [valoracion("Tributario"), valoracion("IFRS")] }, ctx);
+      await m.capitalizarActivo(activo.id, empresa, { fecha: "2027-03-05", lineas: [{ libro: "Tributario", importe: 900 }, { libro: "IFRS", importe: 900 }] }, ctx);
+      await m.transferirClase(activo.id, empresa, { fecha: "2027-03-10", claseId: destino }, ctx);
+      await m.bajaActivo(activo.id, empresa, { fecha: "2027-03-20", tipo: "Castigo", porcentaje: 100 }, ctx);
+      const [fin] = await m.db.select().from(m.activosFijos).where(eq(m.activosFijos.id, activo.id));
+      assert.equal(fin!.estado, "Dado de baja");
+    });
+  });
+});
