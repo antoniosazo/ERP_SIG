@@ -164,7 +164,7 @@ export async function listarDocumentosAbiertos(
 // ── Registrar (contabiliza al guardar) ──────────────────────────────────────
 
 /** Cuenta de cliente/proveedor: tercero → grupo → regla general. */
-async function cuentaDelTercero(tx: Tx, empresaId: string, tercero: typeof terceros.$inferSelect, esRecibido: boolean) {
+export async function cuentaDelTercero(tx: Tx, empresaId: string, tercero: typeof terceros.$inferSelect, esRecibido: boolean) {
   const grupo = tercero.grupoId
     ? (await tx.select().from(tercerosGrupos).where(eq(tercerosGrupos.id, tercero.grupoId)))[0]
     : undefined;

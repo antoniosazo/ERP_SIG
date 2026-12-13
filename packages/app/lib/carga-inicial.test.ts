@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as XLSX from "xlsx";
-import { MAESTROS_CARGA } from "@erp/shared";
+import { MAESTROS_CARGA, SALDOS_CARGA, type TipoCarga } from "@erp/shared";
 import { leerArchivoCarga, plantillaCarga } from "./carga-inicial";
 
 /** La plantilla descargada, con las filas que escribiría la persona. */
-function llenar(maestro: "cuentas" | "terceros" | "productos", celdas: Record<string, XLSX.CellObject>): Uint8Array {
+function llenar(maestro: TipoCarga, celdas: Record<string, XLSX.CellObject>): Uint8Array {
   const libro = XLSX.read(plantillaCarga(maestro, [{ titulo: "Lista", valores: ["a", "b"] }]), { type: "array", cellNF: true });
   Object.assign(libro.Sheets.Carga!, celdas);
   return new Uint8Array(XLSX.write(libro, { type: "array", bookType: "xlsx" }) as ArrayBuffer);
@@ -62,4 +62,26 @@ test("no cambia en silencio lo que se ve en Excel", () => {
   const combinado = new Uint8Array(XLSX.write(libro, { type: "array", bookType: "xlsx" }) as ArrayBuffer);
   assert.throws(() => leerArchivoCarga("productos", combinado), /celdas combinadas \(fila 2\)/);
   assert.throws(() => leer({ A6000: texto("lejos"), "!ref": "A1:J6000" as never }), /más allá de la fila 5000/);
+});
+
+test("lee las fechas de Excel o escritas a mano, sin correrlas de día", () => {
+  for (const saldo of SALDOS_CARGA) assert.throws(() => leerArchivoCarga(saldo, plantillaCarga(saldo)), /no tiene filas/);
+  const leer = (celda: XLSX.CellObject) => leerArchivoCarga("porCobrar", llenar("porCobrar", { A2: texto("76111111-6"), C2: texto("33"), D2: texto("0012"), E2: celda, G2: numero(100) }));
+  const emision = (celda: XLSX.CellObject) => leer(celda).filas[0]?.valores.fechaEmision;
+  // 46.023 es el 01-01-2026 en el calendario de Excel.
+  assert.equal(emision({ t: "n", v: 46023, z: "dd/mm/yyyy" }), "2026-01-01");
+  assert.equal(emision(texto("5-3-2026")), "2026-03-05");
+  assert.equal(emision(texto("05/03/2026")), "2026-03-05");
+  assert.equal(emision(texto("2026-03-05")), "2026-03-05");
+  assert.equal(leer(texto("5-3-2026")).filas[0]!.valores.folio, "0012");
+  for (const mala of [texto("31-02-2026"), texto("03-2026"), numero(46023)]) assert.match(leer(mala).errores[0]!.mensaje, /no es una fecha/);
+});
+
+test("no inventa miles ni redondea la tasa", () => {
+  const leer = (saldo: XLSX.CellObject, tasa: XLSX.CellObject) =>
+    leerArchivoCarga("porPagar", llenar("porPagar", { A2: texto("76111111-6"), C2: texto("33"), D2: texto("1"), E2: texto("1-1-2026"), G2: saldo, I2: tasa })).filas[0]!.valores;
+  const uno = leer(texto("0.004"), numero(900.123456));
+  assert.deepEqual([uno.saldo, uno.tipoCambio], ["0.004", "900.123456"]);
+  assert.equal(leer(numero(10.00001), numero(1)).saldo, "10.00001");
+  assert.equal(leer(texto("12.345"), numero(1)).saldo, "12345");
 });

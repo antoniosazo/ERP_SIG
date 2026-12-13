@@ -107,6 +107,7 @@ export async function asignarCarpetaDocumento(empresaId: string, documentoId: st
       .where(and(eq(documentosCompra.id, documentoId), eq(documentosCompra.empresaId, empresaId)))
       .for("update");
     if (!doc) throw new Error("El documento no existe en esta empresa.");
+    if (carpetaId && doc.esApertura) throw new Error("Un saldo inicial no va en una carpeta de importación.");
     if (doc.carpetaId) await exigirCarpetaAbierta(tx, empresaId, doc.carpetaId);
     if (doc.carpetaId && doc.carpetaId !== carpetaId) await exigirSinPrecioEntrega(tx, empresaId, [doc.id]);
     const ids = [doc.id];
@@ -126,6 +127,7 @@ export async function asignarCarpetaDocumento(empresaId: string, documentoId: st
             eq(documentosCompra.empresaId, empresaId),
             isNull(documentosCompra.carpetaId),
             ne(documentosCompra.estado, "anulado"),
+            eq(documentosCompra.esApertura, false),
             or(
               inArray(documentosCompra.documentoBaseId, frontera),
               inArray(documentosCompra.pedidoAnticipoId, frontera),
@@ -167,7 +169,7 @@ export async function documentosSinCarpeta(empresaId: string) {
     .select(columnasDoc)
     .from(documentosCompra)
     .innerJoin(terceros, eq(terceros.id, documentosCompra.terceroId))
-    .where(and(eq(documentosCompra.empresaId, empresaId), isNull(documentosCompra.carpetaId), ne(documentosCompra.estado, "anulado")))
+    .where(and(eq(documentosCompra.empresaId, empresaId), isNull(documentosCompra.carpetaId), ne(documentosCompra.estado, "anulado"), eq(documentosCompra.esApertura, false)))
     .orderBy(desc(documentosCompra.fechaEmision), desc(documentosCompra.numeroInterno))
     .limit(200);
 }

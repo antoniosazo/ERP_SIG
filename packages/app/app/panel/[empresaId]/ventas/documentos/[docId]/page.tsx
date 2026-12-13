@@ -1,3 +1,4 @@
+import { SaldoInicialDocumento } from "@/components/panel/saldo-inicial-documento";
 import { EnlaceDetalle } from "@/components/panel/enlace-detalle";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -67,6 +68,24 @@ export default async function DocumentoVentaDetallePage({
   const puedeAnular = acceso.permisos.has("ventas.documentos.anular");
   const puedeConsultar = acceso.permisos.has("ventas.documentos.consultar");
   const puedePagar = acceso.permisos.has("tesoreria.pagos.crear");
+
+  if (documento.esApertura) {
+    const [tipos, divisas] = await Promise.all([listarTiposDocumento(), listarMonedasDeEmpresa(empresaId)]);
+    return (
+      <SaldoInicialDocumento
+        empresaId={empresaId}
+        origen="venta"
+        documento={documento}
+        clase={documento.clase}
+        tipoDocumento={tipos.find((t) => t.id === documento.tipoDocumentoId)?.nombre ?? documento.clase}
+        moneda={divisas.find((m) => m.id === documento.monedaId)?.codigo ?? ""}
+        volver={`/panel/${empresaId}/ventas/${VENTA_CLASE_META[documento.clase].slug}`}
+        verMapa={puedeConsultar}
+        puedeAnular={puedeAnular}
+        puedePagar={puedePagar}
+      />
+    );
+  }
 
   const esFactura = documento.clase === "Factura";
   const [

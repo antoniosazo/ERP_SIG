@@ -1,5 +1,5 @@
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { date, index, integer, numeric, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, date, index, integer, numeric, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { idColumn, montoColumn, timestampsColumns } from "./columns.helpers";
 import { documentoModalidadEnum, documentoVentaClaseEnum, documentoVentaEstadoEnum } from "./enums";
@@ -72,6 +72,8 @@ export const documentosVenta = pgTable(
       onDelete: "set null",
     }),
     motivoAnulacion: text("motivo_anulacion"),
+    /** Saldo anterior al sistema (carga inicial): sin líneas ni IVA; no es una venta ni una compra del período. */
+    esApertura: boolean("es_apertura").notNull().default(false),
     /** Estado del documento en el Registro de Ventas del SII (importación RCV). */
     estadoRcv: text("estado_rcv"),
     ...timestampsColumns,

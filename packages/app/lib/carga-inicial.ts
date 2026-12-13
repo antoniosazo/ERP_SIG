@@ -1,6 +1,6 @@
 /** Plantilla y lectura del archivo Excel de la carga inicial. La validación de fondo está en la base. */
 import * as XLSX from "xlsx";
-import { COLUMNAS_CARGA, MAX_FILAS_CARGA, textoLlano, type ColumnaCarga, type FilaCarga, type MaestroCarga } from "@erp/shared";
+import { COLUMNAS_CARGA, MAX_FILAS_CARGA, textoLlano, type ColumnaCarga, type FilaCarga, type TipoCarga } from "@erp/shared";
 
 export type ListaAyuda = { titulo: string; valores: string[] };
 
@@ -9,10 +9,10 @@ const FILAS_LEIDAS = 5000;
 const SI = ["si", "s", "x", "1", "verdadero", "true"];
 const NO = ["no", "n", "0", "falso", "false"];
 /** Columnas donde Excel no puede haber convertido el texto en número: «1.10» quedaría como 1.1. */
-const CODIGOS = ["codigo", "cuentaContable", "grupo"];
+const CODIGOS = ["codigo", "cuentaContable", "grupo", "folio", "tipoDocumento"];
 
 /** Todas las filas admitidas llevan formato Texto: así Excel no come los ceros de un código. */
-export function plantillaCarga(maestro: MaestroCarga, listas: ListaAyuda[] = []): Uint8Array {
+export function plantillaCarga(maestro: TipoCarga, listas: ListaAyuda[] = []): Uint8Array {
   const columnas = COLUMNAS_CARGA[maestro];
   const hoja = XLSX.utils.aoa_to_sheet([columnas.map((c) => (c.obligatoria ? `${c.titulo} *` : c.titulo))]);
   columnas.forEach((c, i) => {
@@ -41,15 +41,41 @@ export function plantillaCarga(maestro: MaestroCarga, listas: ListaAyuda[] = [])
 function numero(texto: string): string {
   const limpio = texto.replace(/[$\s]/g, "");
   // Formato chileno: punto de miles y coma decimal. «1234.5», sin miles, también se entiende.
-  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(limpio) || /^-?\d+(,\d+)?$/.test(limpio)) return limpio.replace(/\./g, "").replace(",", ".");
+  // Un grupo de miles no empieza en cero: «0.004» es cuatro milésimas, no 4.
+  if (/^-?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(limpio) || /^-?\d+(,\d+)?$/.test(limpio)) return limpio.replace(/\./g, "").replace(",", ".");
   if (/^-?\d+\.\d+$/.test(limpio)) return limpio;
   throw new Error(`«${texto}» no es un número`);
 }
 
-/** Los montos se guardan con 4 decimales y hasta 14 cifras enteras. */
-function monto(valor: number): string {
+/** Los montos se guardan con 4 decimales y hasta 14 cifras enteras; las tasas, con 6. */
+function monto(valor: number, clave: string): string {
   if (!Number.isFinite(valor) || Math.abs(valor) >= 1e14) throw new Error("el número es demasiado grande");
-  return String(Math.round(valor * 10000) / 10000);
+  // El saldo conserva 6 para que la base rechace lo que sobra en vez de redondearlo sin avisar.
+  const factor = clave === "tipoCambio" || clave === "saldo" ? 1e6 : 1e4;
+  return String(Math.round(valor * factor) / factor);
+}
+
+/** Fecha de una celda de Excel o escrita a mano (dd-mm-aaaa, dd/mm/aaaa o aaaa-mm-dd), en ISO. */
+function fecha(celda: XLSX.CellObject): string {
+  let partes: [number, number, number] | null = null;
+  if (celda.t === "n") {
+    // Sin convertir a `Date`: la zona horaria del servidor podría correr un día.
+    const f = celda.z && XLSX.SSF.is_date(String(celda.z)) ? XLSX.SSF.parse_date_code(celda.v as number) : null;
+    if (f) partes = [f.y, f.m, f.d];
+  } else {
+    const texto = String(celda.v).trim();
+    if (!texto) return "";
+    const chilena = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(texto);
+    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto);
+    if (chilena) partes = [Number(chilena[3]), Number(chilena[2]), Number(chilena[1])];
+    else if (iso) partes = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  }
+  if (partes) {
+    const [a, m, d] = partes;
+    const real = new Date(Date.UTC(a, m - 1, d));
+    if (a >= 1900 && real.getUTCMonth() === m - 1 && real.getUTCDate() === d) return `${a}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  }
+  throw new Error("no es una fecha (escríbela como dd-mm-aaaa)");
 }
 
 function valorDeCelda(columna: ColumnaCarga, celda: XLSX.CellObject | undefined): string {
@@ -57,6 +83,7 @@ function valorDeCelda(columna: ColumnaCarga, celda: XLSX.CellObject | undefined)
   if (celda.f && celda.v === undefined) throw new Error("la fórmula no tiene un resultado guardado; pega el valor");
   if (celda.v === undefined || celda.v === null) return "";
   if (celda.t === "e") throw new Error("la celda tiene un error de Excel");
+  if (columna.tipo === "fecha") return fecha(celda);
   if (celda.t === "n" && celda.z && XLSX.SSF.is_date(String(celda.z))) throw new Error("la celda es una fecha");
   if (columna.tipo === "si-no") {
     if (celda.t === "b") return celda.v ? "si" : "no";
@@ -67,9 +94,9 @@ function valorDeCelda(columna: ColumnaCarga, celda: XLSX.CellObject | undefined)
     throw new Error("escribe Sí o No");
   }
   if (columna.tipo === "numero") {
-    if (celda.t === "n") return monto(celda.v as number);
+    if (celda.t === "n") return monto(celda.v as number, columna.clave);
     const texto = String(celda.v).trim();
-    return texto ? monto(Number(numero(texto))) : "";
+    return texto ? monto(Number(numero(texto)), columna.clave) : "";
   }
   if (celda.t === "n" && !Number.isInteger(celda.v) && CODIGOS.includes(columna.clave)) {
     throw new Error("Excel lo guardó como número; escríbelo en una celda con formato Texto");
@@ -85,7 +112,7 @@ function valorDeCelda(columna: ColumnaCarga, celda: XLSX.CellObject | undefined)
 
 export type ArchivoCarga = { filas: FilaCarga[]; errores: { fila: number; mensaje: string }[]; ignoradas: string[] };
 
-export function leerArchivoCarga(maestro: MaestroCarga, bytes: Uint8Array): ArchivoCarga {
+export function leerArchivoCarga(maestro: TipoCarga, bytes: Uint8Array): ArchivoCarga {
   let libro: XLSX.WorkBook;
   try {
     libro = XLSX.read(bytes, { type: "array", cellNF: true, sheetRows: FILAS_LEIDAS });
@@ -97,6 +124,10 @@ export function leerArchivoCarga(maestro: MaestroCarga, bytes: Uint8Array): Arch
   const completo = hoja["!fullref"] as string | undefined;
   if (completo && XLSX.utils.decode_range(completo).e.r >= FILAS_LEIDAS) {
     throw new Error(`La hoja llega más allá de la fila ${FILAS_LEIDAS}: borra las filas sobrantes`);
+  }
+  // Con el calendario de 1904 (libros antiguos de Mac) las fechas saldrían corridas cuatro años.
+  if (libro.Workbook?.WBProps?.date1904 && COLUMNAS_CARGA[maestro].some((c) => c.tipo === "fecha")) {
+    throw new Error("El libro usa el calendario de 1904: copia los datos a la plantilla");
   }
   const rango = XLSX.utils.decode_range(hoja["!ref"]);
   const celda = (r: number, c: number) => hoja[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined;

@@ -51,16 +51,16 @@ type Preparado = {
   grabar: (ctx: AuditoriaCtx) => Promise<void>;
 };
 
-function elegir<T extends string>(lista: readonly T[], valor: string, titulo: string): T | undefined {
+export function elegir<T extends string>(lista: readonly T[], valor: string, titulo: string): T | undefined {
   if (!valor) return undefined;
   const hallado = lista.find((o) => llano(o) === llano(valor));
   if (!hallado) throw new Error(`${titulo}: «${valor}» no es válido (usa ${lista.join(", ")})`);
   return hallado;
 }
 
-const siNo = (v: string, porDefecto: boolean) => (v ? v === "si" : porDefecto);
+export const siNo = (v: string, porDefecto: boolean) => (v ? v === "si" : porDefecto);
 
-function validar<T>(maestro: MaestroCarga, resultado: { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } }, nombres: Record<string, string> = {}): T {
+export function validar<T>(maestro: MaestroCarga, resultado: { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } }, nombres: Record<string, string> = {}): T {
   if (resultado.success) return resultado.data;
   const issue = resultado.error.issues[0]!;
   const campo = String(issue.path[0] ?? "");
@@ -69,7 +69,7 @@ function validar<T>(maestro: MaestroCarga, resultado: { success: true; data: T }
 }
 
 /** Recorre las filas juntando el error de cada una. `preparar` devuelve el motivo si la fila se omite. */
-function revisar(filas: FilaCarga[], preparar: (f: FilaCarga, v: (clave: string) => string) => string | void) {
+export function revisar(filas: FilaCarga[], preparar: (f: FilaCarga, v: (clave: string) => string) => string | void) {
   const omitidas: AvisoCarga[] = [];
   const errores: AvisoCarga[] = [];
   for (const f of filas) {
@@ -85,13 +85,13 @@ function revisar(filas: FilaCarga[], preparar: (f: FilaCarga, v: (clave: string)
 }
 
 /** Marca la llave como usada y rechaza que el archivo la repita. */
-function unaVez(vistas: Map<string, number>, llave: string, fila: number, que: string) {
+export function unaVez(vistas: Map<string, number>, llave: string, fila: number, que: string) {
   const antes = vistas.get(llave);
   if (antes !== undefined) throw new Error(`${que} está repetido en el archivo (fila ${antes})`);
   vistas.set(llave, fila);
 }
 
-async function enTandas<T>(filas: T[], insertar: (tanda: T[]) => Promise<unknown>) {
+export async function enTandas<T>(filas: T[], insertar: (tanda: T[]) => Promise<unknown>) {
   for (let i = 0; i < filas.length; i += 500) await insertar(filas.slice(i, i + 500));
 }
 
@@ -151,7 +151,7 @@ const CUENTA_DE_SOCIO: Partial<Record<(typeof TIPO_TERCERO)[number], { clase: st
 };
 
 /** «01234567-4» y «1234567-4» son la misma persona. */
-const sinCeros = (rut: string) => rut.replace(/^0+(?=\d)/, "");
+export const sinCeros = (rut: string) => rut.replace(/^0+(?=\d)/, "");
 
 async function prepararTerceros(tx: Tx, empresaId: string, filas: FilaCarga[]): Promise<Preparado> {
   const actuales = await tx.select().from(terceros).where(eq(terceros.empresaId, empresaId));

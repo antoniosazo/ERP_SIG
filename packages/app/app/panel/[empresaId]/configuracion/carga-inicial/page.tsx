@@ -1,3 +1,4 @@
+import { cuentaSirveDePuente, db, listarPlanCuentasDeEmpresa, resolverCuentaGeneral } from "@erp/db";
 import { CargaInicial } from "@/components/panel/carga-inicial";
 import { TypographyHeading } from "@/components/ui/typography";
 import { exigirVerRuta } from "@/lib/auth-helpers";
@@ -9,12 +10,16 @@ export const maxDuration = 300;
 export default async function CargaInicialPage({ params }: { params: Promise<{ empresaId: string }> }) {
   const { empresaId } = await params;
   const acceso = await exigirVerRuta(empresaId, "/configuracion/carga-inicial");
+  const conSaldos = acceso.permisos.has("ventas.documentos.crear") || acceso.permisos.has("compras.documentos.crear");
+  const [plan, cuentaApertura] = conSaldos
+    ? await Promise.all([listarPlanCuentasDeEmpresa(empresaId), resolverCuentaGeneral(db, empresaId, "general", "apertura")])
+    : [[], null];
 
   return (
     <>
       <TypographyHeading
         title="Carga inicial"
-        description="Sube los maestros de la empresa desde Excel. Solo agrega: lo que ya existe no se toca."
+        description="Sube desde Excel los maestros y los saldos pendientes de la empresa. Solo agrega: lo que ya existe no se toca."
       />
       <CargaInicial
         empresaId={empresaId}
@@ -22,7 +27,12 @@ export default async function CargaInicialPage({ params }: { params: Promise<{ e
           ...(acceso.permisos.has("contabilidad.plan-cuentas.editar") ? (["cuentas"] as const) : []),
           ...(acceso.permisos.has("socios.terceros.editar") ? (["terceros"] as const) : []),
           ...(acceso.permisos.has("inventario.productos.editar") ? (["productos"] as const) : []),
+          ...(acceso.permisos.has("ventas.documentos.crear") ? (["porCobrar"] as const) : []),
+          ...(acceso.permisos.has("compras.documentos.crear") ? (["porPagar"] as const) : []),
         ]}
+        cuentasApertura={plan.filter(cuentaSirveDePuente).map((c) => ({ id: c.id, label: `${c.codigoCuenta} ${c.nombreCuenta}` }))}
+        cuentaApertura={cuentaApertura ?? ""}
+        fechaApertura={acceso.empresa.fechaPrimerPeriodoContable ?? ""}
       />
     </>
   );

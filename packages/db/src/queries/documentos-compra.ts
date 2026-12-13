@@ -17,6 +17,7 @@ import { cuentasDeControl } from "./cuentas-control";
 import { db } from "../client";
 import type { Tx } from "../client";
 import {
+  siiDtesPendientes,
   asientosContables,
   asientosLineas,
   carpetasImportacion,
@@ -2980,8 +2981,15 @@ export async function anularDocumentoCompra(
       estado: "anulado",
       asientoReversaId,
       motivoAnulacion: motivo,
+      // Un saldo inicial anulado deja libre su folio, para poder cargarlo de nuevo bien.
+      ...(doc.esApertura ? { folio: null, glosa: `${doc.glosa ?? "Saldo inicial"} · folio ${doc.folio} anulado` } : {}),
       updatedAt: new Date(),
     }).where(and(eq(documentosCompra.id, id), eq(documentosCompra.empresaId, empresaId))).returning();
+      // El DTE de la bandeja que apuntaba a este saldo queda descartado: no se contabiliza solo.
+      if (doc.esApertura) {
+        await tx.update(siiDtesPendientes).set({ estado: "descartado", documentoId: null, resueltoEn: new Date() })
+          .where(and(eq(siiDtesPendientes.empresaId, empresaId), eq(siiDtesPendientes.documentoId, id)));
+      }
     await registrarAuditoria(tx, {
       empresaId,
       ctx: { ...ctx, motivo },

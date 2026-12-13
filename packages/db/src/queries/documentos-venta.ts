@@ -10,6 +10,7 @@ import { cuentasDeControl } from "./cuentas-control";
 import { db } from "../client";
 import type { Tx } from "../client";
 import {
+  siiDtesPendientes,
   asientosContables,
   asientosLineas,
   categoriasContables,
@@ -1496,6 +1497,14 @@ export async function anularDocumentoVenta(
     if (await tienePagosAplicados(tx, empresaId, "venta", id)) {
       throw new Error("El documento tiene pagos aplicados: anula primero el pago.");
     }
+    const [dependiente] = await tx
+      .select({ numeroInterno: documentosVenta.numeroInterno })
+      .from(documentosVenta)
+      .where(and(eq(documentosVenta.empresaId, empresaId), eq(documentosVenta.documentoReferenciaId, id), ne(documentosVenta.estado, "anulado")))
+      .limit(1);
+    if (dependiente) {
+      throw new Error(`No se puede anular: el documento posterior ${dependiente.numeroInterno ?? "sin número"} sigue activo. Anúlalo o descártalo primero.`);
+    }
 
     if (doc.asientoId) await exigirSinConciliar(tx, doc.asientoId);
     if (doc.estado === "contabilizado" && doc.asientoId) {
@@ -1571,10 +1580,17 @@ export async function anularDocumentoVenta(
           estado: "anulado",
           asientoReversaId: reversa.id,
           motivoAnulacion: motivo,
+      // Un saldo inicial anulado deja libre su folio, para poder cargarlo de nuevo bien.
+        ...(doc.esApertura ? { folio: null, glosa: `${doc.glosa ?? "Saldo inicial"} · folio ${doc.folio} anulado` } : {}),
           updatedAt: new Date(),
         })
         .where(and(eq(documentosVenta.id, id), eq(documentosVenta.empresaId, empresaId)))
         .returning();
+      // El DTE de la bandeja que apuntaba a este saldo queda descartado: no se contabiliza solo.
+      if (doc.esApertura) {
+        await tx.update(siiDtesPendientes).set({ estado: "descartado", documentoId: null, resueltoEn: new Date() })
+          .where(and(eq(siiDtesPendientes.empresaId, empresaId), eq(siiDtesPendientes.documentoId, id)));
+      }
 
       if (ctx) {
         await registrarAuditoria(tx, {
@@ -1654,6 +1670,9 @@ export async function crearNotaCreditoDesdeFactura(
     }
     if (factura.estado !== "contabilizado") {
       throw new Error("La factura debe estar contabilizada");
+    }
+    if (factura.esApertura) {
+      throw new Error("Un saldo inicial no tiene líneas que copiar: registra la nota de crédito como documento nuevo, indicando esta factura como referencia.");
     }
     await validarTipoDocumentoVenta(tx, tipoDocumentoId, "Nota de Crédito");
 

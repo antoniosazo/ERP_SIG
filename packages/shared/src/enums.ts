@@ -316,6 +316,8 @@ export const DETERMINACION_ROL = [
   "costo_venta",
   /** Cuenta de Patrimonio donde se traspasa la utilidad/pérdida al cerrar el ejercicio. */
   "resultado_ejercicio",
+  /** Cuenta puente contra la que se cargan los saldos iniciales; al terminar la apertura queda en cero. */
+  "apertura",
   // Fallback general de Activo Fijo — una clase de activo puede tener sus propias
   // cuentas (activos_fijos_clases_cuentas) que pisan este valor por empresa.
   "activo_fijo",

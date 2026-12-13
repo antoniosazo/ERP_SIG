@@ -8,6 +8,11 @@ import { NATURALEZA_CUENTA, TIPO_CUENTA, TIPO_TERCERO, PRODUCTO_TIPO, CLASIFICAC
 export const MAESTROS_CARGA = ["cuentas", "terceros", "productos"] as const;
 export type MaestroCarga = (typeof MAESTROS_CARGA)[number];
 
+/** Facturas pendientes al empezar a usar el sistema. */
+export const SALDOS_CARGA = ["porCobrar", "porPagar"] as const;
+export type SaldoCarga = (typeof SALDOS_CARGA)[number];
+export type TipoCarga = MaestroCarga | SaldoCarga;
+
 export const MAX_FILAS_CARGA = 2000;
 /** El cuerpo de una Server Action admite 1 MB y el archivo viaja en base64 (un tercio más). */
 export const MAX_BYTES_CARGA = 700 * 1024;
@@ -15,14 +20,29 @@ export const MAX_BYTES_CARGA = 700 * 1024;
 export type ColumnaCarga = {
   clave: string;
   titulo: string;
-  tipo: "texto" | "numero" | "si-no";
+  tipo: "texto" | "numero" | "si-no" | "fecha";
   obligatoria?: boolean;
   ayuda: string;
 };
 
 const opciones = (lista: readonly string[]) => lista.join(", ");
 
-export const COLUMNAS_CARGA: Record<MaestroCarga, readonly ColumnaCarga[]> = {
+const columnasDeSaldos = (tipos: string): readonly ColumnaCarga[] => [
+  { clave: "rut", titulo: "RUT", tipo: "texto", obligatoria: true, ayuda: "De un socio ya cargado. Extranjeros: 55555555-5" },
+  { clave: "nombre", titulo: "Nombre", tipo: "texto", ayuda: "Solo para extranjeros: razón social o identificación del socio" },
+  { clave: "tipoDocumento", titulo: "Tipo de documento", tipo: "texto", obligatoria: true, ayuda: `Código SII: ${tipos}` },
+  { clave: "folio", titulo: "Folio", tipo: "texto", obligatoria: true, ayuda: "El número real del documento" },
+  { clave: "fechaEmision", titulo: "Fecha de emisión", tipo: "fecha", obligatoria: true, ayuda: "dd-mm-aaaa" },
+  { clave: "fechaVencimiento", titulo: "Fecha de vencimiento", tipo: "fecha", ayuda: "Vacío: según los días de pago del socio" },
+  { clave: "saldo", titulo: "Saldo pendiente", tipo: "numero", obligatoria: true, ayuda: "Lo que falta por pagar, no el total original. En la moneda del documento, con punto de miles y coma decimal" },
+  { clave: "moneda", titulo: "Moneda", tipo: "texto", ayuda: "Vacío: la de la empresa. Ej.: USD" },
+  { clave: "tipoCambio", titulo: "Tipo de cambio", tipo: "numero", ayuda: "Solo moneda extranjera: el de la fecha del documento" },
+  { clave: "glosa", titulo: "Glosa", tipo: "texto", ayuda: "" },
+];
+
+export const COLUMNAS_CARGA: Record<TipoCarga, readonly ColumnaCarga[]> = {
+  porCobrar: columnasDeSaldos("33 (factura), 34 (exenta), 46, 56 (nota de débito)"),
+  porPagar: columnasDeSaldos("33, 34, 46, 56 (nota de débito), HON, EXT, EXT-ND"),
   cuentas: [
     { clave: "codigo", titulo: "Código", tipo: "texto", obligatoria: true, ayuda: "El de la cuenta padre, un punto y un número de hasta 6 cifras. Ej.: 1.1.1.5" },
     { clave: "nombre", titulo: "Nombre", tipo: "texto", obligatoria: true, ayuda: "Nombre de la cuenta" },
@@ -64,6 +84,16 @@ export const COLUMNAS_CARGA: Record<MaestroCarga, readonly ColumnaCarga[]> = {
 
 /** Para comparar textos escritos a mano: sin mayúsculas, tildes ni espacios sobrantes. */
 export const textoLlano = (v: string) => v.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().replace(/\s+/g, " ").toLowerCase();
+
+/** Lo que además del archivo necesita una carga de saldos. */
+export const aperturaSchema = z.object({
+  fechaApertura: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Indica la fecha de apertura")
+    .refine((v) => new Date(`${v}T00:00:00Z`).toJSON()?.startsWith(v) === true, "La fecha de apertura no existe"),
+  cuentaAperturaId: z.string().uuid("Elige la cuenta puente de apertura"),
+});
+export type AperturaCarga = z.infer<typeof aperturaSchema>;
 
 export const filasCargaSchema = z
   .array(z.object({ fila: z.number().int().positive(), valores: z.record(z.string(), z.string()) }))

@@ -18,6 +18,30 @@ export async function listarReglasDeterminacion(empresaId: string) {
  * Fija (o borra, si `cuentaId` es null) la regla GENERAL para un `(contexto, rol)`.
  * RN-07: la cuenta debe ser imputable, activa y de la empresa.
  */
+export const REQUISITOS_PUENTE =
+  "debe ser de Activo, Pasivo o Patrimonio, imputable, activa, sin ser de banco, caja, clientes o proveedores, y sin exigir socio o centro de costo";
+
+/** La cuenta puente: de balance y simple, para que no toque el resultado y el saldo se pueda seguir. */
+export function cuentaSirveDePuente(c: {
+  clase: string;
+  nivelImputable: boolean;
+  activa: boolean;
+  tipoCuenta: string;
+  requiereAnalisisTerceros: boolean;
+  requiereCentroCosto: boolean;
+  modoMoneda: string;
+}) {
+  return (
+    ["Activo", "Pasivo", "Patrimonio"].includes(c.clase) &&
+    c.nivelImputable &&
+    c.activa &&
+    !["Banco", "Caja", "Cliente", "Proveedor"].includes(c.tipoCuenta) &&
+    !c.requiereAnalisisTerceros &&
+    !c.requiereCentroCosto &&
+    c.modoMoneda !== "Extranjera fija"
+  );
+}
+
 export async function guardarReglaDeterminacion(
   empresaId: string,
   input: GuardarReglaDeterminacionInput,
@@ -57,7 +81,7 @@ export async function guardarReglaDeterminacion(
     }
 
     const [cuenta] = await tx
-      .select({ activa: planCuentas.activa, nivelImputable: planCuentas.nivelImputable })
+      .select()
       .from(planCuentas)
       .where(and(eq(planCuentas.id, input.cuentaId), eq(planCuentas.empresaId, empresaId)));
     if (!cuenta) throw new Error("La cuenta no existe en esta empresa");
@@ -65,6 +89,7 @@ export async function guardarReglaDeterminacion(
     if (!cuenta.nivelImputable) {
       throw new Error("La regla debe apuntar a una cuenta imputable (que reciba movimientos)");
     }
+    if (input.rol === "apertura" && !cuentaSirveDePuente(cuenta)) throw new Error(`La cuenta ${cuenta.codigoCuenta} no sirve de puente de apertura: ${REQUISITOS_PUENTE}`);
 
     const [regla] = await tx
       .insert(reglasDeterminacionCuenta)

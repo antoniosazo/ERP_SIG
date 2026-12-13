@@ -16,6 +16,7 @@ export const FILAS_DETERMINACION: { contexto: DeterminacionContexto; rol: Determ
   { contexto: "compra", rol: "diferencia_cambio", label: "Diferencia de cambio", ayuda: "Ganancia o pérdida al facturar, pagar o cobrar en moneda extranjera a una tasa distinta (incluye los cobros de ventas)." },
   { contexto: "impuesto", rol: "iva_debito", label: "IVA débito fiscal", ayuda: "Fallback cuando el impuesto de venta no tiene cuenta asignada." },
   { contexto: "impuesto", rol: "iva_credito", label: "IVA crédito fiscal", ayuda: "Fallback cuando el impuesto de compra no tiene cuenta asignada." },
+  { contexto: "general", rol: "apertura", label: "Cuenta puente de apertura", ayuda: "Contrapartida de los saldos iniciales que se cargan al empezar. Al terminar la apertura debe quedar en cero." },
   { contexto: "general", rol: "resultado_ejercicio", label: "Resultado del ejercicio", ayuda: "Cuenta de Patrimonio donde el cierre de ejercicio traspasa la utilidad o pérdida del año." },
   { contexto: "general", rol: "activo_fijo", label: "Activo fijo (general)", ayuda: "Fallback cuando la clase del activo no tiene su propia cuenta configurada." },
   { contexto: "general", rol: "depreciacion_acumulada", label: "Depreciación acumulada (general)", ayuda: "Fallback cuando la clase del activo no tiene su propia cuenta configurada." },

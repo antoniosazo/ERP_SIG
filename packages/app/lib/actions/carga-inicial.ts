@@ -2,25 +2,38 @@
 
 import {
   cargarMaestro,
+  cargarSaldos,
   listarGruposTercero,
+  listarMonedasDeEmpresa,
+  listarTerceros,
   listarPlanCuentasDeEmpresa,
   listarProductosGrupos,
   type ResultadoCarga,
 } from "@erp/db";
-import { MAX_BYTES_CARGA, type MaestroCarga } from "@erp/shared";
+import { MAX_BYTES_CARGA, aperturaSchema, type AperturaCarga, type SaldoCarga, type TipoCarga } from "@erp/shared";
 import { revalidatePath } from "next/cache";
 import type { Session } from "next-auth";
 import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
 import { leerArchivoCarga, plantillaCarga, type ListaAyuda } from "@/lib/carga-inicial";
 
-export type PeticionCarga = { accion: "plantilla" } | { accion: "revisar" | "grabar"; archivoBase64: string };
+export type PeticionCarga = { accion: "plantilla" } | { accion: "revisar" | "grabar"; archivoBase64: string; apertura?: AperturaCarga };
 export type RespuestaCarga =
   | { ok: true; plantillaBase64: string }
-  | { ok: true; resultado: ResultadoCarga & { ignoradas: string[] } }
+  | { ok: true; resultado: ResultadoCarga & { ignoradas: string[]; totales?: { moneda: string; monto: number }[] } }
   | { ok: false; error: string };
 
+const esSaldo = (tipo: TipoCarga): tipo is SaldoCarga => tipo === "porCobrar" || tipo === "porPagar";
+
 /** Lo que ya existe, en columnas separadas para poder copiar cada valor tal cual. */
-async function listas(empresaId: string, maestro: MaestroCarga): Promise<ListaAyuda[]> {
+async function listas(empresaId: string, maestro: TipoCarga): Promise<ListaAyuda[]> {
+  if (esSaldo(maestro)) {
+    const socios = await listarTerceros(empresaId);
+    return [
+      { titulo: "RUT", valores: socios.map((t) => t.rut) },
+      { titulo: "Socio", valores: socios.map((t) => t.razonSocial) },
+      { titulo: "Monedas", valores: (await listarMonedasDeEmpresa(empresaId)).map((m) => m.codigo) },
+    ];
+  }
   if (maestro === "productos") return [{ titulo: "Grupos de productos", valores: (await listarProductosGrupos(empresaId)).map((g) => g.nombre) }];
   const plan = await listarPlanCuentasDeEmpresa(empresaId);
   if (maestro === "cuentas") {
@@ -50,7 +63,7 @@ function mensajeError(error: unknown): string {
   return error.message.startsWith("Failed query") ? "No se pudo completar la carga. No se grabó nada." : error.message;
 }
 
-async function atender(maestro: MaestroCarga, empresaId: string, peticion: PeticionCarga, session: Session): Promise<RespuestaCarga> {
+async function atender(maestro: TipoCarga, empresaId: string, peticion: PeticionCarga, session: Session): Promise<RespuestaCarga> {
   try {
     if (peticion.accion === "plantilla") {
       return { ok: true, plantillaBase64: Buffer.from(plantillaCarga(maestro, await listas(empresaId, maestro))).toString("base64") };
@@ -60,8 +73,15 @@ async function atender(maestro: MaestroCarga, empresaId: string, peticion: Petic
     const archivo = leerArchivoCarga(maestro, bytes);
     // Con una sola celda ilegible no se graba nada, igual que con cualquier otro error.
     const grabar = peticion.accion === "grabar" && archivo.errores.length === 0;
-    const vacio: ResultadoCarga = { total: 0, nuevas: 0, omitidas: [], errores: [], grabado: false };
-    const r = archivo.filas.length ? await cargarMaestro(empresaId, maestro, archivo.filas, grabar, auditCtx(session)) : vacio;
+    let r: ResultadoCarga & { totales?: { moneda: string; monto: number }[] } = { total: 0, nuevas: 0, omitidas: [], errores: [], grabado: false };
+    if (archivo.filas.length && esSaldo(maestro)) {
+      const apertura = aperturaSchema.safeParse(peticion.apertura);
+      if (!apertura.success) return { ok: false, error: apertura.error.issues[0]?.message ?? "Datos de apertura inválidos" };
+      const puedeCambiarPuente = await requirePermiso(empresaId, "contabilidad.determinacion.editar").then(() => true, () => false);
+      r = await cargarSaldos(empresaId, maestro, archivo.filas, apertura.data, grabar, auditCtx(session), puedeCambiarPuente);
+    } else if (archivo.filas.length && !esSaldo(maestro)) {
+      r = await cargarMaestro(empresaId, maestro, archivo.filas, grabar, auditCtx(session));
+    }
     if (r.grabado) revalidatePath(`/panel/${empresaId}`, "layout");
     const errores = [...archivo.errores, ...r.errores].sort((a, b) => a.fila - b.fila);
     return { ok: true, resultado: { ...r, total: r.total + archivo.errores.length, errores, ignoradas: archivo.ignoradas } };
@@ -83,4 +103,14 @@ export async function cargaTercerosAction(empresaId: string, peticion: PeticionC
 export async function cargaProductosAction(empresaId: string, peticion: PeticionCarga): Promise<RespuestaCarga> {
   const session = await requirePermiso(empresaId, "inventario.productos.editar");
   return atender("productos", empresaId, peticion, session);
+}
+
+export async function cargaPorCobrarAction(empresaId: string, peticion: PeticionCarga): Promise<RespuestaCarga> {
+  const session = await requirePermiso(empresaId, "ventas.documentos.crear");
+  return atender("porCobrar", empresaId, peticion, session);
+}
+
+export async function cargaPorPagarAction(empresaId: string, peticion: PeticionCarga): Promise<RespuestaCarga> {
+  const session = await requirePermiso(empresaId, "compras.documentos.crear");
+  return atender("porPagar", empresaId, peticion, session);
 }
