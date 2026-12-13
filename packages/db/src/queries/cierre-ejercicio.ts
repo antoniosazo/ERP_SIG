@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import type { CerrarEjercicioInput } from "@erp/shared";
 import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { db } from "../client";
@@ -306,7 +307,7 @@ export async function reabrirEjercicio(empresaId: string, anio: number, motivo: 
       .set({
         estado: "anulado",
         asientoReversaId: reversa.id,
-        fechaReapertura: new Date().toISOString().slice(0, 10),
+        fechaReapertura: hoyEnChile(),
         motivoReapertura: motivo,
         updatedAt: new Date(),
       })

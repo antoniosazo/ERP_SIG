@@ -24,9 +24,7 @@ import {
   pagosDeDocumentoVenta,
   saldosNotaCreditoPorFactura,
 } from "@erp/db";
-import {
-  configFormularioDocSchema,
-} from "@erp/shared";
+import { configFormularioDocSchema, hoyEnChile } from "@erp/shared";
 import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { facturaDeDocumento } from "@/lib/factura-documento";
 import { opcionesFormularioVenta } from "@/lib/ventas-catalogos";
@@ -145,7 +143,7 @@ export default async function DocumentoVentaDetallePage({
     documento.clase,
     { clienteActualId: documento.terceroId, excluirDocumentoId: docId },
   );
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyEnChile();
 
   return (
     <>

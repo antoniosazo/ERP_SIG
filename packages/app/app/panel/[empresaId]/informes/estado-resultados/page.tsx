@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import { estadoResultados, type FilaResultado } from "@erp/db";
 import { FlechaDetalle } from "@/components/panel/flecha-detalle";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,7 @@ export default async function EstadoResultadosPage({
   const { empresaId } = await params;
   await exigirVerRuta(empresaId, "/informes/estado-resultados");
   const sp = await searchParams;
-  const hasta = esFecha(sp.hasta) ? sp.hasta : new Date().toISOString().slice(0, 10);
+  const hasta = esFecha(sp.hasta) ? sp.hasta : hoyEnChile();
   const desde = esFecha(sp.desde) ? sp.desde : `${hasta.slice(0, 4)}-01-01`;
   const er = await estadoResultados(empresaId, desde, hasta);
   const ingresosTotal = er.ingresos.total;

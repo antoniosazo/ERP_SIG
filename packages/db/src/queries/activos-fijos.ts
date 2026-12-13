@@ -13,7 +13,7 @@ import type {
   TransferirCentroCostoInput,
   TransferirClaseInput,
 } from "@erp/shared";
-import { PERIODO_ESTADOS_BLOQUEADOS } from "@erp/shared";
+import { PERIODO_ESTADOS_BLOQUEADOS, hoyEnChile } from "@erp/shared";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
@@ -2052,9 +2052,7 @@ export async function pronosticoDepreciacion(
 
   const { costo, depAcumulada } = await resumenCostoActivo(empresaId, activoId, libro);
 
-  const hoy = new Date();
-  let anio = hoy.getUTCFullYear();
-  let mes = hoy.getUTCMonth() + 1;
+  let [anio, mes] = hoyEnChile().split("-").map(Number) as [number, number];
   let depAcumuladaProyectada = depAcumulada;
   const filas: FilaPronostico[] = [];
 

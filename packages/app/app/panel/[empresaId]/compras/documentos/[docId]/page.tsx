@@ -26,10 +26,7 @@ import {
   listarCarpetasImportacion,
   obtenerDatosDin,
 } from "@erp/db";
-import {
-  CODIGOS_SII_COMPRA_POR_TIPO,
-  configFormularioDocSchema,
-} from "@erp/shared";
+import { CODIGOS_SII_COMPRA_POR_TIPO, configFormularioDocSchema, hoyEnChile } from "@erp/shared";
 import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { facturaDeDocumento } from "@/lib/factura-documento";
 import { opcionesFormularioCompra } from "@/lib/compras-catalogos";
@@ -139,7 +136,7 @@ export default async function DocumentoCompraDetallePage({
     documento.docTipo,
     { proveedorActualId: documento.terceroId, excluirDocumentoId: docId },
   );
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyEnChile();
 
   const tienePendiente =
     documento.docTipo === "pedido" || documento.docTipo === "entrada_mercaderia";

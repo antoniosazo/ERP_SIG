@@ -7,7 +7,14 @@ import {
   guardarAsientoManual,
   listarAuditoriaDeAsiento,
 } from "@erp/db";
-import { uuid, anularAsientoSchema, asientoManualSchema, type AnularAsientoInput, type AsientoManualInput } from "@erp/shared";
+import {
+  uuid,
+  anularAsientoSchema,
+  asientoManualSchema,
+  type AnularAsientoInput,
+  type AsientoManualInput,
+  hoyEnChile,
+} from "@erp/shared";
 import { revalidatePath } from "next/cache";
 import type { HistorialResultado } from "@/lib/actions/ventas";
 import { auditCtx, obtenerAccesoEmpresa, requirePermiso } from "@/lib/auth-helpers";
@@ -85,7 +92,7 @@ export async function ejecutarReversionesAction(
 ): Promise<{ ok: true; hechas: number; errores: string[] } | { ok: false; error: string }> {
   try {
     const session = await requirePermiso(empresaId, "contabilidad.asientos.anular");
-    const hoy = new Date().toISOString().slice(0, 10);
+    const hoy = hoyEnChile();
     const r = await ejecutarReversionesPendientes(empresaId, hoy, auditCtx(session));
     revalidar(empresaId);
     return { ok: true, hechas: r.hechas.length, errores: r.errores };

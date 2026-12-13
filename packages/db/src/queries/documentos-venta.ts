@@ -3,6 +3,7 @@ import {
   type CrearDocumentoVentaInput,
   type DocumentoVentaClase,
   type GuardarDocumentoVentaInput,
+  hoyEnChile,
 } from "@erp/shared";
 import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql, ne } from "drizzle-orm";
 import { cuentasDeControl } from "./cuentas-control";
@@ -545,7 +546,7 @@ async function crearDocumentoVentaTx(
   if (!monedaId) throw new Error("La empresa no tiene una moneda funcional válida configurada.");
 
   const numeroInterno = await siguienteCodigo(tx, empresaId, "venta", "documento");
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyEnChile();
   const [doc] = await tx
     .insert(documentosVenta)
     .values({
@@ -1715,7 +1716,7 @@ export async function crearNotaCreditoDesdeFactura(
     }
 
     const numeroInterno = await siguienteCodigo(tx, empresaId, "venta", "documento");
-    const hoy = new Date().toISOString().slice(0, 10);
+    const hoy = hoyEnChile();
     const [doc] = await tx
       .insert(documentosVenta)
       .values({

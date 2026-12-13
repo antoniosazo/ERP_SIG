@@ -1,5 +1,6 @@
 "use client";
 
+import { hoyEnChile } from "@erp/shared";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -47,7 +48,7 @@ type MedioForm = {
 };
 
 const fmt = (n: number) => n.toLocaleString("es-CL");
-const hoy = () => new Date().toISOString().slice(0, 10);
+const hoy = hoyEnChile;
 const num = (s: string) => {
   const n = Number(s.replace(",", "."));
   return Number.isFinite(n) ? n : 0;

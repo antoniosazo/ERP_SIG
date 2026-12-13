@@ -14,7 +14,7 @@ import {
   obtenerEmpresa,
   obtenerPreferenciaFormulario,
 } from "@erp/db";
-import { DOCUMENTO_VENTA_CLASE, configFormularioDocSchema, uuid } from "@erp/shared";
+import { DOCUMENTO_VENTA_CLASE, configFormularioDocSchema, uuid, hoyEnChile } from "@erp/shared";
 import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { CODIGO_SII_HABITUAL_VENTA, opcionesFormularioVenta } from "@/lib/ventas-catalogos";
 import { VENTA_CLASE_META } from "@/lib/ventas";
@@ -62,7 +62,7 @@ export default async function NuevoDocumentoVentaPage({
   const opciones = opcionesFormularioVenta({ terceros, tiposDoc, cuentas, categorias, centros, impuestos, monedas, almacenes, productos, vendedores, facturas }, clase);
   const cfg = configFormularioDocSchema.safeParse(configRaw ?? {});
   const config = cfg.success ? cfg.data : configFormularioDocSchema.parse({});
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyEnChile();
   const cliente = terceroId && uuid.safeParse(terceroId).success ? opciones.clientes.find((c) => c.id === terceroId) : undefined;
   const tipoDocumentoId = opciones.tiposDocumento.find((t) => t.codigoSii === CODIGO_SII_HABITUAL_VENTA[clase])?.id;
   const monedaId = monedas.find((m) => m.id === empresa?.monedaFuncionalId)?.id ?? monedas[0]?.id ?? "";

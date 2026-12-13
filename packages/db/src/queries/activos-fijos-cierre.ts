@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import type { CerrarEjercicioActivoFijoInput, LibroContable } from "@erp/shared";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../client";
@@ -220,7 +221,7 @@ export async function reabrirEjercicioActivoFijo(
       .update(activosFijosCierres)
       .set({
         estado: "anulado",
-        fechaReapertura: new Date().toISOString().slice(0, 10),
+        fechaReapertura: hoyEnChile(),
         motivoReapertura: motivo,
         updatedAt: new Date(),
       })

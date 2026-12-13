@@ -1,3 +1,4 @@
+import { anioEnChile } from "@erp/shared";
 import { cuadroEvolucion } from "@erp/db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,7 +19,7 @@ export default async function ConciliacionActivoFijoPage({
   const { empresaId } = await params;
   await exigirVerRuta(empresaId, "/informes/activos-fijos-conciliacion");
   const sp = await searchParams;
-  const anio = sp.anio && /^\d{4}$/.test(sp.anio) ? Number(sp.anio) : new Date().getFullYear();
+  const anio = sp.anio && /^\d{4}$/.test(sp.anio) ? Number(sp.anio) : anioEnChile();
 
   const [tributario, ifrs] = await Promise.all([
     cuadroEvolucion(empresaId, "Tributario", anio),

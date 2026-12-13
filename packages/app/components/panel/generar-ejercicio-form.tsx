@@ -1,5 +1,6 @@
 "use client";
 
+import { anioEnChile } from "@erp/shared";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -20,7 +21,7 @@ export function GenerarEjercicioForm({
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [anio, setAnio] = useState(anioInicial ?? new Date().getFullYear());
+  const [anio, setAnio] = useState(anioInicial ?? anioEnChile());
 
   function generar() {
     startTransition(async () => {

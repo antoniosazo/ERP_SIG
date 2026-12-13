@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { fechasConsultaCuenta } from "@erp/shared";
+import { fechasConsultaCuenta, hoyEnChile } from "@erp/shared";
 import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { FiltroFechasCuentas } from "@/components/panel/filtro-fechas-cuentas";
 import {
@@ -24,7 +24,7 @@ export default async function PlanCuentasPage({
   await exigirVerRuta(empresaId, "/configuracion/plan-cuentas");
   const acceso = await obtenerAccesoEmpresa(empresaId);
   if (!acceso) notFound();
-  const { hasta, error } = fechasConsultaCuenta(await searchParams, new Date().toISOString().slice(0, 10));
+  const { hasta, error } = fechasConsultaCuenta(await searchParams, hoyEnChile());
   if (error) return <>
     <TypographyHeading title="Plan de cuentas" description="Corrige la fecha de corte para consultar los saldos." />
     <FiltroFechasCuentas hasta={hasta} error={error} />

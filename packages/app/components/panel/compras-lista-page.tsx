@@ -6,10 +6,7 @@ import {
   listarTiposDocumento,
   saldosDocumentos,
 } from "@erp/db";
-import {
-  CODIGOS_SII_COMPRA_POR_TIPO,
-  type DocumentoCompraTipo,
-} from "@erp/shared";
+import { CODIGOS_SII_COMPRA_POR_TIPO, type DocumentoCompraTipo, hoyEnChile } from "@erp/shared";
 import { notFound } from "next/navigation";
 import { DinDialog } from "@/components/panel/din-dialog";
 import { DocumentosCompraLista } from "@/components/panel/documentos-compra-lista";
@@ -94,7 +91,7 @@ export async function ComprasListaPage({
         <div className="flex justify-end">
           <DinDialog
             empresaId={empresaId}
-            hoy={new Date().toISOString().slice(0, 10)}
+            hoy={hoyEnChile()}
             proveedores={terceros
               .filter((t) => t.tipoTercero === "Proveedor" && t.activo && !t.bloqueado)
               .map((t) => ({ id: t.id, label: `${t.razonSocial} (${t.rut})` }))}
@@ -106,7 +103,7 @@ export async function ComprasListaPage({
         empresaId={empresaId}
         docTipo={docTipo}
         puedeEditar={puedeEditar}
-        hoy={new Date().toISOString().slice(0, 10)}
+        hoy={hoyEnChile()}
         filtros={{
           estado: estado ?? "",
           q: consulta.q ?? "",

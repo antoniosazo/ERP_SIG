@@ -1,5 +1,6 @@
 "use client";
 
+import { hoyEnChile } from "@erp/shared";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -18,7 +19,7 @@ export function CartolaMovimientoManual({ empresaId, cuentas }: { empresaId: str
   const [isPending, startTransition] = useTransition();
   const [abierto, setAbierto] = useState(false);
   const [cuentaBancariaId, setCuentaBancariaId] = useState(cuentas[0]?.id ?? "");
-  const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
+  const [fecha, setFecha] = useState(hoyEnChile());
   const [descripcion, setDescripcion] = useState("");
   const [nroDocumento, setNroDocumento] = useState("");
   const [monto, setMonto] = useState(0);

@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { listarCarpetasImportacion } from "@erp/db";
@@ -25,7 +26,7 @@ export default async function CarpetasImportacionPage({ params }: { params: Prom
       />
       {acceso.permisos.has("compras.documentos.crear") && (
         <div className="flex justify-end">
-          <NuevaCarpetaDialog empresaId={empresaId} hoy={new Date().toISOString().slice(0, 10)} />
+          <NuevaCarpetaDialog empresaId={empresaId} hoy={hoyEnChile()} />
         </div>
       )}
       <Card>

@@ -1,5 +1,6 @@
 "use client";
 
+import { hoyEnChile } from "@erp/shared";
 import { EnlaceDetalle } from "@/components/panel/enlace-detalle";
 import Link from "next/link";
 import { useState, useTransition } from "react";
@@ -36,7 +37,7 @@ export type ChequeFila = {
 type Opcion = { id: string; label: string };
 
 const fmt = (n: number) => n.toLocaleString("es-CL");
-const hoy = () => new Date().toISOString().slice(0, 10);
+const hoy = hoyEnChile;
 const ETIQUETA: Record<string, string> = {
   en_cartera: "En cartera",
   depositado: "Depositado",

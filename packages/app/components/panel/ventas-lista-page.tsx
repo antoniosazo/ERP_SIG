@@ -6,9 +6,7 @@ import {
   listarTiposDocumento,
   saldosDocumentos,
 } from "@erp/db";
-import {
-  type DocumentoVentaClase,
-} from "@erp/shared";
+import { type DocumentoVentaClase, hoyEnChile } from "@erp/shared";
 import { notFound } from "next/navigation";
 import { DocumentosVentaLista } from "@/components/panel/documentos-venta-lista";
 import { VENTA_CLASE_META } from "@/lib/ventas";
@@ -90,7 +88,7 @@ export async function VentasListaPage({
         empresaId={empresaId}
         clase={clase}
         puedeEditar={puedeEditar}
-        hoy={new Date().toISOString().slice(0, 10)}
+        hoy={hoyEnChile()}
         filtros={{
           estado: estado ?? "",
           q: consulta.q ?? "",

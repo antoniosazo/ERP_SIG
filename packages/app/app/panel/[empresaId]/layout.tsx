@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import { notFound } from "next/navigation";
 import { listarEmpresas, listarMonedasDeEmpresa, periodoDe } from "@erp/db";
 import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
@@ -30,7 +31,7 @@ export default async function PanelEmpresaLayout({
   if (!acceso) notFound();
 
   const { empresa, rol, session } = acceso;
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyEnChile();
   const [scheme, monedas, todasLasEmpresas, periodo] = await Promise.all([
     leerColorScheme(),
     listarMonedasDeEmpresa(empresaId).catch(() => []),

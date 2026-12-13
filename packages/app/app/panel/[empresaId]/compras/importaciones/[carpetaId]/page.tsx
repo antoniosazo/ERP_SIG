@@ -9,7 +9,7 @@ import {
   listarTerceros,
   obtenerCarpetaImportacion,
 } from "@erp/db";
-import { uuid } from "@erp/shared";
+import { uuid, hoyEnChile } from "@erp/shared";
 import { exigirVerRuta, obtenerAccesoEmpresa } from "@/lib/auth-helpers";
 import { COMPRA_TIPO_META } from "@/lib/compras";
 import { AgregarDocumentoCarpeta, EstadoCarpetaBoton, QuitarDeCarpeta } from "@/components/panel/carpetas-importacion";
@@ -37,7 +37,7 @@ export default async function CarpetaImportacionPage({ params }: { params: Promi
   const puedeCrear = acceso.permisos.has("compras.documentos.crear");
   const puedeEditar = acceso.permisos.has("compras.documentos.editar");
   const puedeAnular = acceso.permisos.has("compras.documentos.anular");
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyEnChile();
   const [monedas, terceros, sueltos, pendientes, repartos] = await Promise.all([
     listarMonedasDeEmpresa(empresaId),
     listarTerceros(empresaId),

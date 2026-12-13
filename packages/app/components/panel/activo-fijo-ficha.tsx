@@ -5,7 +5,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { LibroContable } from "@erp/shared";
-import { LIBRO_CONTABLE } from "@erp/shared";
+import { LIBRO_CONTABLE, hoyEnChile, anioEnChile } from "@erp/shared";
 import {
   activarObraEnCursoAction,
   anularDocumentoActivoFijoAction,
@@ -412,7 +412,7 @@ function ImporteXLibroDialog({
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
+  const [fecha, setFecha] = useState(hoyEnChile());
   const [glosa, setGlosa] = useState("");
   const [importes, setImportes] = useState<Record<string, number | null>>(
     Object.fromEntries(libros.map((l) => [l, null])),
@@ -492,7 +492,7 @@ function ObraEnCursoDialog({
   const [isPending, startTransition] = useTransition();
   const [libro, setLibro] = useState<LibroContable>("Ambos");
   const [reglaInicio, setReglaInicio] = useState<"Mes siguiente" | "Inicio de mes">("Mes siguiente");
-  const [fechaInicioDep, setFechaInicioDep] = useState(new Date().toISOString().slice(0, 10));
+  const [fechaInicioDep, setFechaInicioDep] = useState(hoyEnChile());
   const [vidaUtilMeses, setVidaUtilMeses] = useState(12);
   const [valorResidual, setValorResidual] = useState<number | null>(0);
 
@@ -609,7 +609,7 @@ function TransferirCentroDialog({
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
+  const [fecha, setFecha] = useState(hoyEnChile());
   const [centroCostoId, setCentroCostoId] = useState(centros[0]?.id ?? "");
   const [glosa, setGlosa] = useState("");
 
@@ -687,7 +687,7 @@ function TransferirClaseDialog({
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
+  const [fecha, setFecha] = useState(hoyEnChile());
   const [claseId, setClaseId] = useState(clases[0]?.id ?? "");
   const [glosa, setGlosa] = useState("");
 
@@ -876,7 +876,7 @@ function BajaDialog({
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
+  const [fecha, setFecha] = useState(hoyEnChile());
   const [tipo, setTipo] = useState<"Venta" | "Castigo">("Venta");
   const [porcentaje, setPorcentaje] = useState(100);
   const [valorVenta, setValorVenta] = useState<number | null>(null);
@@ -1140,7 +1140,7 @@ function AnularDocumentoDialog({
 
 function DdanDialog({ empresaId, activoId, onClose }: { empresaId: string; activoId: string; onClose: () => void }) {
   const [isPending, startTransition] = useTransition();
-  const [anio, setAnio] = useState(new Date().getFullYear());
+  const [anio, setAnio] = useState(anioEnChile());
   const [resultado, setResultado] = useState<{
     depAcumuladaAcelerada: number;
     depAcumuladaNormal: number;

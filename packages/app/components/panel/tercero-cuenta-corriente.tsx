@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import Link from "next/link";
 import { cuentaCorrienteTercero, type DocumentoAbierto } from "@erp/db";
 import { FilaEnlace } from "@/components/panel/fila-enlace";
@@ -7,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ETIQUETA_ORIGEN, rutaOrigen } from "@/lib/origen-asiento";
 
 const fmt = (n: number) => n.toLocaleString("es-CL");
-const hoy = () => new Date().toISOString().slice(0, 10);
+const hoy = hoyEnChile;
 
 function Indicador({ etiqueta, valor, nota, peligro }: { etiqueta: string; valor: number; nota?: string; peligro?: boolean }) {
   return (

@@ -10,7 +10,7 @@ import {
   obtenerEmpresa,
   type AsientoDetalle,
 } from "@erp/db";
-import { TIPO_ASIENTO_LABEL, validarFiltrosAsientos, type AsientoManualTipo } from "@erp/shared";
+import { TIPO_ASIENTO_LABEL, validarFiltrosAsientos, type AsientoManualTipo, hoyEnChile } from "@erp/shared";
 import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
 import { historialAsientoAction } from "@/lib/actions/asientos";
 import { ETIQUETA_ORIGEN } from "@/lib/origen-asiento";
@@ -29,7 +29,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { TypographyHeading } from "@/components/ui/typography";
 
 const fmt = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigits: 2 });
-const hoy = () => new Date().toISOString().slice(0, 10);
+const hoy = hoyEnChile;
 const TIPOS_MANUALES = new Set<string>(["traspaso", "ingreso", "egreso", "ajuste"]);
 
 export type FiltrosAsientosParams = { desde?: string | string[]; hasta?: string | string[]; estado?: string | string[]; origen?: string | string[]; q?: string | string[] };

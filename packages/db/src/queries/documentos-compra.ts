@@ -10,6 +10,7 @@ import {
   type DocumentoCompraTipo,
   type GuardarDocumentoCompraInput,
   type TraerDesdeDocumentoInput,
+  hoyEnChile,
 } from "@erp/shared";
 import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lte, or, sql } from "drizzle-orm";
 import { cuentasDeControl } from "./cuentas-control";
@@ -642,7 +643,7 @@ async function crearDocumentoCompraTx(
 
   await sembrarSeriesCompra(tx, empresaId);
   const numeroInterno = await siguienteCodigo(tx, empresaId, "compra", input.docTipo);
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyEnChile();
   const tcHoy = monedaEmpresa.id !== empresa?.monedaFuncionalId
     ? await tipoCambioDelDia(tx, monedaEmpresa.id, hoy)
     : null;
@@ -1062,7 +1063,7 @@ export async function traerDesdeDocumento(
     // Cabecera del documento destino, heredando datos comerciales del base.
     await sembrarSeriesCompra(tx, empresaId);
     const numeroInterno = await siguienteCodigo(tx, empresaId, "compra", input.docTipoDestino);
-    const hoy = new Date().toISOString().slice(0, 10);
+    const hoy = hoyEnChile();
     const moneda = await contextoMoneda(tx, empresaId, base.monedaId);
     const tcHoy = moneda.extranjera ? await tipoCambioDelDia(tx, base.monedaId, hoy) : null;
     const [nuevo] = await tx

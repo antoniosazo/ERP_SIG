@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import Link from "next/link";
 import { balanceOchoColumnas } from "@erp/db";
 import { FlechaDetalle } from "@/components/panel/flecha-detalle";
@@ -23,7 +24,7 @@ export default async function BalancePage({
   const { empresaId } = await params;
   await exigirVerRuta(empresaId, "/informes/balance");
   const sp = await searchParams;
-  const hasta = esFecha(sp.hasta) ? sp.hasta : new Date().toISOString().slice(0, 10);
+  const hasta = esFecha(sp.hasta) ? sp.hasta : hoyEnChile();
   const completo = sp.vista !== "comprobacion";
   const b = await balanceOchoColumnas(empresaId, hasta);
   const base = `/panel/${empresaId}/informes/balance`;

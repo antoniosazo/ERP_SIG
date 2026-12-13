@@ -1,4 +1,4 @@
-import { LIBRO_CONTABLE, type LibroContable } from "@erp/shared";
+import { LIBRO_CONTABLE, type LibroContable, anioEnChile } from "@erp/shared";
 import { cuadroEvolucion } from "@erp/db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,7 +26,7 @@ export default async function CuadroEvolucionActivoFijoPage({
   const { empresaId } = await params;
   await exigirVerRuta(empresaId, "/informes/activos-fijos");
   const sp = await searchParams;
-  const anio = sp.anio && /^\d{4}$/.test(sp.anio) ? Number(sp.anio) : new Date().getFullYear();
+  const anio = sp.anio && /^\d{4}$/.test(sp.anio) ? Number(sp.anio) : anioEnChile();
   const libro: LibroContable = (LIBRO_CONTABLE as readonly string[]).includes(sp.libro ?? "")
     ? (sp.libro as LibroContable)
     : "Ambos";

@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import { notFound } from "next/navigation";
 import {
   listarMonedasDeEmpresa,
@@ -21,10 +22,10 @@ export default async function TiposCambioPage({
   await exigirVerRuta(empresaId, "/configuracion/tipos-cambio");
   const sp = await searchParams;
 
-  const hoy = new Date();
-  const anio = Number(sp.anio) || hoy.getFullYear();
-  const mesRaw = Number(sp.mes) || hoy.getMonth() + 1;
-  const mes = mesRaw >= 1 && mesRaw <= 12 ? mesRaw : hoy.getMonth() + 1;
+  const [anioHoy, mesHoy] = hoyEnChile().split("-").map(Number) as [number, number];
+  const anio = Number(sp.anio) || anioHoy;
+  const mesRaw = Number(sp.mes) || mesHoy;
+  const mes = mesRaw >= 1 && mesRaw <= 12 ? mesRaw : mesHoy;
 
   const [empresa, monedas, valores] = await Promise.all([
     obtenerEmpresa(empresaId),

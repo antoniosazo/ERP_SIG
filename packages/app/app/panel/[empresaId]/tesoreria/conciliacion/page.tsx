@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import Link from "next/link";
 import { datosConciliacion, listarCuentasBancariasEmpresa, type DatosConciliacion } from "@erp/db";
 import { ConciliacionPanel } from "@/components/panel/conciliacion-panel";
@@ -6,7 +7,6 @@ import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
-const hoyEnChile = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago" }).format(new Date());
 
 export default async function Page({
   params,

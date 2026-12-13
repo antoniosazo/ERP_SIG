@@ -1,3 +1,4 @@
+import { anioEnChile } from "@erp/shared";
 import Link from "next/link";
 import { db, listarPlanCuentasDeEmpresa, obtenerCierreConAsiento, resolverCuentaGeneral } from "@erp/db";
 import { AsientoTabla } from "@/components/panel/asiento-tabla";
@@ -24,7 +25,7 @@ export default async function CierreEjercicioPage({
   const { empresaId } = await params;
   await exigirVerRuta(empresaId, "/configuracion/cierre-ejercicio");
   const sp = await searchParams;
-  const anio = Number.isInteger(Number(sp.anio)) && sp.anio ? Number(sp.anio) : new Date().getFullYear();
+  const anio = Number.isInteger(Number(sp.anio)) && sp.anio ? Number(sp.anio) : anioEnChile();
 
   const [estado, plan, cuentaSugeridaId] = await Promise.all([
     obtenerCierreConAsiento(empresaId, anio),

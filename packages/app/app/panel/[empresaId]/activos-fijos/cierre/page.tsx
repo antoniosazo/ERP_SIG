@@ -1,5 +1,5 @@
 import { estadoCierreActivoFijo } from "@erp/db";
-import { LIBRO_CONTABLE, type LibroContable } from "@erp/shared";
+import { LIBRO_CONTABLE, type LibroContable, anioEnChile } from "@erp/shared";
 import { CerrarEjercicioActivoFijoBoton, ReabrirEjercicioActivoFijoBoton } from "@/components/panel/cierre-activo-fijo-botones";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,7 @@ export default async function CierreActivoFijoPage({
   const { empresaId } = await params;
   await exigirVerRuta(empresaId, "/activos-fijos/cierre");
   const sp = await searchParams;
-  const anio = Number.isInteger(Number(sp.anio)) && sp.anio ? Number(sp.anio) : new Date().getFullYear();
+  const anio = Number.isInteger(Number(sp.anio)) && sp.anio ? Number(sp.anio) : anioEnChile();
   const libro: LibroContable = (LIBRO_CONTABLE as readonly string[]).includes(sp.libro ?? "")
     ? (sp.libro as LibroContable)
     : "Ambos";

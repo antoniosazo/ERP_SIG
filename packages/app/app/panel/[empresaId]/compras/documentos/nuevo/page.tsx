@@ -13,7 +13,13 @@ import {
   obtenerEmpresa,
   obtenerPreferenciaFormulario,
 } from "@erp/db";
-import { DOCUMENTO_COMPRA_TIPO, configFormularioDocSchema, uuid, type DocumentoCompraTipo } from "@erp/shared";
+import {
+  DOCUMENTO_COMPRA_TIPO,
+  configFormularioDocSchema,
+  uuid,
+  type DocumentoCompraTipo,
+  hoyEnChile,
+} from "@erp/shared";
 import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { CODIGO_SII_HABITUAL, opcionesFormularioCompra } from "@/lib/compras-catalogos";
 import { COMPRA_TIPO_META } from "@/lib/compras";
@@ -63,7 +69,7 @@ export default async function NuevoDocumentoCompraPage({
   const opciones = opcionesFormularioCompra({ terceros, tiposDoc, cuentas, categorias, centros, impuestos, monedas, almacenes, productos, facturasReferencia }, docTipo);
   const cfg = configFormularioDocSchema.safeParse(configRaw ?? {});
   const config = cfg.success ? cfg.data : configFormularioDocSchema.parse({});
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyEnChile();
   const proveedor = terceroId && uuid.safeParse(terceroId).success ? opciones.proveedores.find((p) => p.id === terceroId) : undefined;
   const habitual = CODIGO_SII_HABITUAL[docTipo];
   const tipoDocumentoId = docTipo === "pedido" ? undefined : opciones.tiposDocumento.find((t) => t.codigoSii === habitual)?.id;

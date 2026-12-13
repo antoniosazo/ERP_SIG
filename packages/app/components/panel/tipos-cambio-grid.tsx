@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { formatearNumero, parsearNumero, type FormatoNumero } from "@erp/shared";
+import { formatearNumero, parsearNumero, type FormatoNumero, anioEnChile } from "@erp/shared";
 import { guardarTiposCambioAction } from "@/lib/actions/tipos-cambio";
 import { Button } from "@/components/ui/button";
 import {
@@ -117,7 +117,7 @@ export function TiposCambioGrid({
     });
   }
 
-  const anios = Array.from({ length: 7 }, (_, i) => new Date().getFullYear() - 5 + i);
+  const anios = Array.from({ length: 7 }, (_, i) => anioEnChile() - 5 + i);
 
   return (
     <div className="space-y-4">

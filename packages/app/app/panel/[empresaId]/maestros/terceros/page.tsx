@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import { listarGruposTercero, listarTerceros, saldosDeTerceros } from "@erp/db";
 import { TercerosManager } from "@/components/panel/terceros-manager";
 import { TypographyHeading } from "@/components/ui/typography";
@@ -15,7 +16,7 @@ export default async function TercerosPage({
   const [terceros, grupos, saldos] = await Promise.all([
     listarTerceros(empresaId),
     listarGruposTercero(empresaId),
-    saldosDeTerceros(empresaId, new Date().toISOString().slice(0, 10)),
+    saldosDeTerceros(empresaId, hoyEnChile()),
   ]);
 
   return (

@@ -1,5 +1,6 @@
 "use client";
 
+import { anioEnChile } from "@erp/shared";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -26,12 +27,12 @@ const NOMBRES_MES = [
 export function CorreccionMonetariaManager({ empresaId, factores }: { empresaId: string; factores: FactorCmLite[] }) {
   const router = useRouter();
   const [isPendingFactor, startFactor] = useTransition();
-  const [anioFactor, setAnioFactor] = useState(new Date().getFullYear());
+  const [anioFactor, setAnioFactor] = useState(anioEnChile());
   const [mesFactor, setMesFactor] = useState(1);
   const [valorFactor, setValorFactor] = useState("");
 
   const [isPendingCm, startCm] = useTransition();
-  const [anioCm, setAnioCm] = useState(new Date().getFullYear());
+  const [anioCm, setAnioCm] = useState(anioEnChile());
   const [simulacion, setSimulacion] = useState<{ filas: FilaCorreccionMonetaria[]; totalAjusteCosto: number; totalAjusteDepAcumulada: number } | null>(null);
 
   function guardarFactor() {

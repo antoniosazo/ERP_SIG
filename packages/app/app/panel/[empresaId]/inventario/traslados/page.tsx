@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import Link from "next/link";
 import { listarAlmacenes, listarStockDeEmpresa, listarStockPorAlmacen, listarTraslados } from "@erp/db";
 import { AnularTraslado, NuevoTrasladoDialog } from "@/components/panel/traslados";
@@ -22,7 +23,7 @@ export default async function TrasladosPage({ params }: { params: Promise<{ empr
   ]);
   const puedeCrear = !!acceso?.permisos.has("inventario.traslados.crear");
   const puedeAnular = !!acceso?.permisos.has("inventario.traslados.anular");
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyEnChile();
   const activos = almacenes.filter((a) => a.estado === "Activo");
   const nombreAlmacen = new Map(almacenes.map((a) => [a.id, a.codigo]));
   const producto = new Map(productos.map((p) => [p.productoId, `${p.codigo} — ${p.nombre}`]));

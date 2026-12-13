@@ -63,3 +63,14 @@ export function parsearNumero(
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
 }
+
+const fechaChile = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit" });
+
+/**
+ * La fecha de hoy en Chile (AAAA-MM-DD). `toISOString()` da la de Londres, que de noche ya es
+ * mañana; y el servidor corre en UTC, así que tampoco sirven los `getDate()` locales.
+ */
+export const hoyEnChile = (ahora: Date = new Date()) => fechaChile.format(ahora);
+
+export const anioEnChile = () => Number(hoyEnChile().slice(0, 4));
+

@@ -1,4 +1,4 @@
-import { fechasConsultaCuenta } from "@erp/shared";
+import { fechasConsultaCuenta, hoyEnChile } from "@erp/shared";
 import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { FiltroFechasCuentas } from "@/components/panel/filtro-fechas-cuentas";
 import Link from "next/link";
@@ -28,7 +28,7 @@ export default async function LibroMayorPage({
   const { empresaId, cuentaId } = await params;
   await exigirVerRuta(empresaId, "/configuracion/plan-cuentas/[cuentaId]");
   if (!await obtenerAccesoEmpresa(empresaId)) notFound();
-  const { desde, hasta, error } = fechasConsultaCuenta(await searchParams, new Date().toISOString().slice(0, 10));
+  const { desde, hasta, error } = fechasConsultaCuenta(await searchParams, hoyEnChile());
   if (error) return <>
     <VolverBoton fallbackHref={`/panel/${empresaId}/configuracion/plan-cuentas`} />
     <TypographyHeading title="Libro mayor" description="Corrige el rango de fechas para consultar los movimientos." />

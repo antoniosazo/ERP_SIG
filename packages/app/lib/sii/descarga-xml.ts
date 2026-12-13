@@ -3,6 +3,7 @@
  * y los deja en la bandeja previa a la carga (`sii_dtes_pendientes`). Módulo solo servidor.
  * Lo usan la tarea horaria (`/api/cron/sii-xml`) y el botón "Descargar ahora".
  */
+import { hoyEnChile } from "@erp/shared";
 import { guardarDtesEnBandeja, registrarDescargaXml, type ResumenBandeja } from "@erp/db";
 import { credencialesEnClaro } from "./credenciales";
 import { crearSiiClient, type SiiClient } from "./cliente";
@@ -65,7 +66,7 @@ export async function descargarXmlABandeja(empresaId: string, dias = 7): Promise
   try {
     const cred = await credencialesEnClaro(empresaId);
     const client = (cliente = crearSiiClient(cred));
-    const hoy = fmt(new Date());
+    const hoy = hoyEnChile();
     const desde = sumarDias(hoy, -(Math.min(Math.max(dias, 1), 90) - 1));
     const sinXml: string[] = [];
     // Tramos de ~15 días para no partir siempre desde un rango enorme.

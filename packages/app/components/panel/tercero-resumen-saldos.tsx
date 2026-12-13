@@ -1,3 +1,4 @@
+import { hoyEnChile } from "@erp/shared";
 import { saldosDeTerceros } from "@erp/db";
 import { FlechaDetalle } from "@/components/panel/flecha-detalle";
 import { Card, CardContent } from "@/components/ui/card";
@@ -19,7 +20,7 @@ export async function TerceroResumenSaldos({
   tipoTercero: string;
   limiteCredito: number;
 }) {
-  const s = (await saldosDeTerceros(empresaId, new Date().toISOString().slice(0, 10), terceroId))[terceroId] ?? {
+  const s = (await saldosDeTerceros(empresaId, hoyEnChile(), terceroId))[terceroId] ?? {
     porCobrar: 0,
     porPagar: 0,
   };
