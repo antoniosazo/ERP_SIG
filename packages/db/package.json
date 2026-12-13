@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@erp/shared": "workspace:*",
+    "@vercel/functions": "3.12.2",
     "bcryptjs": "^3.0.3",
     "drizzle-orm": "^0.45.2",
     "pg": "^8.23.1"

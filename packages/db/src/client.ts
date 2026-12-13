@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { attachDatabasePool } from "@vercel/functions";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
@@ -18,6 +19,8 @@ import * as schema from "./schema";
  */
 
 const MAX_CONEXIONES = Number(process.env.FIRMAS_DB_POOL_MAX ?? 5);
+/** Cuánto espera abierta una conexión sin uso. Más largo alarga la vida (y el cobro) de la función. */
+const ESPERA_SIN_USO_MS = 10_000;
 
 /** Última migración de firma que conoce este código: la versión mínima que exige a cada base. */
 export const VERSION_ESQUEMA_FIRMA = journalFirma.entries.at(-1)?.tag ?? "";
@@ -79,7 +82,12 @@ const pools = compartido.pools;
 export function poolDeUrl(url: string): pg.Pool {
   let pool = pools.get(url);
   if (!pool) {
-    pool = new pg.Pool({ connectionString: url, max: MAX_CONEXIONES });
+    pool = new pg.Pool({ connectionString: url, max: MAX_CONEXIONES, idleTimeoutMillis: ESPERA_SIN_USO_MS });
+    // Si el servidor corta una conexión sin uso, el pool la descarta; sin este aviso, Node
+    // lo trata como un error no capturado y puede tumbar el proceso. Solo el mensaje: nunca la URL.
+    pool.on("error", (e: Error) => console.error(`Conexión a la base cerrada: ${e.message}`));
+    // En Vercel, cierra las conexiones sin uso antes de que la función quede suspendida.
+    attachDatabasePool(pool);
     pools.set(url, pool);
   }
   return pool;
