@@ -19,6 +19,7 @@ import {
   sembrarSeriesVenta,
 } from "./series";
 import { sembrarAlmacenPrincipal } from "./almacenes";
+import { exigirCupoDeEmpresas, limitesDeFirmaActual } from "./limites-plan";
 import { rangoDelMes } from "./periodos";
 
 /**
@@ -41,7 +42,9 @@ export async function crearEmpresaConInicializacion(
   input: CrearEmpresaInput,
   ctx?: AuditoriaCtx,
 ) {
+  const limites = await limitesDeFirmaActual();
   return db.transaction(async (tx) => {
+    await exigirCupoDeEmpresas(tx, limites);
     const idsMonedaPlantilla = [
       input.monedaFuncionalId,
       ...(input.monedaReporteId ? [input.monedaReporteId] : []),

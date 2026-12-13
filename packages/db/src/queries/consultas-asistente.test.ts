@@ -11,6 +11,8 @@ const disponible = !!process.env.PLATAFORMA_DATABASE_URL;
 describe("límites del asistente", { skip: !disponible && "sin Postgres local configurado" }, () => {
   let m: typeof import("../index");
   const cuentas: string[] = [];
+  // Firma propia: el cupo mensual cuenta todo lo de la firma.
+  let firmaId: string;
   const nuevaCuenta = async () => {
     const [u] = await m.dbPlataforma
       .insert(m.plataforma.usuarios)
@@ -20,21 +22,27 @@ describe("límites del asistente", { skip: !disponible && "sin Postgres local co
     return u!.id;
   };
   const usar = async (usuarioId: string, veces: number, cuando: string) => {
-    for (let i = 0; i < veces; i++) assert.ok((await m.reservarConsultaAsistente(usuarioId, new Date(cuando))).ok);
+    for (let i = 0; i < veces; i++) assert.ok((await m.reservarConsultaAsistente(usuarioId, firmaId, new Date(cuando))).ok);
   };
   const probar = async (usuarioId: string, cuando: string) => {
-    const r = await m.reservarConsultaAsistente(usuarioId, new Date(cuando));
+    const r = await m.reservarConsultaAsistente(usuarioId, firmaId, new Date(cuando));
     return r.ok ? "ok" : r.limite;
   };
 
   before(async () => {
     m = await import("../index");
     await m.migrarPlataforma();
+    const [f] = await m.dbPlataforma
+      .insert(m.plataforma.firmasContables)
+      .values({ rut: `teo-${Date.now()}`, razonSocial: "Cupo Teo", proveedor: "servidor" })
+      .returning({ id: m.plataforma.firmasContables.id });
+    firmaId = f!.id;
   });
 
   after(async () => {
     if (!m) return;
     for (const id of cuentas) await m.dbPlataforma.delete(m.plataforma.usuarios).where(eq(m.plataforma.usuarios.id, id));
+    if (firmaId) await m.dbPlataforma.delete(m.plataforma.firmasContables).where(eq(m.plataforma.firmasContables.id, firmaId));
     await m.cerrarConexiones();
   });
 
@@ -55,10 +63,9 @@ describe("límites del asistente", { skip: !disponible && "sin Postgres local co
 
   test("guarda la pregunta, deja votar solo a quien la hizo y la borra a los 90 días", async () => {
     const [id, otra] = [await nuevaCuenta(), await nuevaCuenta()];
-    const r = await m.reservarConsultaAsistente(id);
+    const r = await m.reservarConsultaAsistente(id, firmaId);
     assert.ok(r.ok);
-    const [firma] = await m.dbPlataforma.select({ id: m.plataforma.firmasContables.id }).from(m.plataforma.firmasContables).limit(1);
-    const datos = { firmaContableId: firma!.id, empresa: "E", pantalla: "Resumen", pregunta: "¿Hay conciliación?", respuesta: "Hoy no está disponible." };
+    const datos = { firmaContableId: firmaId, empresa: "E", pantalla: "Resumen", pregunta: "¿Hay conciliación?", respuesta: "Hoy no está disponible." };
     await m.guardarRespuestaAsistente(r.id, datos);
     assert.equal(await m.votarConsultaAsistente(r.id, otra, -1), false);
     assert.equal(await m.votarConsultaAsistente(r.id, id, -1), true);
@@ -72,10 +79,28 @@ describe("límites del asistente", { skip: !disponible && "sin Postgres local co
   test("las preguntas simultáneas no pasan del límite, y una devuelta libera el cupo", async () => {
     const id = await nuevaCuenta();
     const ahora = new Date("2026-06-09T15:00:00Z");
-    const todas = await Promise.all(Array.from({ length: 30 }, () => m.reservarConsultaAsistente(id, ahora)));
+    const todas = await Promise.all(Array.from({ length: 30 }, () => m.reservarConsultaAsistente(id, firmaId, ahora)));
     const aceptadas = todas.flatMap((r) => (r.ok ? [r.id] : []));
     assert.equal(aceptadas.length, 20);
     await m.devolverConsultaAsistente(aceptadas[0]!);
     assert.equal(await probar(id, "2026-06-09T16:00:00Z"), "ok");
+  });
+
+  test("la misma cuenta preguntando a la vez en dos firmas no pasa del tope diario", async () => {
+    const [otra] = await m.dbPlataforma
+      .insert(m.plataforma.firmasContables)
+      .values({ rut: `teo2-${Date.now()}`, razonSocial: "Cupo Teo 2", proveedor: "servidor" })
+      .returning({ id: m.plataforma.firmasContables.id });
+    try {
+      const ahora = new Date("2026-06-09T15:00:00Z");
+      for (let vez = 0; vez < 5; vez++) {
+        const id = await nuevaCuenta();
+        await usar(id, 19, ahora.toISOString());
+        const dos = await Promise.all([firmaId, otra!.id].map((f) => m.reservarConsultaAsistente(id, f, ahora)));
+        assert.equal(dos.filter((r) => r.ok).length, 1);
+      }
+    } finally {
+      await m.dbPlataforma.delete(m.plataforma.firmasContables).where(eq(m.plataforma.firmasContables.id, otra!.id));
+    }
   });
 });

@@ -1,22 +1,45 @@
 import { and, desc, eq, gte, ilike, isNotNull, lt, or, sql } from "drizzle-orm";
 import { dbPlataforma } from "../client";
+import { limitesDeFirma } from "./limites-plan";
 import { consultasAsistente, firmasContables, usuarios } from "../plataforma/schema";
 
 export const LIMITE_CONSULTAS_DIA = 20;
 export const LIMITE_CONSULTAS_SEMANA = 100;
 
-export type CupoConsulta = { ok: true; id: string } | { ok: false; limite: "dia" | "semana" };
+const inicioEnChile = (unidad: "day" | "week" | "month", ahora: Date) =>
+  sql`date_trunc(${sql.raw(`'${unidad}'`)}, ${ahora.toISOString()}::timestamptz at time zone 'America/Santiago')`;
+
+/** Consultas que la firma lleva usadas en el mes calendario en curso. */
+export async function consultasDelMes(firmaContableId: string, ahora = new Date(), exec: Pick<typeof dbPlataforma, "select"> = dbPlataforma): Promise<number> {
+  const [fila] = await exec
+    .select({ n: sql<number>`count(*)::int` })
+    .from(consultasAsistente)
+    .where(and(
+      eq(consultasAsistente.firmaContableId, firmaContableId),
+      sql`${consultasAsistente.creadaEn} at time zone 'America/Santiago' >= ${inicioEnChile("month", ahora)}`,
+      sql`${consultasAsistente.creadaEn} at time zone 'America/Santiago' < ${inicioEnChile("month", ahora)} + interval '1 month'`,
+    ));
+  return fila!.n;
+}
+
+export type CupoConsulta =
+  | { ok: true; id: string }
+  | { ok: false; limite: "dia" | "semana" }
+  | { ok: false; limite: "mes"; maximo: number };
 
 /**
- * Descuenta una consulta del cupo de la cuenta, o la rechaza si ya llegó a un límite. El día y la
- * semana (de lunes a domingo) son los de Chile. El candado evita que dos pestañas pasen a la vez.
+ * Descuenta una consulta del cupo de la cuenta y del de la firma, o la rechaza si ya llegó a un
+ * límite. El día, la semana (de lunes a domingo) y el mes son los de Chile. Los candados (primero la
+ * firma, después la cuenta) evitan que dos preguntas simultáneas pasen a la vez.
  */
-export async function reservarConsultaAsistente(usuarioId: string, ahora = new Date()): Promise<CupoConsulta> {
+export async function reservarConsultaAsistente(usuarioId: string, firmaContableId: string, ahora = new Date()): Promise<CupoConsulta> {
+  const { consultasTeoMes } = await limitesDeFirma(firmaContableId);
   return dbPlataforma.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${firmaContableId}, 1))`);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${usuarioId}, 0))`);
     const local = sql`${consultasAsistente.creadaEn} at time zone 'America/Santiago'`;
-    const desde = (unidad: "day" | "week") =>
-      sql`date_trunc(${sql.raw(`'${unidad}'`)}, ${ahora.toISOString()}::timestamptz at time zone 'America/Santiago')`;
+    if ((await consultasDelMes(firmaContableId, ahora, tx)) >= consultasTeoMes) return { ok: false, limite: "mes", maximo: consultasTeoMes };
+    const desde = (unidad: "day" | "week") => inicioEnChile(unidad, ahora);
     const [usadas] = await tx
       .select({
         dia: sql<number>`count(*) filter (where ${local} >= ${desde("day")})::int`,
@@ -35,7 +58,8 @@ export async function reservarConsultaAsistente(usuarioId: string, ahora = new D
     if (usadas!.dia >= LIMITE_CONSULTAS_DIA) return { ok: false, limite: "dia" };
     const [fila] = await tx
       .insert(consultasAsistente)
-      .values({ usuarioId, creadaEn: ahora })
+      // La firma se anota al reservar: así el cupo cuenta las consultas que aún no responden.
+      .values({ usuarioId, firmaContableId, creadaEn: ahora })
       .returning({ id: consultasAsistente.id });
     return { ok: true, id: fila!.id };
   });

@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { listarMonedasPlantilla, listarPlanCuentasPlantillas } from "@erp/db";
+import { limitesDeFirma, listarEmpresas, listarMonedasPlantilla, listarPlanCuentasPlantillas } from "@erp/db";
 import { obtenerSesionDeFirma } from "@/lib/auth-helpers";
 import { EmpresaForm } from "@/components/empresa-form";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,6 +10,9 @@ export const dynamic = "force-dynamic";
 export default async function NuevaEmpresaPage() {
   const session = await obtenerSesionDeFirma();
   if (!session?.user.esAdminFirma) redirect("/admin/empresas");
+
+  const limites = await limitesDeFirma(session.user.firmaContableId);
+  if ((await listarEmpresas()).length >= limites.empresas) redirect("/admin/empresas");
 
   const [monedas, plantillas] = await Promise.all([
     listarMonedasPlantilla(),

@@ -34,10 +34,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ emp
   if (fueraDeHorario(new Date())) {
     return new Response("El asistente atiende de 7:00 a 24:00 (hora de Chile). Vuelve a preguntar desde las 7:00.", { status: 503 });
   }
-  const cupo = await reservarConsultaAsistente(acceso.session.user.id);
+  const cupo = await reservarConsultaAsistente(acceso.session.user.id, acceso.session.user.firmaContableId);
   if (!cupo.ok) {
     return new Response(
-      cupo.limite === "dia"
+      cupo.limite === "mes"
+        ? `Tu firma usó las ${cupo.maximo} consultas de este mes que incluye su plan. Se renuevan el día 1.`
+        : cupo.limite === "dia"
         ? `Llegaste al máximo de ${LIMITE_CONSULTAS_DIA} consultas por día. Podrás volver a preguntar mañana desde las 7:00.`
         : `Llegaste al máximo de ${LIMITE_CONSULTAS_SEMANA} consultas por semana. Podrás volver a preguntar el lunes desde las 7:00.`,
       { status: 429 },

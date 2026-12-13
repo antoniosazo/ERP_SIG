@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { listarEmpresas, obtenerFirmaContable } from "@erp/db";
+import { listarEmpresas, obtenerFirmaContable, consultasDelMes, limitesDeFirma } from "@erp/db";
 import Link from "next/link";
 import { obtenerSesionDeFirma } from "@/lib/auth-helpers";
 import { EditarFirmaForm } from "@/components/editar-firma-form";
@@ -15,6 +15,7 @@ export default async function MiFirmaPage() {
 
   const [firma, empresas] = await Promise.all([obtenerFirmaContable(session.user.firmaContableId), listarEmpresas()]);
   if (!firma) redirect("/admin/empresas");
+  const [limites, consultasTeo] = await Promise.all([limitesDeFirma(firma.id), consultasDelMes(firma.id)]);
 
   return (
     <>
@@ -30,11 +31,17 @@ export default async function MiFirmaPage() {
           <CardTitle>Empresas cliente</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-muted-foreground">
-            {empresas.length === 0
-              ? "Todavía no hay empresas en esta firma."
-              : `${empresas.length} ${empresas.length === 1 ? "empresa en cartera" : "empresas en cartera"}.`}
-          </p>
+          <div className="text-sm text-muted-foreground">
+            <p>
+              {empresas.length === 0
+                ? "Todavía no hay empresas en esta firma."
+                : `${empresas.length} ${empresas.length === 1 ? "empresa en cartera" : "empresas en cartera"}.`}
+            </p>
+            <p>
+              Plan {limites.plan === "Basico" ? "Básico" : limites.plan}: {empresas.length} de {limites.empresas} empresas y{" "}
+              {consultasTeo} de {limites.consultasTeoMes} consultas a Teo este mes.
+            </p>
+          </div>
           <Button asChild>
             <Link href="/admin/empresas">{empresas.length === 0 ? "Crear la primera empresa" : "Ver empresas cliente"}</Link>
           </Button>

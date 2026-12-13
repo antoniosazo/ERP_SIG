@@ -12,6 +12,13 @@
 // firmas_contables.plan_contratado — [inferido]
 export const PLAN_CONTRATADO = ["Basico", "Profesional", "Enterprise"] as const;
 
+/** Lo que permite cada plan, por firma. */
+export const LIMITES_PLAN: Record<(typeof PLAN_CONTRATADO)[number], { empresas: number; consultasTeoMes: number }> = {
+  Basico: { empresas: 10, consultasTeoMes: 200 },
+  Profesional: { empresas: 30, consultasTeoMes: 600 },
+  Enterprise: { empresas: 80, consultasTeoMes: 1500 },
+};
+
 // firmas_contables.estado — [documento] 3.0
 export const FIRMA_ESTADO = ["Activa", "Suspendida"] as const;
 
