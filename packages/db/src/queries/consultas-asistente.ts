@@ -1,10 +1,10 @@
 import { and, desc, eq, gte, ilike, isNotNull, lt, or, sql } from "drizzle-orm";
+import { LIMITE_CONSULTAS_DIA, LIMITE_CONSULTAS_SEMANA } from "@erp/shared";
 import { dbPlataforma } from "../client";
 import { limitesDeFirma } from "./limites-plan";
 import { consultasAsistente, firmasContables, usuarios } from "../plataforma/schema";
 
-export const LIMITE_CONSULTAS_DIA = 20;
-export const LIMITE_CONSULTAS_SEMANA = 100;
+export { LIMITE_CONSULTAS_DIA, LIMITE_CONSULTAS_SEMANA };
 
 const inicioEnChile = (unidad: "day" | "week" | "month", ahora: Date) =>
   sql`date_trunc(${sql.raw(`'${unidad}'`)}, ${ahora.toISOString()}::timestamptz at time zone 'America/Santiago')`;

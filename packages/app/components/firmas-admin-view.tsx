@@ -9,7 +9,7 @@ import {
   SearchIcon,
   ShieldOffIcon,
 } from "lucide-react";
-import { formatearRut, normalizarRut, type FirmaEstado, type PlanContratado } from "@erp/shared";
+import { formatearRut, nombreDePlan, normalizarRut, type FirmaEstado, type PlanContratado } from "@erp/shared";
 import { colorPorNombre } from "@/lib/avatar-color";
 import { CrearFirmaForm } from "@/components/crear-firma-form";
 import { EditarFirmaDialog } from "@/components/editar-firma-dialog";
@@ -111,7 +111,7 @@ function FirmaCard({ firma, actual }: { firma: FirmaAdminFila; actual: boolean }
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-4">
           <StatusBadge estado={firma.estado} tono={firma.estado === "Activa" ? "success" : "warning"} />
-          <Badge variant="outline">Plan {firma.planContratado}</Badge>
+          <Badge variant="outline">Plan {nombreDePlan(firma.planContratado)}</Badge>
         </div>
         <div className="rounded-lg border border-border bg-muted/30 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">

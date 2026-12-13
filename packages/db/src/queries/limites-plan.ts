@@ -1,4 +1,4 @@
-import { LIMITES_PLAN } from "@erp/shared";
+import { LIMITES_PLAN, nombreDePlan } from "@erp/shared";
 import { eq, sql } from "drizzle-orm";
 import { dbPlataforma, firmaActual } from "../client";
 import type { Tx } from "../client";
@@ -27,7 +27,7 @@ export async function contarEmpresas(exec: Pick<Tx, "select">): Promise<number> 
 export async function exigirCupoDeEmpresas(tx: Tx, limites: Awaited<ReturnType<typeof limitesDeFirma>>) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cupo_empresas'))`);
   if ((await contarEmpresas(tx)) >= limites.empresas) {
-    throw new Error(`El plan ${limites.plan === "Basico" ? "Básico" : limites.plan} permite hasta ${limites.empresas} empresas. Para crear otra, hay que cambiar de plan.`);
+    throw new Error(`El plan ${nombreDePlan(limites.plan)} permite hasta ${limites.empresas} empresas. Para crear otra, hay que cambiar de plan.`);
   }
 }
 

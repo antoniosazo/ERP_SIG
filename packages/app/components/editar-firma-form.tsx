@@ -4,9 +4,10 @@ import { useId, useTransition } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
-import { FIRMA_ESTADO, PLAN_CONTRATADO, actualizarFirmaContableSchema } from "@erp/shared";
+import { FIRMA_ESTADO, PLAN_CONTRATADO, actualizarFirmaContableSchema, nombreDePlan } from "@erp/shared";
 import type { z } from "zod";
 import { actualizarFirmaContableAction, actualizarFirmaSuperAdminAction } from "@/lib/actions/firmas";
+import { CondicionesPlan } from "@/components/condiciones-plan";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -82,7 +83,7 @@ export function EditarFirmaForm({
             <SelectContent>
               {PLAN_CONTRATADO.map((plan) => (
                 <SelectItem key={plan} value={plan}>
-                  {plan}
+                  {nombreDePlan(plan)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -109,6 +110,8 @@ export function EditarFirmaForm({
         </div>
         </div>
       )}
+
+      {firmaId && planContratado && <CondicionesPlan plan={planContratado} />}
 
       {firmaId && estado === "Suspendida" && (
         <p className="text-sm text-destructive">

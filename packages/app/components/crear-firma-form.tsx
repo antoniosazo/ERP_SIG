@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
-import { PLAN_CONTRATADO, crearFirmaConAdminSchema } from "@erp/shared";
+import { PLAN_CONTRATADO, crearFirmaConAdminSchema, nombreDePlan } from "@erp/shared";
 import type { z } from "zod";
 import { crearFirmaConAdminAction } from "@/lib/actions/firmas";
 import { Button } from "@/components/ui/button";
@@ -87,7 +87,7 @@ export function CrearFirmaForm({ onCreated }: { onCreated?: () => void }) {
             <SelectContent>
               {PLAN_CONTRATADO.map((p) => (
                 <SelectItem key={p} value={p}>
-                  {p}
+                  {nombreDePlan(p)}
                 </SelectItem>
               ))}
             </SelectContent>

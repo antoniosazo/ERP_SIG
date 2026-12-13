@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
-import { listarEmpresas, obtenerFirmaContable, consultasDelMes, limitesDeFirma } from "@erp/db";
+import { listarEmpresas, obtenerFirmaContable, consultasDelMes } from "@erp/db";
 import Link from "next/link";
 import { obtenerSesionDeFirma } from "@/lib/auth-helpers";
+import { CondicionesPlan } from "@/components/condiciones-plan";
 import { EditarFirmaForm } from "@/components/editar-firma-form";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,7 +16,7 @@ export default async function MiFirmaPage() {
 
   const [firma, empresas] = await Promise.all([obtenerFirmaContable(session.user.firmaContableId), listarEmpresas()]);
   if (!firma) redirect("/admin/empresas");
-  const [limites, consultasTeo] = await Promise.all([limitesDeFirma(firma.id), consultasDelMes(firma.id)]);
+  const consultasTeo = await consultasDelMes(firma.id);
 
   return (
     <>
@@ -31,17 +32,11 @@ export default async function MiFirmaPage() {
           <CardTitle>Empresas cliente</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center justify-between gap-3">
-          <div className="text-sm text-muted-foreground">
-            <p>
-              {empresas.length === 0
-                ? "Todavía no hay empresas en esta firma."
-                : `${empresas.length} ${empresas.length === 1 ? "empresa en cartera" : "empresas en cartera"}.`}
-            </p>
-            <p>
-              Plan {limites.plan === "Basico" ? "Básico" : limites.plan}: {empresas.length} de {limites.empresas} empresas y{" "}
-              {consultasTeo} de {limites.consultasTeoMes} consultas a Teo este mes.
-            </p>
-          </div>
+          <p className="text-sm text-muted-foreground">
+            {empresas.length === 0
+              ? "Todavía no hay empresas en esta firma."
+              : `${empresas.length} ${empresas.length === 1 ? "empresa en cartera" : "empresas en cartera"}.`}
+          </p>
           <Button asChild>
             <Link href="/admin/empresas">{empresas.length === 0 ? "Crear la primera empresa" : "Ver empresas cliente"}</Link>
           </Button>
@@ -54,10 +49,9 @@ export default async function MiFirmaPage() {
             {firma.razonSocial} <span className="text-muted-foreground">— {firma.rut}</span>
           </CardTitle>
         </CardHeader>
-        <CardContent>
-          <p className="mb-4 text-sm text-muted-foreground">
-            Plan: {firma.planContratado} · Estado: {firma.estado}
-          </p>
+        <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground">Estado: {firma.estado}</p>
+          <CondicionesPlan plan={firma.planContratado} uso={{ empresas: empresas.length, consultasTeoMes: consultasTeo }} />
           <EditarFirmaForm
             valoresIniciales={{
               razonSocial: firma.razonSocial,

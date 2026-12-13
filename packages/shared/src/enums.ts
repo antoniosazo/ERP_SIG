@@ -432,3 +432,9 @@ export type TipoFacturador = (typeof TIPO_FACTURADOR)[number];
 export type CuentaModoMoneda = (typeof CUENTA_MODO_MONEDA)[number];
 export type DeterminacionContexto = (typeof DETERMINACION_CONTEXTO)[number];
 export type DeterminacionRol = (typeof DETERMINACION_ROL)[number];
+
+export const nombreDePlan = (plan: (typeof PLAN_CONTRATADO)[number]) => (plan === "Basico" ? "Básico" : plan);
+
+/** Topes de Teo por cuenta, iguales en todos los planes. */
+export const LIMITE_CONSULTAS_DIA = 20;
+export const LIMITE_CONSULTAS_SEMANA = 100;
