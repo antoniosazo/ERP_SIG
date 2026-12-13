@@ -66,7 +66,7 @@ export async function AjustesStockPagina({ empresaId, clase }: { empresaId: stri
             almacenes={activos.map((a) => ({ id: a.id, label: a.codigo }))}
             principalId={principal.id}
             cuentas={cuentas.filter((c) => c.activa && c.nivelImputable).map((c) => ({ id: c.id, label: `${c.codigoCuenta} ${c.nombreCuenta}` }))}
-            centros={centros.map((c) => ({ id: c.id, label: `${c.codigo} — ${c.nombre}` }))}
+            centros={centros.filter((c) => c.estado === "Activo").map((c) => ({ id: c.id, label: `${c.codigo} — ${c.nombre}` }))}
           />
         )}
       </div>
@@ -89,7 +89,7 @@ export async function AjustesStockPagina({ empresaId, clase }: { empresaId: stri
             </TableHeader>
             <TableBody>
               {documentos.map((d) => (
-                <TableRow key={d.id}>
+                <TableRow key={d.id} id={d.id} className="target:bg-muted">
                   <TableCell className="font-mono">{d.codigo}</TableCell>
                   <TableCell className="tabular-nums">{d.fecha}</TableCell>
                   <TableCell>

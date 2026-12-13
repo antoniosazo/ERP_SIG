@@ -40,6 +40,7 @@ const RUTAS: readonly (readonly [string, Permiso])[] = [
   ["/inventario/entradas", "inventario.entradas.ver"],
   ["/inventario/salidas", "inventario.salidas.ver"],
   ["/inventario/conceptos-ajuste", "inventario.conceptos.ver"],
+  ["/inventario/revalorizaciones", "inventario.revalorizaciones.ver"],
   ["/activos-fijos/activos", "activos-fijos.activos.ver"],
   ["/activos-fijos/documentos", "activos-fijos.activos.ver"],
   ["/activos-fijos/depreciacion", "activos-fijos.activos.ver"],

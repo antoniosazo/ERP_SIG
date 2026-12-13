@@ -30,7 +30,7 @@ import { exigirCarpetaAbierta } from "./importaciones";
 import { exigirSinConciliar } from "./conciliacion";
 import { periodoDe } from "./periodos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
-import { aplicarAjusteValorStock, movimientoQueImpideAnular, movimientoVigente } from "./stock";
+import { aplicarAjusteValorStock, exigirAnulacionAlDia, movimientoQueImpideAnular, movimientoVigente } from "./stock";
 
 type Exec = Pick<typeof db, "select"> | Tx;
 
@@ -412,6 +412,7 @@ export async function anularPrecioEntrega(empresaId: string, id: string, fechaRe
       if (posteriores.length) {
         throw new Error("No se puede anular: hay movimientos de stock posteriores al reparto. Anúlalos primero o corrige con un asiento.");
       }
+      await exigirAnulacionAlDia(tx, empresaId, a, fechaReversa);
     }
 
     await exigirSinConciliar(tx, pe.asientoId!);

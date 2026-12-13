@@ -1162,4 +1162,32 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       await m.anularPrecioEntrega(empresa, hecho.id, "2026-08-22", ctx);
     });
   });
+
+  test("el reparto tampoco se fecha entre una revalorización y su reversa", async () => {
+    await m.conFirma(firma, async () => {
+      const { carpeta, pieza } = await carpetaConRecepcion("Reparto y revalorización", "2026-09-03");
+      const agente = await proveedorLocal("76888888-4", "Aduana Seis");
+      const din = await m.crearDin(empresa, { carpetaId: carpeta.id, terceroId: agente, folio: "9600", fecha: "2026-09-03", derecho: 100, iva: 0 }, ctx);
+      const [{ grupoId }] = await m.db.select({ grupoId: m.productos.grupoId }).from(m.productos).where(eq(m.productos.id, pieza)) as [{ grupoId: string }];
+      await m.db.update(m.productosGrupos).set({ cuentaAumentoLibroMayorDefaultId: cta.gasto, cuentaReduccionLibroMayorDefaultId: cta.gasto }).where(eq(m.productosGrupos.id, grupoId));
+      const r = await m.crearRevalorizacion(empresa, { fecha: "2026-09-05", lineas: [{ productoId: pieza, costoNuevo: 150 }] }, ctx);
+      await m.anularRevalorizacion(empresa, r.id, { motivo: "x", fechaReversa: "2026-09-20" }, ctx);
+      const reparto = (fecha: string) => m.crearPrecioEntrega(empresa, { carpetaId: carpeta.id, fecha, criterio: "valor", documentoIds: [din.id] }, ctx);
+      await assert.rejects(reparto("2026-09-10"), /anterior al último movimiento/);
+      await reparto("2026-09-20");
+    });
+  });
+
+  test("el reparto no se anula con fecha anterior a la anulación de algo posterior", async () => {
+    await m.conFirma(firma, async () => {
+      const { carpeta, pieza } = await carpetaConRecepcion("Anular reparto", "2026-10-03");
+      const agente = await proveedorLocal("76999999-K", "Aduana Siete");
+      const din = await m.crearDin(empresa, { carpetaId: carpeta.id, terceroId: agente, folio: "9700", fecha: "2026-10-03", derecho: 100, iva: 0 }, ctx);
+      const pe = await m.crearPrecioEntrega(empresa, { carpetaId: carpeta.id, fecha: "2026-10-04", criterio: "valor", documentoIds: [din.id] }, ctx);
+      const r = await m.crearRevalorizacion(empresa, { fecha: "2026-10-05", lineas: [{ productoId: pieza, costoNuevo: 150 }] }, ctx);
+      await m.anularRevalorizacion(empresa, r.id, { motivo: "x", fechaReversa: "2026-10-20" }, ctx);
+      await assert.rejects(m.anularPrecioEntrega(empresa, pe.id, "2026-10-10", ctx), /anterior al 2026-10-20/);
+      await m.anularPrecioEntrega(empresa, pe.id, "2026-10-20", ctx);
+    });
+  });
 });

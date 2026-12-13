@@ -14,6 +14,7 @@ export * from "./schemas/centro-costo";
 export * from "./schemas/almacen";
 export * from "./schemas/traslado";
 export * from "./schemas/ajuste-stock";
+export * from "./schemas/revalorizacion-stock";
 export * from "./schemas/cuenta-bancaria-empresa";
 export * from "./schemas/metodo-pago";
 export * from "./schemas/pago";

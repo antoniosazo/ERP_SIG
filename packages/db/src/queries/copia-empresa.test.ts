@@ -81,6 +81,9 @@ describe("copia de prueba de una empresa", { skip: !disponible && "sin Postgres 
     const articulo = await m.crearProducto(id, crearProductoSchema.parse({ nombre: "Pieza", grupoId: grupo.id, esCompra: true, esVenta: true, esInventario: true }));
     const concepto = (await m.listarConceptosAjuste(id, "entrada"))[0]!.id;
     await m.crearAjusteStock(id, { clase: "entrada", fecha: "2026-01-10", conceptoId: concepto, lineas: [{ productoId: articulo.id, cantidad: 2, costoUnitario: 100, cuentaId: imputables[1]!.id }] }, ctx);
+    // Y una revalorización de ese stock.
+    await d.update(m.productosGrupos).set({ cuentaAumentoLibroMayorDefaultId: imputables[1]!.id }).where(eq(m.productosGrupos.id, grupo.id));
+    await m.crearRevalorizacion(id, { fecha: "2026-01-11", lineas: [{ productoId: articulo.id, costoNuevo: 120 }] }, ctx);
   }
 
   before(async () => {

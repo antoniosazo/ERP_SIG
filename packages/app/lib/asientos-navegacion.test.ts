@@ -14,6 +14,8 @@ test("documentos, cheques y activos abren el registro exacto", () => {
 test("el cierre abre el ejercicio correcto y no adivina un año faltante", () => {
   assert.equal(rutaReferenciaAsiento("empresa", { id: "registro", tabla: "cierres_ejercicio", etiqueta: "Cierre", anio: 2024 }), `${base}/configuracion/cierre-ejercicio?anio=2024`);
   assert.equal(rutaReferenciaAsiento("empresa", { id: "registro", tabla: "cierres_ejercicio", etiqueta: "Cierre" }), null);
+  assert.equal(rutaReferenciaAsiento("empresa", { id: "registro", tabla: "revalorizaciones_stock", etiqueta: "R" }), `${base}/inventario/revalorizaciones#registro`);
+  assert.equal(rutaReferenciaAsiento("empresa", { id: "registro", tabla: "ajustes_stock", etiqueta: "S", clase: "salida" }), `${base}/inventario/salidas#registro`);
 });
 test("pagos diferencian cobro y pago; tipos desconocidos no generan enlaces", () => {
   const m = { origenTabla: "pagos", origenId: "pago", pagoTipo: "Recibido" };

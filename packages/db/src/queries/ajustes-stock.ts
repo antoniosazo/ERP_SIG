@@ -128,7 +128,7 @@ export async function editarConceptoAjuste(empresaId: string, id: string, entrad
 // ── Documentos ───────────────────────────────────────────────────────────────
 
 /** Deja el periodo tomado hasta confirmar: bloquear el mes (y luego cerrar el ejercicio) espera. */
-async function exigirPeriodo(tx: Tx, empresaId: string, fecha: string) {
+export async function exigirPeriodo(tx: Tx, empresaId: string, fecha: string) {
   const encontrado = await periodoDe(empresaId, fecha, tx);
   const [periodo] = encontrado ? await tx.select().from(periodosContables).where(eq(periodosContables.id, encontrado.id)).for("share") : [];
   if (!periodo) throw new Error("No hay un periodo contable para esa fecha. Genera el ejercicio.");
@@ -136,7 +136,7 @@ async function exigirPeriodo(tx: Tx, empresaId: string, fecha: string) {
 }
 
 /** El Kardex se ordena por fecha: un movimiento anterior a otro dejaría mal sus saldos. */
-async function exigirFechaAlDia(tx: Tx, empresaId: string, productoIds: string[], fecha: string) {
+export async function exigirFechaAlDia(tx: Tx, empresaId: string, productoIds: string[], fecha: string) {
   const [ultimo] = await tx
     .select({ fecha: sql<string | null>`max(${stockMovimientos.fecha})` })
     .from(stockMovimientos)
@@ -152,9 +152,9 @@ async function exigirCuentasDeLineas(tx: Tx, empresaId: string, lineas: AjusteSt
   const cuentas = await tx.select().from(planCuentas).where(and(eq(planCuentas.empresaId, empresaId), inArray(planCuentas.id, ids)));
   const centros = [...new Set(lineas.map((l) => l.centroCostoId).filter((x): x is string => !!x))];
   const centrosValidos = centros.length
-    ? await tx.select({ id: centrosCosto.id }).from(centrosCosto).where(and(eq(centrosCosto.empresaId, empresaId), inArray(centrosCosto.id, centros)))
+    ? await tx.select({ id: centrosCosto.id }).from(centrosCosto).where(and(eq(centrosCosto.empresaId, empresaId), eq(centrosCosto.estado, "Activo"), inArray(centrosCosto.id, centros)))
     : [];
-  if (centrosValidos.length !== centros.length) throw new Error("Un centro de costo no pertenece a esta empresa.");
+  if (centrosValidos.length !== centros.length) throw new Error("Un centro de costo no pertenece a esta empresa o está inactivo.");
   for (const l of lineas) {
     const c = cuentas.find((x) => x.id === l.cuentaId);
     if (!c) throw new Error("Una cuenta no pertenece a esta empresa.");

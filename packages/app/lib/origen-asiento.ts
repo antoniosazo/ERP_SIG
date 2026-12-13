@@ -4,7 +4,7 @@
  */
 export function rutaOrigen(
   empresaId: string,
-  m: { origenTabla: string | null; origenId: string | null; pagoTipo: string | null; asientoId?: string; anio?: number },
+  m: { origenTabla: string | null; origenId: string | null; pagoTipo: string | null; asientoId?: string; anio?: number; clase?: string },
 ): string | null {
   const base = `/panel/${empresaId}`;
   if ((!m.origenTabla || m.origenTabla === "asientos_contables") && m.asientoId) {
@@ -28,6 +28,10 @@ export function rutaOrigen(
       return `${base}/activos-fijos/documentos/${m.origenId}`;
     case "cierres_ejercicio":
       return m.anio ? `${base}/configuracion/cierre-ejercicio?anio=${m.anio}` : null;
+    case "ajustes_stock":
+      return m.clase ? `${base}/inventario/${m.clase === "entrada" ? "entradas" : "salidas"}#${m.origenId}` : null;
+    case "revalorizaciones_stock":
+      return `${base}/inventario/revalorizaciones#${m.origenId}`;
     case "asientos_contables":
       return `${base}/contabilidad/asientos/${m.origenId}`;
     default:
@@ -44,4 +48,6 @@ export const ETIQUETA_ORIGEN: Record<string, string> = {
   asientos_contables: "Reversa",
   activos_fijos_documentos: "Activo fijo",
   cierres_ejercicio: "Cierre de ejercicio",
+  ajustes_stock: "Ajuste de inventario",
+  revalorizaciones_stock: "Revalorización",
 };

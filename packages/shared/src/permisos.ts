@@ -95,6 +95,7 @@ export const CATALOGO_PERMISOS = [
       { clave: "entradas", nombre: "Entrada de mercancías (ajustes)", acciones: ["ver", "crear", "anular"] },
       { clave: "salidas", nombre: "Salida de mercancías (ajustes)", acciones: ["ver", "crear", "anular"] },
       { clave: "conceptos", nombre: "Conceptos de ajuste de inventario", acciones: ["ver", "editar"] },
+      { clave: "revalorizaciones", nombre: "Revalorización de inventario", acciones: ["ver", "crear", "anular"] },
     ],
   },
   {
@@ -152,6 +153,7 @@ export const PERMISOS_SOLO_ADMINISTRADOR: readonly Permiso[] = [
   "inventario.traslados.anular",
   "inventario.entradas.anular",
   "inventario.salidas.anular",
+  "inventario.revalorizaciones.anular",
   "config.empresa.editar",
   "contabilidad.cierre.ejecutar",
   "contabilidad.periodos.reabrir",

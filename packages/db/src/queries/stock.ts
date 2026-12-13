@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
-import { ajustesStock, almacenes, preciosEntrega, productoStock, productos, productosGrupos, stockMovimientos, trasladosStock } from "../schema";
+import { ajustesStock, almacenes, preciosEntrega, productoStock, productos, productosGrupos, revalorizacionesStock, stockMovimientos, trasladosStock } from "../schema";
 import { cantidadConSigno, resolverAlmacen } from "./almacenes";
 
 const redondear = (x: number, decimales = 4) => {
@@ -56,12 +56,15 @@ export const movimientoVigente = sql`not exists (
 )`;
 
 /**
- * Para preguntar si algo se movió después: un ajuste anulado tampoco estorba. No sirve para validar
- * fechas, porque su reversa sí repone stock en la fecha en que se anuló.
+ * Para preguntar si algo se movió después: un ajuste o una revalorización anulados tampoco estorban.
+ * No sirve para validar fechas, porque su reversa sí cambia el stock en la fecha en que se anuló.
  */
 export const movimientoQueImpideAnular = sql`${movimientoVigente} and not exists (
   select 1 from ${ajustesStock} where ${ajustesStock.id} = ${stockMovimientos.origenId}
     and ${ajustesStock.estado} = 'anulado' and ${stockMovimientos.origenTabla} = 'ajustes_stock'
+) and not exists (
+  select 1 from ${revalorizacionesStock} where ${revalorizacionesStock.id} = ${stockMovimientos.origenId}
+    and ${revalorizacionesStock.estado} = 'anulado' and ${stockMovimientos.origenTabla} = 'revalorizaciones_stock'
 )`;
 
 /**
@@ -81,7 +84,7 @@ export async function aplicarAjusteValorStock(
     .for("update");
   const cantidad = saldo ? Number(saldo.cantidad) : 0;
   if (!saldo || cantidad <= 0.000001) throw new Error("No queda stock al que sumarle el costo.");
-  const valor = cantidad * Number(saldo.costoPromedio) + ajuste.monto;
+  const valor = redondear(cantidad * Number(saldo.costoPromedio)) + ajuste.monto;
   if (valor < -0.01) throw new Error("El ajuste dejaría el inventario con valor negativo.");
   const nuevoProm = redondearPromedio(Math.max(valor, 0) / cantidad);
   await tx
@@ -104,6 +107,101 @@ export async function aplicarAjusteValorStock(
     asientoId: ajuste.asientoId ?? null,
     glosa: ajuste.glosa ?? null,
   });
+}
+
+/**
+ * Lo anulado después no estorba para anular, pero su reversa cambió el stock en su fecha: anular con
+ * una fecha anterior podría dejar Existencias en negativo entre ambas.
+ */
+export async function exigirAnulacionAlDia(
+  tx: Tx,
+  empresaId: string,
+  movimiento: { id: string; productoId: string; origenId: string | null },
+  fecha: string,
+) {
+  const [ultimo] = await tx
+    .select({ fecha: sql<string | null>`max(${stockMovimientos.fecha})` })
+    .from(stockMovimientos)
+    .where(and(
+      eq(stockMovimientos.empresaId, empresaId),
+      eq(stockMovimientos.productoId, movimiento.productoId),
+      sql`${stockMovimientos.createdAt} > (select m.created_at from ${stockMovimientos} m where m.id = ${movimiento.id})`,
+      sql`${stockMovimientos.origenId} is distinct from ${movimiento.origenId}`,
+    ));
+  if (ultimo?.fecha && fecha < ultimo.fecha) {
+    throw new Error(`La fecha de anulación no puede ser anterior al ${ultimo.fecha}: ese día se anuló un movimiento posterior de este artículo.`);
+  }
+}
+
+/** El saldo de un producto, tomado hasta confirmar. */
+async function saldoBloqueado(tx: Tx, empresaId: string, productoId: string) {
+  const [saldo] = await tx
+    .select()
+    .from(productoStock)
+    .where(and(eq(productoStock.empresaId, empresaId), eq(productoStock.productoId, productoId)))
+    .for("update");
+  return { saldo, cantidad: saldo ? Number(saldo.cantidad) : 0, promedio: saldo ? Number(saldo.costoPromedio) : 0 };
+}
+
+/** Fija el promedio y deja en el Kardex cuánto cambió el valor, sin mover cantidad. */
+async function fijarCostoPromedio(
+  tx: Tx,
+  empresaId: string,
+  productoId: string,
+  cambio: { saldoId: string; cantidad: number; costo: number; monto: number } & OrigenMov,
+) {
+  await tx.update(productoStock).set({ costoPromedio: cambio.costo.toString(), updatedAt: new Date() }).where(eq(productoStock.id, cambio.saldoId));
+  const [mov] = await tx.insert(stockMovimientos).values({
+    createdAt: registradoAhora,
+    empresaId,
+    productoId,
+    fecha: cambio.fecha,
+    tipo: "ajuste",
+    cantidad: "0",
+    costoUnitario: "0",
+    costoTotal: cambio.monto.toString(),
+    saldoCantidad: cambio.cantidad.toString(),
+    saldoCostoPromedio: cambio.costo.toString(),
+    origenTabla: cambio.origenTabla ?? null,
+    origenId: cambio.origenId ?? null,
+    asientoId: cambio.asientoId ?? null,
+    glosa: cambio.glosa ?? null,
+  }).returning({ id: stockMovimientos.id });
+  return mov!.id;
+}
+
+/**
+ * Revalorización por cambio de precio: el stock que hay pasa a valer `costoNuevo` cada unidad.
+ * El monto es lo que cambia el valor redondeado, igual que en una salida, para que el mayor lo siga.
+ */
+export async function aplicarCambioPrecioStock(
+  tx: Tx,
+  empresaId: string,
+  productoId: string,
+  cambio: { costoNuevo: number } & OrigenMov,
+) {
+  const { saldo, cantidad, promedio } = await saldoBloqueado(tx, empresaId, productoId);
+  const monto = redondear(redondear(cantidad * cambio.costoNuevo) - redondear(cantidad * promedio));
+  const [prod] = await tx.select({ codigo: productos.codigo }).from(productos).where(eq(productos.id, productoId));
+  if (!saldo || cantidad <= 0) throw new Error(`El artículo ${prod?.codigo ?? productoId} no tiene stock que revalorizar.`);
+  if (!monto) throw new Error(`El costo nuevo de ${prod?.codigo ?? productoId} no cambia el valor de su stock.`);
+  const { costoNuevo, ...origen } = cambio;
+  const movimientoId = await fijarCostoPromedio(tx, empresaId, productoId, { saldoId: saldo.id, cantidad, costo: costoNuevo, monto, ...origen });
+  return { monto, cantidad, costoAnterior: promedio, movimientoId };
+}
+
+/** Devuelve el promedio que había. Solo si el stock y el costo siguen como los dejó la revalorización. */
+export async function aplicarReversaCambioPrecio(
+  tx: Tx,
+  empresaId: string,
+  linea: { productoId: string; cantidad: number; costoAnterior: number; costoNuevo: number; monto: number },
+  origen: OrigenMov,
+) {
+  const { saldo, cantidad, promedio } = await saldoBloqueado(tx, empresaId, linea.productoId);
+  if (!saldo || Math.abs(cantidad - linea.cantidad) > HOLGURA || Math.abs(cantidad * (promedio - linea.costoNuevo)) > 0.01) {
+    throw new Error("No se puede anular: el stock o el costo del artículo cambiaron después de la revalorización.");
+  }
+  await fijarCostoPromedio(tx, empresaId, linea.productoId, { saldoId: saldo.id, cantidad, costo: linea.costoAnterior, monto: -linea.monto, ...origen });
 }
 
 /** Existencias de un producto en un almacén: la suma de sus movimientos. */
@@ -231,7 +329,7 @@ export async function aplicarReversaEntrada(
       "No se puede anular la entrada porque el artículo tiene movimientos de stock posteriores.",
     );
   }
-
+  await exigirAnulacionAlDia(tx, empresaId, mov, fecha);
 
   const [saldo] = await tx
     .select()
@@ -255,7 +353,7 @@ export async function aplicarReversaEntrada(
     );
   }
   const nuevaQty = redondear(qtyPrev - cant, 6);
-  const valor = qtyPrev * promPrev - costoTotal;
+  const valor = redondear(qtyPrev * promPrev) - costoTotal;
   if (valor < -0.01) {
     throw new Error("No se puede anular la entrada porque produciría un valor de inventario negativo.");
   }

@@ -3,7 +3,7 @@ import type { ReferenciaAsiento } from "@erp/db";
 import { rutaOrigen } from "./origen-asiento";
 
 export function rutaReferenciaAsiento(empresaId: string, referencia: ReferenciaAsiento) {
-  return rutaOrigen(empresaId, { origenTabla: referencia.tabla, origenId: referencia.id, pagoTipo: referencia.pagoTipo ?? null, anio: referencia.anio });
+  return rutaOrigen(empresaId, { origenTabla: referencia.tabla, origenId: referencia.id, pagoTipo: referencia.pagoTipo ?? null, anio: referencia.anio, clase: referencia.clase });
 }
 
 /** Nunca adivinar el tipo de una referencia ambigua ni salir de la empresa. */

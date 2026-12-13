@@ -46,6 +46,7 @@ const MODULOS: Record<string, string> = {
   traslados_stock: "Traslados entre almacenes",
   ajustes_stock: "Entradas y salidas de mercancías",
   conceptos_ajuste_stock: "Conceptos de ajuste de inventario",
+  revalorizaciones_stock: "Revalorizaciones de inventario",
   categorias_contables: "Categorías contables",
   terceros: "Socios de negocio",
   terceros_grupos: "Grupos de socios",

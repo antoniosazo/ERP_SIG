@@ -117,6 +117,8 @@ export const PERMISO_DE_ACCION: Record<string, Permiso> = {
   crearSalidaMercanciasAction: "inventario.salidas.crear",
   anularEntradaMercanciasAction: "inventario.entradas.anular",
   anularSalidaMercanciasAction: "inventario.salidas.anular",
+  crearRevalorizacionAction: "inventario.revalorizaciones.crear",
+  anularRevalorizacionAction: "inventario.revalorizaciones.anular",
   crearConceptoAjusteAction: "inventario.conceptos.editar",
   editarConceptoAjusteAction: "inventario.conceptos.editar",
 

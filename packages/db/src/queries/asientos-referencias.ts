@@ -1,16 +1,18 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "../client";
-import { activosFijos, activosFijosDocumentos, activosFijosDocumentosLineas, asientosContables, cheques, cierresEjercicio, depositos, documentosCompra, documentosVenta, pagos, tiposDocumento, terceros, bancos } from "../schema";
+import { activosFijos, activosFijosDocumentos, activosFijosDocumentosLineas, asientosContables, cheques, cierresEjercicio, depositos, documentosCompra, documentosVenta, pagos, ajustesStock, revalorizacionesStock, tiposDocumento, terceros, bancos } from "../schema";
 
 export type ReferenciaAsiento = {
   id: string; tabla: string; etiqueta: string; pagoTipo?: string; anio?: number;
+  /** Entrada o salida de mercancías: cada una tiene su pantalla. */
+  clase?: string;
 };
 
 /** Referencias polimórficas: solo resuelve registros de la empresa, en lotes. */
 export async function referenciasDeAsiento(empresaId: string, ids: string[]): Promise<ReferenciaAsiento[]> {
   ids = [...new Set(ids)];
   if (!ids.length) return [];
-  const [compras, ventas, cobros, deps, chqs, activos, cierres, asientos] = await Promise.all([
+  const [compras, ventas, cobros, deps, chqs, activos, cierres, asientos, ajustes, revalorizaciones] = await Promise.all([
     db.select({ id: documentosCompra.id, folio: documentosCompra.folio, numero: documentosCompra.numeroInterno, tipo: tiposDocumento.nombre }).from(documentosCompra)
       .leftJoin(tiposDocumento, eq(tiposDocumento.id, documentosCompra.tipoDocumentoId))
       .where(and(eq(documentosCompra.empresaId, empresaId), inArray(documentosCompra.id, ids))),
@@ -21,6 +23,8 @@ export async function referenciasDeAsiento(empresaId: string, ids: string[]): Pr
     db.select({ id: activosFijosDocumentos.id, numero: activosFijosDocumentos.numero, tipo: activosFijosDocumentos.tipoDoc, anio: activosFijosDocumentos.anio }).from(activosFijosDocumentos).where(and(eq(activosFijosDocumentos.empresaId, empresaId), inArray(activosFijosDocumentos.id, ids))),
     db.select({ id: cierresEjercicio.id, anio: cierresEjercicio.anio }).from(cierresEjercicio).where(and(eq(cierresEjercicio.empresaId, empresaId), inArray(cierresEjercicio.id, ids))),
     db.select({ id: asientosContables.id, numero: asientosContables.correlativo, anio: asientosContables.anio }).from(asientosContables).where(and(eq(asientosContables.empresaId, empresaId), inArray(asientosContables.id, ids))),
+    db.select({ id: ajustesStock.id, codigo: ajustesStock.codigo, clase: ajustesStock.clase }).from(ajustesStock).where(and(eq(ajustesStock.empresaId, empresaId), inArray(ajustesStock.id, ids))),
+    db.select({ id: revalorizacionesStock.id, codigo: revalorizacionesStock.codigo }).from(revalorizacionesStock).where(and(eq(revalorizacionesStock.empresaId, empresaId), inArray(revalorizacionesStock.id, ids))),
   ]);
   return [
     ...compras.map((d) => ({ id: d.id, tabla: "documentos_compra", etiqueta: `${d.tipo ?? "Compra"} · ${d.folio ? `Folio ${d.folio}` : d.numero ?? "Sin folio"}` })),
@@ -31,6 +35,8 @@ export async function referenciasDeAsiento(empresaId: string, ids: string[]): Pr
     ...activos.map((d) => ({ id: d.id, tabla: "activos_fijos_documentos", etiqueta: `${d.tipo} N° ${d.numero} · ${d.anio}` })),
     ...cierres.map((d) => ({ id: d.id, tabla: "cierres_ejercicio", etiqueta: `Cierre del ejercicio ${d.anio}`, anio: d.anio })),
     ...asientos.map((d) => ({ id: d.id, tabla: "asientos_contables", etiqueta: `Asiento ${d.numero ?? "borrador"} · ${d.anio}` })),
+    ...ajustes.map((d) => ({ id: d.id, tabla: "ajustes_stock", etiqueta: `${d.clase === "entrada" ? "Entrada" : "Salida"} de mercancías ${d.codigo}`, clase: d.clase })),
+    ...revalorizaciones.map((d) => ({ id: d.id, tabla: "revalorizaciones_stock", etiqueta: `Revalorización ${d.codigo}` })),
   ];
 }
 
