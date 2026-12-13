@@ -59,12 +59,13 @@ export default async function CartolaDetallePage({
               <TableHead>N° documento</TableHead>
               <TableHead>RUT contraparte</TableHead>
               <TableHead className="text-right">Monto</TableHead>
+              <TableHead>Conciliación</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {cartola.movimientos.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="text-sm text-muted-foreground">
+                <TableCell colSpan={6} className="text-sm text-muted-foreground">
                   Sin movimientos.
                 </TableCell>
               </TableRow>
@@ -76,6 +77,9 @@ export default async function CartolaDetallePage({
                 <TableCell className="text-muted-foreground">{m.nroDocumento ?? "—"}</TableCell>
                 <TableCell className="text-muted-foreground">{m.rutContraparte ?? "—"}</TableCell>
                 <TableCell className="text-right tabular-nums">{fmt(m.monto)}</TableCell>
+                <TableCell>
+                  <Badge variant={m.conciliado ? "default" : "secondary"}>{m.conciliado ? "Conciliado" : "Pendiente"}</Badge>
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>

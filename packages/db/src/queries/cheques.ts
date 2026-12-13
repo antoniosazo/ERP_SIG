@@ -16,6 +16,8 @@ import {
   planCuentas,
   terceros,
 } from "../schema";
+import { bloquearOperaciones } from "./bloqueos";
+import { exigirSinConciliar } from "./conciliacion";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { obtenerAsientoCompraContabilizado } from "./documentos-compra";
@@ -269,6 +271,7 @@ export async function registrarDeposito(empresaId: string, input: RegistrarDepos
 
 export async function anularDeposito(depositoId: string, empresaId: string, motivo: string, ctx: AuditoriaCtx) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [dep] = await tx
       .select()
       .from(depositos)
@@ -277,6 +280,7 @@ export async function anularDeposito(depositoId: string, empresaId: string, moti
     if (!dep) throw new Error("El depósito no existe en esta empresa");
     if (dep.estado === "anulado") throw new Error("El depósito ya está anulado");
     if (!dep.asientoId) throw new Error("El depósito no tiene asiento que revertir");
+    await exigirSinConciliar(tx, dep.asientoId);
     await validarPeriodo(empresaId, dep.fechaContabilizacion);
 
     const items = await tx.select().from(cheques).where(eq(cheques.depositoId, depositoId));

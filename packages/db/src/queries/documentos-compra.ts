@@ -38,6 +38,7 @@ import {
   tiposDocumento,
 } from "../schema";
 import { bloquearOperaciones } from "./bloqueos";
+import { exigirSinConciliar } from "./conciliacion";
 import { crearActivoDesdeCompra } from "./activos-fijos";
 import { aplicacionesVigentes, saldosAnticipos, agravaDescubierto, descubiertoDeAnticipos } from "./anticipos-compra";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
@@ -2918,6 +2919,7 @@ export async function anularDocumentoCompra(
 
     let asientoReversaId: string | null = null;
     let correlativoReversa: number | null = null;
+    if (doc.asientoId) await exigirSinConciliar(tx, doc.asientoId);
     if (doc.asientoId) {
       const periodo = await periodoDe(empresaId, fechaReversa, tx);
       if (!periodo) throw new Error("No hay un período contable para la fecha de reversa.");

@@ -7,11 +7,13 @@ import {
   listarMetodosPago,
   listarPagos,
   listarTerceros,
+  obtenerMovimientoPorRegistrar,
   obtenerPagoConDetalle,
 } from "@erp/db";
 import type { PagoTipo } from "@erp/shared";
 import { PAGO_META } from "@/lib/pagos";
 import { historialPagoAction } from "@/lib/actions/pagos";
+import { obtenerAccesoEmpresa } from "@/lib/auth-helpers";
 import { AsientoTabla } from "@/components/panel/asiento-tabla";
 import { HistorialDocumentoDialog } from "@/components/panel/historial-documento-dialog";
 import { MapaRelacionesDialog } from "@/components/panel/mapa-relaciones-dialog";
@@ -66,11 +68,14 @@ export async function PagoNuevoPage({
   tipo,
   terceroInicialId,
   documentoInicialId,
+  movimientoId,
 }: {
   empresaId: string;
   tipo: PagoTipo;
   terceroInicialId?: string;
   documentoInicialId?: string;
+  /** Movimiento de cartola que se viene a registrar desde Conciliación. */
+  movimientoId?: string;
 }) {
   const meta = PAGO_META[tipo];
   const [terceros, metodos, bancos, cuentas, centros] = await Promise.all([
@@ -80,6 +85,28 @@ export async function PagoNuevoPage({
     listarPlanCuentasDeEmpresa(empresaId),
     listarCentrosCosto(empresaId),
   ]);
+  // El id viene de la URL: solo se lee la cartola si la persona puede conciliar.
+  const movimiento =
+    /^[0-9a-f-]{36}$/i.test(movimientoId ?? "") &&
+    (await obtenerAccesoEmpresa(empresaId))?.permisos.has("bancos.conciliacion.conciliar")
+      ? await obtenerMovimientoPorRegistrar(empresaId, movimientoId!)
+      : null;
+  // Un abono se registra como cobro y un cargo como pago.
+  const desdeCartola =
+    movimiento && (movimiento.monto > 0) === (tipo === "Recibido")
+      ? {
+          movimientoId: movimiento.id,
+          cuentaBancariaId: movimiento.cuentaBancariaId,
+          fecha: movimiento.fecha,
+          monto: Math.abs(movimiento.monto),
+          descripcion: movimiento.descripcion,
+          referencia: movimiento.nroDocumento ?? "",
+          // Solo sirven los medios que mueven la cuenta contable de ese banco.
+          metodoIds: metodos
+            .filter((m) => m.activo && m.cuentaEfectivaId === movimiento.cuentaContableId && m.tipo !== "Cheque")
+            .map((m) => m.id),
+        }
+      : undefined;
   const opcionesTerceros = terceros
     .filter((t) => t.tipoTercero === meta.terceroTipo && t.activo && !t.bloqueado)
     .map((t) => ({ id: t.id, label: `${t.razonSocial} (${t.rut})` }));
@@ -93,6 +120,7 @@ export async function PagoNuevoPage({
         description="Salda documentos de un tercero (lo que exceda queda como anticipo) o registra directo a cuentas contables."
       />
       <PagoForm
+        desdeCartola={desdeCartola}
         empresaId={empresaId}
         tipo={tipo}
         terceros={opcionesTerceros}

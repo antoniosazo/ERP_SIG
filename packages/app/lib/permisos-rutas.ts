@@ -51,6 +51,7 @@ const RUTAS: readonly (readonly [string, Permiso])[] = [
   ["/tesoreria/cheques", "tesoreria.cheques.ver"],
   ["/tesoreria/depositos", "tesoreria.cheques.ver"],
   ["/tesoreria/cartolas", "bancos.cartolas.ver"],
+  ["/tesoreria/conciliacion", "bancos.conciliacion.ver"],
   ["/ventas/bandeja-sii", "integraciones.sii-bandeja.ver"],
   ["/compras/bandeja-sii", "integraciones.sii-bandeja.ver"],
   ["/ventas", "ventas.documentos.ver"],

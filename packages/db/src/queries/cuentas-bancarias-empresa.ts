@@ -5,6 +5,7 @@ import type {
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "../client";
 import { bancos, cuentasBancarias, metodosPago, monedas, planCuentas } from "../schema";
+import { tieneConciliaciones } from "./conciliacion";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 
 // ── Cuentas bancarias de la empresa ─────────────────────────────────────────
@@ -126,6 +127,13 @@ export async function actualizarCuentaBancariaEmpresa(
       .from(cuentasBancarias)
       .where(and(eq(cuentasBancarias.id, cuentaId), eq(cuentasBancarias.empresaId, empresaId)));
     if (!antes) throw new Error("La cuenta bancaria no existe en esta empresa");
+    const cambiaBase =
+      antes.cuentaContableId !== input.cuentaContableId ||
+      antes.monedaId !== input.monedaId ||
+      antes.fechaSaldoInicial !== (input.fechaSaldoInicial ?? null);
+    if (cambiaBase && (await tieneConciliaciones(tx, cuentaId))) {
+      throw new Error("La cuenta ya tiene conciliaciones: deshazlas antes de cambiar su cuenta contable, moneda o fecha del saldo inicial.");
+    }
     const [cuenta] = await tx
       .update(cuentasBancarias)
       .set({

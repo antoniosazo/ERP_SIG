@@ -40,6 +40,8 @@ export const registrarPagoSchema = z
     tipo: z.enum(PAGO_TIPO),
     terceroId: uuid.nullish(),
     cuentas: z.array(cuentaPagoSchema).max(100).optional(),
+    /** Movimiento de cartola que este pago registra: quedan conciliados en la misma operación. */
+    movimientoCartolaId: uuid.nullish(),
     /** Solo para pagar documentos en moneda extranjera: tasa del día del pago. */
     tipoCambio: z.number().positive("El tipo de cambio debe ser mayor a 0").nullish(),
     fechaPago: fechaISO,

@@ -10,7 +10,7 @@ import {
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
 import type { HistorialResultado } from "@/lib/actions/ventas";
-import { auditCtx, requirePermiso } from "@/lib/auth-helpers";
+import { auditCtx, obtenerAccesoEmpresa, requirePermiso } from "@/lib/auth-helpers";
 import { PAGO_META } from "@/lib/pagos";
 
 export type PagoResultado = { ok: true; pagoId: string } | { ok: false; error: string };
@@ -42,6 +42,16 @@ export async function documentosAbiertosAction(
   }
 }
 
+async function registrar(empresaId: string, session: Awaited<ReturnType<typeof requirePermiso>>, input: RegistrarPagoInput): Promise<PagoResultado> {
+  try {
+    const { pago } = await registrarPago(empresaId, input, auditCtx(session));
+    revalidar(empresaId);
+    return { ok: true, pagoId: pago.id };
+  } catch (error) {
+    return { ok: false, error: mensajeError(error) };
+  }
+}
+
 /** Registra el pago y lo contabiliza en el mismo paso. */
 export async function registrarPagoAction(
   empresaId: string,
@@ -50,13 +60,26 @@ export async function registrarPagoAction(
   const session = await requirePermiso(empresaId, "tesoreria.pagos.crear");
   const parsed = registrarPagoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
-  try {
-    const { pago } = await registrarPago(empresaId, parsed.data, auditCtx(session));
-    revalidar(empresaId);
-    return { ok: true, pagoId: pago.id };
-  } catch (error) {
-    return { ok: false, error: mensajeError(error) };
+  // Conciliar tiene su propio permiso: solo se hace por `registrarPagoDesdeCartolaAction`.
+  return registrar(empresaId, session, { ...parsed.data, movimientoCartolaId: null });
+}
+
+/** Registra un movimiento que vino en la cartola y lo deja conciliado. */
+export async function registrarPagoDesdeCartolaAction(
+  empresaId: string,
+  input: RegistrarPagoInput,
+): Promise<PagoResultado> {
+  const session = await requirePermiso(empresaId, "tesoreria.pagos.crear");
+  const acceso = await obtenerAccesoEmpresa(empresaId);
+  if (!acceso?.permisos.has("bancos.conciliacion.conciliar")) {
+    return { ok: false, error: "No tienes permiso para conciliar en esta empresa" };
   }
+  const parsed = registrarPagoSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
+  if (!parsed.data.movimientoCartolaId) return { ok: false, error: "Falta el movimiento de cartola" };
+  const resultado = await registrar(empresaId, session, parsed.data);
+  if (resultado.ok) revalidatePath(`/panel/${empresaId}/tesoreria/conciliacion`);
+  return resultado;
 }
 
 export async function anularPagoAction(

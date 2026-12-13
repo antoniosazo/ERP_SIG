@@ -17,6 +17,8 @@ import {
   usuarios,
 } from "../schema";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
+import { bloquearOperaciones } from "./bloqueos";
+import { exigirSinConciliar } from "./conciliacion";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import {
   periodoAdmiteAsientoManual,
@@ -435,6 +437,7 @@ async function revertirAsiento(
     .from(asientosContables)
     .where(and(eq(asientosContables.documentoOrigenTabla, TABLA_REVERSA), eq(asientosContables.documentoOrigenId, a.id)));
   if (yaRevertido) throw new Error(`El asiento ya fue revertido (asiento N° ${yaRevertido.correlativo})`);
+  await exigirSinConciliar(tx, a.id);
 
   const lineas = await tx.select().from(asientosLineas).where(eq(asientosLineas.asientoId, a.id));
   const correlativo = await siguienteCorrelativoAsiento(tx, empresaId, Number(fecha.slice(0, 4)));
@@ -484,6 +487,7 @@ export async function anularAsientoManual(
 ) {
   input = anularAsientoSchema.parse(input);
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     await validarPeriodo(tx, empresaId, input.fecha);
     const { original, reversa } = await revertirAsiento(tx, empresaId, asientoId, input.fecha, { ...ctx, motivo: input.motivo });
     if (ctx) {
@@ -543,6 +547,7 @@ export async function ejecutarReversionesPendientes(empresaId: string, hasta: st
   for (const p of pendientes) {
     try {
       const hecha = await db.transaction(async (tx) => {
+        await bloquearOperaciones(tx, empresaId);
         await validarPeriodo(tx, empresaId, p.fechaReversa!);
         const { original, reversa } = await revertirAsiento(tx, empresaId, p.id, p.fechaReversa!, ctx);
         if (ctx) {

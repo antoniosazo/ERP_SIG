@@ -6,6 +6,7 @@ import {
   asientosContables,
   asientosLineas,
   bancos,
+  cartolasMovimientos,
   centrosCosto,
   cheques,
   cuentasBancarias,
@@ -23,6 +24,7 @@ import {
   tercerosGrupos,
 } from "../schema";
 import { bloquearOperaciones } from "./bloqueos";
+import { conciliarTx, exigirSinConciliar } from "./conciliacion";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { cargarMaestros } from "./asientos-manuales";
@@ -624,8 +626,22 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
         });
       }
     }
-    await tx.insert(asientosLineas).values(lineasAsiento);
+    const insertadas = await tx.insert(asientosLineas).values(lineasAsiento)
+      .returning({ id: asientosLineas.id, cuentaId: asientosLineas.cuentaId });
     await registrarAuditoriaCreacionAsiento(tx, empresaId, asiento.id, ctx);
+    if (input.movimientoCartolaId) {
+      const [movimiento] = await tx
+        .select({ cuentaBancariaId: cartolasMovimientos.cuentaBancariaId, cuentaContableId: cuentasBancarias.cuentaContableId })
+        .from(cartolasMovimientos)
+        .innerJoin(cuentasBancarias, eq(cuentasBancarias.id, cartolasMovimientos.cuentaBancariaId))
+        .where(and(eq(cartolasMovimientos.id, input.movimientoCartolaId), eq(cuentasBancarias.empresaId, empresaId)));
+      if (!movimiento) throw new Error("El movimiento de cartola no existe en esta empresa");
+      const lineaIds = insertadas.filter((l) => l.cuentaId === movimiento.cuentaContableId).map((l) => l.id);
+      if (!lineaIds.length) {
+        throw new Error("El medio de pago no usa la cuenta contable del banco de este movimiento: elige un método de esa cuenta bancaria.");
+      }
+      await conciliarTx(tx, empresaId, movimiento.cuentaBancariaId, { movimientoIds: [input.movimientoCartolaId], lineaIds }, ctx);
+    }
 
     const [final] = await tx
       .update(pagos)
@@ -701,6 +717,7 @@ export async function anularPago(pagoId: string, empresaId: string, motivo: stri
     if (!pago) throw new Error("El pago no existe en esta empresa");
     if (pago.estado === "anulado") throw new Error("El pago ya está anulado");
     if (!pago.asientoId) throw new Error("El pago no tiene asiento que revertir");
+    await exigirSinConciliar(tx, pago.asientoId);
 
     const per = await periodoDe(empresaId, pago.fechaContabilizacion, tx);
     if (per && periodoBloqueado(pago.terceroId ? pago.tipo : "Efectuado", per.estado)) {

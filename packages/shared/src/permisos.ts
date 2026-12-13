@@ -24,6 +24,7 @@ export const ACCIONES_PERMISO = {
   procesar: "Procesar",
   ejecutar: "Ejecutar",
   reabrir: "Reabrir",
+  conciliar: "Conciliar y deshacer",
 } as const;
 export type AccionPermiso = keyof typeof ACCIONES_PERMISO;
 
@@ -70,6 +71,7 @@ export const CATALOGO_PERMISOS = [
     nombre: "Bancos",
     funciones: [
       { clave: "cartolas", nombre: "Cartolas", acciones: ["ver", "consultar", "importar"] },
+      { clave: "conciliacion", nombre: "Conciliación bancaria", acciones: ["ver", "conciliar"] },
       { clave: "formatos", nombre: "Formatos de cartola", acciones: ["ver", "consultar", "editar"] },
     ],
   },

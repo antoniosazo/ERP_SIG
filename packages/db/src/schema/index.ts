@@ -27,6 +27,7 @@ export * from "./cartolas-formatos";
 export * from "./cartolas-formato-campos";
 export * from "./cartolas";
 export * from "./cartolas-movimientos";
+export * from "./conciliaciones";
 export * from "./series-numeracion";
 export * from "./periodos-contables";
 export * from "./asientos-contables";

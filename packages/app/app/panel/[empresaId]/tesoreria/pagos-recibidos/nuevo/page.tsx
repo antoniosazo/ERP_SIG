@@ -8,7 +8,7 @@ export default async function Page({
   searchParams,
 }: {
   params: Promise<{ empresaId: string }>;
-  searchParams: Promise<{ terceroId?: string; documentoId?: string }>;
+  searchParams: Promise<{ terceroId?: string; documentoId?: string; movimiento?: string }>;
 }) {
   const [{ empresaId }, filtros] = await Promise.all([params, searchParams]);
   await exigirVerRuta(empresaId, "/tesoreria/pagos-recibidos/nuevo");
@@ -18,6 +18,7 @@ export default async function Page({
       tipo="Recibido"
       terceroInicialId={filtros.terceroId}
       documentoInicialId={filtros.documentoId}
+      movimientoId={filtros.movimiento}
     />
   );
 }

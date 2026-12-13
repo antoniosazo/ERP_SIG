@@ -128,6 +128,7 @@ export const GRUPOS: Grupo[] = [
       { href: "/tesoreria/cheques", label: "Cheques", icon: ListTreeIcon },
       { href: "/tesoreria/depositos", label: "Depósitos", icon: FileTextIcon },
       { href: "/tesoreria/cartolas", label: "Cartolas", icon: LandmarkIcon },
+      { href: "/tesoreria/conciliacion", label: "Conciliación bancaria", icon: NetworkIcon },
     ],
   },
   {

@@ -32,6 +32,7 @@ import {
   productoStock,
 } from "../schema";
 import { bloquearOperaciones } from "./bloqueos";
+import { exigirSinConciliar } from "./conciliacion";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { tienePagosAplicados } from "./pagos-saldos";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
@@ -1446,6 +1447,7 @@ export async function anularDocumentoVenta(
       throw new Error("El documento tiene pagos aplicados: anula primero el pago.");
     }
 
+    if (doc.asientoId) await exigirSinConciliar(tx, doc.asientoId);
     if (doc.estado === "contabilizado" && doc.asientoId) {
       const periodo = await periodoDe(empresaId, fechaReversa, tx);
       if (!periodo) throw new Error("No hay un período contable para la fecha de reversa.");

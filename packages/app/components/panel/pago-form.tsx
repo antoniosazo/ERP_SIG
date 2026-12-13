@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { PagoTipo } from "@erp/shared";
-import { documentosAbiertosAction, registrarPagoAction } from "@/lib/actions/pagos";
+import { documentosAbiertosAction, registrarPagoAction, registrarPagoDesdeCartolaAction } from "@/lib/actions/pagos";
 import { PAGO_META } from "@/lib/pagos";
 import { useCambiosSinGuardar } from "@/components/panel/cambios-sin-guardar";
 import { MontoInput } from "@/components/panel/monto-input";
@@ -66,6 +66,7 @@ export function PagoForm({
   cuentas,
   centrosCosto,
   socios,
+  desdeCartola,
 }: {
   empresaId: string;
   tipo: PagoTipo;
@@ -77,34 +78,45 @@ export function PagoForm({
   cuentas: CuentaPagoOpcion[];
   centrosCosto: OpcionBuscable[];
   socios: OpcionBuscable[];
+  desdeCartola?: {
+    movimientoId: string;
+    cuentaBancariaId: string;
+    fecha: string;
+    monto: number;
+    descripcion: string;
+    referencia: string;
+    metodoIds: string[];
+  };
 }) {
   const meta = PAGO_META[tipo];
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   // Se paga o cobra a un cliente/proveedor, o directo a cuentas contables.
-  const [directo, setDirecto] = useState(false);
-  const [lineas, setLineas] = useState<LineaCuentaForm[]>([nuevaLineaCuenta(1)]);
+  const [directo, setDirecto] = useState(!!desdeCartola);
+  const [lineas, setLineas] = useState<LineaCuentaForm[]>([
+    { ...nuevaLineaCuenta(1), monto: desdeCartola ? String(desdeCartola.monto) : "" },
+  ]);
   const [terceroId, setTerceroId] = useState(terceroInicialId ?? "");
-  const [fechaPago, setFechaPago] = useState(hoy());
-  const [fechaContab, setFechaContab] = useState(hoy());
-  const [glosa, setGlosa] = useState("");
-  const [referencia, setReferencia] = useState("");
+  const [fechaPago, setFechaPago] = useState(desdeCartola?.fecha ?? hoy());
+  const [fechaContab, setFechaContab] = useState(desdeCartola?.fecha ?? hoy());
+  const [glosa, setGlosa] = useState(desdeCartola?.descripcion.slice(0, 500) ?? "");
+  const [referencia, setReferencia] = useState(desdeCartola?.referencia ?? "");
   const [tipoCambio, setTipoCambio] = useState("");
   const [docs, setDocs] = useState<DocAbierto[]>([]);
   const [cargandoDocs, setCargandoDocs] = useState(!!terceroInicialId);
   const [seleccion, setSeleccion] = useState<Record<string, string>>({}); // documentoId → monto
-  const [medios, setMedios] = useState<MedioForm[]>([nuevoMedio(1)]);
+  const [medios, setMedios] = useState<MedioForm[]>(() => [{ ...nuevoMedio(1), metodoPagoId: desdeCartola?.metodoIds[0] ?? "" }]);
   const [medioManual, setMedioManual] = useState(false);
   // Cambios sin guardar: cualquier dato ingresado más allá de lo que venía preseleccionado.
   useCambiosSinGuardar(
     terceroId !== (terceroInicialId ?? "") ||
-      !!glosa ||
-      !!referencia ||
+      glosa !== (desdeCartola?.descripcion.slice(0, 500) ?? "") ||
+      referencia !== (desdeCartola?.referencia ?? "") ||
       lineas.length > 1 ||
-      lineas.some((l) => l.cuentaId || l.monto || l.glosa) ||
+      lineas.some((l) => l.cuentaId || l.glosa || (!desdeCartola && l.monto)) ||
       medioManual ||
       medios.length > 1 ||
-      medios.some((m) => m.metodoPagoId || m.monto || m.referencia || m.chequeNumero || m.chequeBancoId || m.fechaCobro) ||
+      medios.some((m) => (m.metodoPagoId && !desdeCartola) || m.monto || m.referencia || m.chequeNumero || m.chequeBancoId || m.fechaCobro) ||
       Object.keys(seleccion).some((id) => id !== documentoInicialId),
   );
 
@@ -144,10 +156,11 @@ export function PagoForm({
   );
   const totalCuentas = lineas.reduce((a, l) => a + num(l.monto), 0);
   const totalAsignado = directo ? totalCuentas : totalAplicado;
-  // Con un solo medio y sin edición manual, su monto es lo aplicado a documentos o a cuentas.
+  // Con un solo medio y sin edición manual, su monto es lo aplicado a documentos o a cuentas
+  // (o lo que dice la cartola, si se viene de ahí).
   const montoAutomatico = medios.length === 1 && !medioManual;
-  const montoDe = (m: MedioForm) =>
-    montoAutomatico ? (totalAsignado ? String(totalAsignado) : "") : m.monto;
+  const montoBase = desdeCartola?.monto ?? totalAsignado;
+  const montoDe = (m: MedioForm) => (montoAutomatico ? (montoBase ? String(montoBase) : "") : m.monto);
   const totalMedios = medios.reduce((a, m) => a + num(montoDe(m)), 0);
 
   const anticipo = directo ? 0 : Math.max(totalMedios - totalAplicado, 0);
@@ -182,7 +195,9 @@ export function PagoForm({
   function registrar() {
     if (!directo && !terceroId) return toast.error(`Selecciona un ${meta.tercero.toLowerCase()}.`);
     startTransition(async () => {
-      const r = await registrarPagoAction(empresaId, {
+      const accion = desdeCartola ? registrarPagoDesdeCartolaAction : registrarPagoAction;
+      const r = await accion(empresaId, {
+        movimientoCartolaId: desdeCartola?.movimientoId ?? null,
         tipo,
         terceroId: directo ? null : terceroId,
         cuentas: directo
@@ -211,14 +226,22 @@ export function PagoForm({
       });
       if (r.ok) {
         toast.success(`${meta.singular[0]!.toUpperCase()}${meta.singular.slice(1)} registrado y contabilizado.`);
-        router.push(`/panel/${empresaId}/tesoreria/${meta.slug}/${r.pagoId}`);
+        router.push(
+          desdeCartola
+            ? `/panel/${empresaId}/tesoreria/conciliacion?cuenta=${desdeCartola.cuentaBancariaId}`
+            : `/panel/${empresaId}/tesoreria/${meta.slug}/${r.pagoId}`,
+        );
       } else toast.error(r.error);
     });
   }
 
   const tipoMetodo = new Map(metodos.map((m) => [m.id, m.tipo]));
-  // Los cheques quedan asociados a un cliente o proveedor.
-  const metodosDisponibles = directo ? metodos.filter((m) => m.tipo !== "Cheque") : metodos;
+  // Los cheques quedan asociados a un cliente o proveedor. Desde la cartola, solo medios de ese banco.
+  const metodosDisponibles = desdeCartola
+    ? metodos.filter((m) => desdeCartola.metodoIds.includes(m.id))
+    : directo
+      ? metodos.filter((m) => m.tipo !== "Cheque")
+      : metodos;
 
   function cambiarModo(aCuentas: boolean) {
     setDirecto(aCuentas);
@@ -229,6 +252,17 @@ export function PagoForm({
 
   return (
     <div className="space-y-5">
+      {desdeCartola && (
+        <p className="rounded-lg border p-3 text-sm">
+          Movimiento de la cartola del {desdeCartola.fecha}: {desdeCartola.descripcion} por {fmt(desdeCartola.monto)}. Al
+          registrar queda conciliado.
+          {desdeCartola.metodoIds.length === 0 && (
+            <span role="alert" className="block text-destructive">
+              No hay un método de pago activo asociado a esa cuenta bancaria: créalo en Administración → Bancos y pagos.
+            </span>
+          )}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2" role="group" aria-label={`Destino del ${meta.accion}`}>
         <Button type="button" size="sm" variant={directo ? "outline" : "default"} aria-pressed={!directo} onClick={() => cambiarModo(false)}>
           A un {meta.tercero.toLowerCase()}

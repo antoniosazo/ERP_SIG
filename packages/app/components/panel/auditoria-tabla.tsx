@@ -62,6 +62,7 @@ const MODULOS: Record<string, string> = {
   pagos: "Pagos recibidos y efectuados",
   cheques: "Cheques",
   depositos: "Depósitos",
+  conciliaciones: "Conciliaciones bancarias",
   cuentas_bancarias: "Cuentas bancarias",
   metodos_pago: "Métodos de pago",
   periodos_contables: "Períodos contables",

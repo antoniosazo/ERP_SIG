@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
-import { cartolas, cartolasMovimientos, cuentasBancarias } from "../schema";
+import { cartolas, cartolasMovimientos, conciliacionesCartola, cuentasBancarias } from "../schema";
 import { periodoDe } from "./periodos";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 
@@ -280,10 +280,11 @@ export async function obtenerCartolaConMovimientos(cartolaId: string, empresaId:
     .from(cartolas)
     .where(and(eq(cartolas.id, cartolaId), eq(cartolas.empresaId, empresaId)));
   if (!cartola) return null;
-  const movimientos = await db
-    .select()
+  const filas = await db
+    .select({ movimiento: cartolasMovimientos, conciliacionId: conciliacionesCartola.conciliacionId })
     .from(cartolasMovimientos)
+    .leftJoin(conciliacionesCartola, eq(conciliacionesCartola.movimientoId, cartolasMovimientos.id))
     .where(eq(cartolasMovimientos.cartolaId, cartolaId))
     .orderBy(asc(cartolasMovimientos.fecha));
-  return { ...cartola, movimientos };
+  return { ...cartola, movimientos: filas.map((f) => ({ ...f.movimiento, conciliado: !!f.conciliacionId })) };
 }

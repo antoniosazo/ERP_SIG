@@ -64,6 +64,9 @@ export const PERMISO_DE_ACCION: Record<string, Permiso> = {
   // Tesorería
   documentosAbiertosAction: "tesoreria.pagos.crear",
   registrarPagoAction: "tesoreria.pagos.crear",
+  registrarPagoDesdeCartolaAction: "tesoreria.pagos.crear",
+  conciliarAction: "bancos.conciliacion.conciliar",
+  deshacerConciliacionAction: "bancos.conciliacion.conciliar",
   anularPagoAction: "tesoreria.pagos.anular",
   historialPagoAction: "tesoreria.pagos.consultar",
   depositarChequesAction: "tesoreria.cheques.gestionar",
