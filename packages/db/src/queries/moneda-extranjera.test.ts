@@ -961,4 +961,48 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       assert.deepEqual(await saldoDe(porCobrar), { pesos: 0, usd: 0 });
     });
   });
+
+  test("tras cambiar de cuenta, el pago y el cobro en dólares siguen la cuenta del documento", async () => {
+    await m.conFirma(firma, async () => {
+      const saldo = async (cuentaId: string) => {
+        const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.cuentaId, cuentaId));
+        return Math.round(lineas.reduce((a, l) => a + Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional), 0) * 10000) / 10000 + 0;
+      };
+      const cambiar = (terceroId: string, cuentaId: string) =>
+        m.db.update(m.terceros).set({ cuentaContableAsociadaId: cuentaId }).where(eq(m.terceros.id, terceroId));
+
+      // Compra.
+      const proveedores2 = await nuevaCuenta("T.30", { modoMoneda: "Cualquiera" });
+      const entrada = await recibir(10, 1, 900);
+      await entrada.contabilizar();
+      const antes = await saldo(cta.proveedores);
+      const factura = await facturar(entrada.id, 10, 1, 950, "INV-CTA");
+      await factura.contabilizar();
+      await cambiar(proveedor, proveedores2);
+      await pagar(factura.id, 10, 980);
+      assert.equal(await saldo(cta.proveedores), antes);
+      assert.equal(await saldo(proveedores2), 0);
+      await cambiar(proveedor, cta.proveedores);
+
+      // Venta.
+      const porCobrar = await nuevaCuenta("C.11", { clase: "Activo", tipoCuenta: "Cliente", modoMoneda: "Cualquiera" });
+      const porCobrar2 = await nuevaCuenta("C.12", { clase: "Activo", tipoCuenta: "Cliente", modoMoneda: "Cualquiera" });
+      const ingreso = await nuevaCuenta("C.13", { clase: "Ingresos", tipoCuenta: "Otra", modoMoneda: "Cualquiera" });
+      const banco = await nuevaCuenta("C.14", { clase: "Activo", tipoCuenta: "Otra", modoMoneda: "Cualquiera" });
+      const cliente = (await m.crearTercero(empresa, { rut: "78555555-K", razonSocial: "Cliente dos cuentas", tipoTercero: "Cliente" })).id;
+      await cambiar(cliente, porCobrar);
+      const [metodo] = await m.db.insert(m.metodosPago).values({ empresaId: empresa, nombre: "Cobro dos cuentas", tipo: "Transferencia", sentido: "Recibido", cuentaContableId: banco }).returning();
+      const { docId } = await m.crearYGuardarDocumentoVenta(empresa, "Factura", guardarDocumentoVentaSchema.parse({
+        terceroId: cliente, tipoDocumentoId: tipoDoc["34"], folio: "500", fechaEmision: "2026-05-02", fechaVencimiento: "2026-05-02", fechaContabilizacion: "2026-05-02",
+        monedaId: usd, tipoCambio: 943.27, lineas: [{ cuentaIngresoId: ingreso, glosa: "Servicio", cantidad: 1, precioUnitario: 1234.56, esExento: true }],
+      }), ctx, true);
+      await cambiar(cliente, porCobrar2);
+      await m.registrarPago(empresa, {
+        tipo: "Recibido", terceroId: cliente, fechaPago: "2026-05-10", fechaContabilizacion: "2026-05-10", tipoCambio: 951.13,
+        medios: [{ metodoPagoId: metodo!.id, monto: 1234.56 }], aplicaciones: [{ documentoId: docId, monto: 1234.56 }],
+      }, ctx);
+      assert.equal(await saldo(porCobrar), 0);
+      assert.equal(await saldo(porCobrar2), 0);
+    });
+  });
 });

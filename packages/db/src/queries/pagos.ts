@@ -32,6 +32,7 @@ import { resolverLineasAsiento } from "./asientos-manuales-reglas";
 import { obtenerAsientoCompraContabilizado } from "./documentos-compra";
 import { periodoDe } from "./periodos";
 import { contextoMoneda, redondearA, valorLibroCompra, valorLibroVenta } from "./moneda-extranjera";
+import { cuentasDeControl } from "./cuentas-control";
 import { agravaDescubierto, descubiertoDeAnticipos, saldosAnticipos } from "./anticipos-compra";
 import { saldosDocumentos } from "./pagos-saldos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
@@ -406,11 +407,24 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
       });
     }
 
-    const cuentaTercero = tercero ? await cuentaDelTercero(tx, empresaId, tercero, esRecibido) : null;
 
     // ── Encabezado, medios y aplicaciones ──
     const totalMedios = redondear(mediosResueltos.reduce((a, m) => a + m.monto, 0));
     const totalAplicado = redondear(input.aplicaciones.reduce((a, m) => a + m.monto, 0));
+
+    // ── Cuentas del tercero: cada documento se descarga donde está; lo que sobra, en la actual ──
+    const cuentaPorDoc = new Map<string, string>();
+    for (const [documentoId, cuentasDoc] of await cuentasDeControl(tx, tablaDoc, docIds)) {
+      if (cuentasDoc.length === 1) cuentaPorDoc.set(documentoId, cuentasDoc[0]!);
+    }
+    if (docIds.some((id) => !cuentaPorDoc.has(id))) {
+      throw new Error("No se pudo determinar la cuenta contable de un documento: revisa su asiento.");
+    }
+    const excedente = redondear(totalMedios - totalAplicado);
+    const cuentaActual = tercero && (!docIds.length || excedente > 0.005)
+      ? await cuentaDelTercero(tx, empresaId, tercero, esRecibido)
+      : null;
+    const cuentasTercero = [...new Set([...cuentaPorDoc.values(), ...(cuentaActual ? [cuentaActual] : [])])];
 
     // ── Moneda extranjera ──
     const moneda = await contextoMoneda(tx, empresaId, monedaPagoId ?? empresa.monedaFuncionalId!);
@@ -437,7 +451,7 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
         .from(planCuentas)
         .where(and(
           eq(planCuentas.empresaId, empresaId),
-          inArray(planCuentas.id, [cuentaTercero!, ...mediosResueltos.map((m) => m.cuentaId)]),
+          inArray(planCuentas.id, [...cuentasTercero, ...mediosResueltos.map((m) => m.cuentaId)]),
         ));
       for (const m of mediosResueltos) {
         const banco = m.metodo.cuentaBancariaId ? cbPorId.get(m.metodo.cuentaBancariaId) : undefined;
@@ -448,8 +462,8 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
       for (const c of cuentas) {
         const funcional = c.modo === "Funcional" || c.modo === "Local";
         if (funcional) soloFuncional.add(c.id);
-        if (funcional && c.id === cuentaTercero) {
-          throw new Error(`La cuenta ${c.codigo} del ${esRecibido ? "cliente" : "proveedor"} solo admite la moneda funcional: asígnale una cuenta por ${esRecibido ? "cobrar" : "pagar"} con modo de moneda "Cualquiera".`);
+        if (funcional && cuentasTercero.includes(c.id)) {
+          throw new Error(`La cuenta ${c.codigo} del ${esRecibido ? "cliente" : "proveedor"} solo admite la moneda funcional: cámbiale el modo de moneda a "Cualquiera" en el plan de cuentas.`);
         }
         if (c.modo === "Extranjera fija" && c.fija !== monedaPagoId) {
           throw new Error(`La cuenta ${c.codigo} está fijada a otra moneda.`);
@@ -611,7 +625,7 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
         montoHaberOrigen: (enFuncional ? f.haber : haber).toString(),
         monedaOrigenId: enFuncional ? empresa.monedaFuncionalId! : monedaPagoId!,
         // La cuenta del tercero sale a la tasa de sus documentos, no a la del pago.
-        tipoCambioAplicado: enFuncional ? "1" : ((f.debe + f.haber) / (debe + haber)).toFixed(6),
+        tipoCambioAplicado: enFuncional ? "1" : (debe + haber ? (f.debe + f.haber) / (debe + haber) : tc).toFixed(6),
         montoDebeFuncional: f.debe.toString(),
         montoHaberFuncional: f.haber.toString(),
         documentoReferenciaId: pago.id,
@@ -622,17 +636,31 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
         ? linea(m.cuentaId, m.monto, 0, null, `${m.metodo.nombre}${m.referencia ? ` ${m.referencia}` : m.chequeNumero ? ` cheque ${m.chequeNumero}` : ""}`)
         : linea(m.cuentaId, 0, m.monto, null, `${m.metodo.nombre}${m.referencia ? ` ${m.referencia}` : m.chequeNumero ? ` cheque ${m.chequeNumero}` : ""}`),
     );
-    const libros = [...funcionalPorDoc.values()].reduce((a, v) => a + v, 0);
-    // Contrapartida de los medios: la cuenta del tercero o las cuentas elegidas.
+    // Lo de cada cuenta del tercero; el excedente va a la actual.
+    const porCuenta = new Map<string, { monto: number; libros: number }>();
+    const sumar = (cuentaId: string, monto: number, libros: number) => {
+      const previo = porCuenta.get(cuentaId) ?? { monto: 0, libros: 0 };
+      porCuenta.set(cuentaId, { monto: previo.monto + monto, libros: previo.libros + libros });
+    };
+    for (const a of input.aplicaciones) sumar(cuentaPorDoc.get(a.documentoId)!, a.monto, funcionalPorDoc.get(a.documentoId) ?? 0);
+    if (cuentaActual) sumar(cuentaActual, Math.max(excedente, 0), 0);
+    // La última absorbe el redondeo: juntas suman exactamente lo que entró o salió por los medios.
+    let restante = totalMedios;
+    const partidas = [...porCuenta].map(([cuentaId, v], i) => {
+      const monto = i === porCuenta.size - 1 ? redondear(restante) : redondear(v.monto);
+      restante -= monto;
+      return { cuentaId, monto, libros: redondearA(v.libros, 4) };
+    });
+    // Contrapartida de los medios: las cuentas del tercero o las elegidas.
     const contrapartida = directo
       ? directas.map((l) =>
           linea(l.cuentaId, esRecibido ? 0 : l.debe, esRecibido ? l.debe : 0, l.terceroId, l.glosa || glosa, undefined, l.centroCostoId),
         )
-      : [
+      : partidas.map((p) =>
           esRecibido
-            ? linea(cuentaTercero!, 0, totalMedios, tercero!.id, glosa, extranjera ? { debe: 0, haber: libros } : undefined)
-            : linea(cuentaTercero!, totalMedios, 0, tercero!.id, glosa, extranjera ? { debe: libros, haber: 0 } : undefined),
-        ];
+            ? linea(p.cuentaId, 0, p.monto, tercero!.id, glosa, extranjera ? { debe: 0, haber: p.libros } : undefined)
+            : linea(p.cuentaId, p.monto, 0, tercero!.id, glosa, extranjera ? { debe: p.libros, haber: 0 } : undefined),
+        );
     const lineasAsiento = esRecibido ? [...lineasMedios, ...contrapartida] : [...contrapartida, ...lineasMedios];
     if (extranjera) {
       // Lo que se pagó o cobró de más o de menos en pesos respecto de los libros. Con cuatro
@@ -795,30 +823,45 @@ async function pagoParaAplicar(tx: Tx, empresaId: string, pagoId: string) {
 }
 
 /**
- * Sin asiento solo se puede calzar dentro de una misma cuenta: si el cliente o proveedor cambió de
- * cuenta entre el pago y el documento, las dos quedarían abiertas en el mayor.
+ * Sin asiento solo se puede calzar dentro de una misma cuenta: lo que el pago dejó en cada cuenta
+ * del cliente o proveedor, menos lo ya aplicado a documentos de esa cuenta, es lo disponible ahí.
  */
 async function exigirMismaCuenta(
   tx: Tx,
-  pago: { asientoId: string | null; terceroId: string },
-  tabla: "venta" | "compra",
-  documentoIds: string[],
+  pago: { id: string; tipo: "Recibido" | "Efectuado"; asientoId: string | null; terceroId: string },
+  nuevas: { documentoId: string; monto: number }[],
 ) {
-  const cuentasDe = async (asientoId: string) =>
-    (await tx
-      .select({ cuentaId: asientosLineas.cuentaId })
-      .from(asientosLineas)
-      .where(and(eq(asientosLineas.asientoId, asientoId), eq(asientosLineas.terceroId, pago.terceroId)))).map((l) => l.cuentaId);
-  const delPago = new Set(await cuentasDe(pago.asientoId!));
-  const documentos = tabla === "venta" ? documentosVenta : documentosCompra;
-  const docs = await tx
-    .select({ asientoId: documentos.asientoId, numero: documentos.numeroInterno })
-    .from(documentos)
-    .where(inArray(documentos.id, documentoIds));
-  for (const d of docs) {
-    if (!d.asientoId || !(await cuentasDe(d.asientoId)).some((c) => delPago.has(c))) {
-      throw new Error(`El documento ${d.numero} quedó en otra cuenta contable que este pago, así que no se puede aplicar: anula el pago y vuelve a registrarlo contra el documento.`);
+  const tabla = pago.tipo === "Recibido" ? "venta" : "compra";
+  const lineas = await tx
+    .select({ cuentaId: asientosLineas.cuentaId, debe: asientosLineas.montoDebeFuncional, haber: asientosLineas.montoHaberFuncional })
+    .from(asientosLineas)
+    .where(and(eq(asientosLineas.asientoId, pago.asientoId!), eq(asientosLineas.terceroId, pago.terceroId)));
+  const disponible = new Map<string, number>();
+  for (const l of lineas) {
+    const monto = Math.abs(Number(l.debe) - Number(l.haber));
+    disponible.set(l.cuentaId, (disponible.get(l.cuentaId) ?? 0) + monto);
+  }
+  const colDoc = tabla === "venta" ? pagosDocumentos.documentoVentaId : pagosDocumentos.documentoCompraId;
+  const previas = await tx
+    .select({ documentoId: colDoc, monto: pagosDocumentos.montoAplicado })
+    .from(pagosDocumentos)
+    .where(eq(pagosDocumentos.pagoId, pago.id));
+  const cuentas = await cuentasDeControl(tx, tabla, [
+    ...new Set([...previas.map((p) => p.documentoId!), ...nuevas.map((n) => n.documentoId)]),
+  ]);
+  for (const p of previas) {
+    const cuenta = cuentas.get(p.documentoId!)?.[0];
+    if (cuenta && disponible.has(cuenta)) disponible.set(cuenta, disponible.get(cuenta)! - Number(p.monto));
+  }
+  for (const n of nuevas) {
+    const cuenta = cuentas.get(n.documentoId)?.[0];
+    const queda = cuenta ? (disponible.get(cuenta) ?? 0) : 0;
+    if (n.monto > queda + 0.005) {
+      const documentos = tabla === "venta" ? documentosVenta : documentosCompra;
+      const [doc] = await tx.select({ numero: documentos.numeroInterno }).from(documentos).where(eq(documentos.id, n.documentoId));
+      throw new Error(`El documento ${doc?.numero} quedó en otra cuenta contable que lo disponible de este pago, así que no se puede aplicar: anula el pago y vuelve a registrarlo contra el documento.`);
     }
+    disponible.set(cuenta!, queda - n.monto);
   }
 }
 
@@ -847,7 +890,7 @@ export async function aplicarSaldoPago(
       aplicaciones: nuevas,
     });
     if (moneda !== pago.monedaFuncionalId) throw new Error("Por ahora solo se aplica a documentos en la moneda funcional.");
-    await exigirMismaCuenta(tx, pago, esRecibido ? "venta" : "compra", nuevas.map((a) => a.documentoId));
+    await exigirMismaCuenta(tx, pago, nuevas);
 
     await tx.insert(pagosDocumentos).values(
       nuevas.map((a) => ({

@@ -5,6 +5,7 @@ import {
   type GuardarDocumentoVentaInput,
 } from "@erp/shared";
 import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql, ne } from "drizzle-orm";
+import { cuentasDeControl } from "./cuentas-control";
 import { db } from "../client";
 import type { Tx } from "../client";
 import {
@@ -824,7 +825,12 @@ async function construirAsientoVenta(
   const grupoTercero = tercero?.grupoId
     ? (await tx.select().from(tercerosGrupos).where(eq(tercerosGrupos.id, tercero.grupoId)))[0]
     : undefined;
+  // Una nota de crédito rebaja la cuenta donde quedó su factura.
+  const deLaFactura = doc.clase === "Nota de Crédito" && doc.documentoReferenciaId
+    ? (await cuentasDeControl(tx, "venta", [doc.documentoReferenciaId])).get(doc.documentoReferenciaId)?.[0]
+    : undefined;
   const cuentaPuente =
+    deLaFactura ??
     tercero?.cuentaContableAsociadaId ??
     grupoTercero?.cuentaContableAsociadaId ??
     (await resolverCuentaGeneral(tx, empresaId, "venta", "cuenta_por_cobrar"));

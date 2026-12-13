@@ -191,4 +191,57 @@ describe("aplicar saldo a cuenta", { skip: !disponible && "sin Postgres local co
       await m.db.update(m.terceros).set({ cuentaContableAsociadaId: cta.clientes }).where(eq(m.terceros.id, cliente));
     });
   });
+
+  test("si el cliente cambia de cuenta, cada cobro descarga la cuenta donde está la factura", async () => {
+    await m.conFirma(firma, async () => {
+      const [modelo] = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.id, cta.clientes));
+      const { id: _id, createdAt: _c, updatedAt: _u, ...resto } = modelo!;
+      const nuevos = (await m.db.insert(m.planCuentas).values({ ...resto, codigoCuenta: "C.7", nombreCuenta: "C.7" }).returning())[0]!.id;
+      const cambiar = (cuentaId: string) => m.db.update(m.terceros).set({ cuentaContableAsociadaId: cuentaId }).where(eq(m.terceros.id, cliente));
+      const saldo = async (cuentaId: string) => {
+        const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.cuentaId, cuentaId));
+        return lineas.reduce((a, l) => a + Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional), 0);
+      };
+      const inicioA = await saldo(cta.clientes);
+      const delta = async () => [await saldo(cta.clientes) - inicioA, await saldo(nuevos)];
+
+      const enA = await facturar(100);
+      await cambiar(nuevos);
+      const enB = await facturar(200);
+      // La nota de crédito rebaja la cuenta de su factura, no la actual del cliente.
+      const [tipoNc] = await m.db.select().from(m.tiposDocumento).where(eq(m.tiposDocumento.codigoSii, "61"));
+      const nota = await m.crearNotaCreditoDesdeFactura(empresa, enA, tipoNc!.id, 10, ctx);
+      await m.db.update(m.documentosVenta).set({ folio: "7001" }).where(eq(m.documentosVenta.id, nota.id));
+      await m.contabilizarDocumentoVenta(nota.id, empresa, ctx);
+      assert.deepEqual(await delta(), [90, 200]);
+
+      const pago = await cobrar(340, {
+        medios: [{ metodoPagoId: metodo.cheque, monto: 340, chequeNumero: "77" }],
+        aplicaciones: [{ documentoId: enA, monto: 90 }, { documentoId: enB, monto: 200 }],
+      });
+      assert.deepEqual(await delta(), [0, -50], "lo que sobra queda en la cuenta actual");
+
+      // Lo que quedó a cuenta está en la cuenta nueva: no alcanza para una factura de la antigua.
+      await cambiar(cta.clientes);
+      const otraA = await facturar(30);
+      await cambiar(nuevos);
+      await assert.rejects(aplicar(pago.id, otraA, 30), /otra cuenta contable/);
+      const otraB = await facturar(20);
+      await aplicar(pago.id, otraB, 20);
+
+      const [cheque] = await m.db.select().from(m.cheques).where(eq(m.cheques.pagoId, pago.id));
+      await m.registrarDeposito(empresa, { cuentaBancariaId: banco, fecha: "2026-04-12", fechaContabilizacion: "2026-04-12", chequeIds: [cheque!.id] }, ctx);
+      await m.protestarCheque(cheque!.id, empresa, { fecha: "2026-04-13", motivo: "Sin fondos", gastosProtesto: 0 }, ctx);
+      assert.deepEqual(await delta(), [120, 220], "cada cuenta recupera lo que el cobro le había descargado");
+      assert.deepEqual([await saldoDe(enA), await saldoDe(enB), await saldoDe(otraB)], [90, 200, 20]);
+
+      // Aunque después reclasifiquen la cuenta, su factura se sigue cobrando ahí.
+      await m.db.update(m.planCuentas).set({ tipoCuenta: "Otra" }).where(eq(m.planCuentas.id, cta.clientes));
+      const antes = await delta();
+      await cobrar(30, { aplicaciones: [{ documentoId: otraA, monto: 30 }] });
+      assert.deepEqual(await delta(), [antes[0]! - 30, antes[1]]);
+      await m.db.update(m.planCuentas).set({ tipoCuenta: "Cliente" }).where(eq(m.planCuentas.id, cta.clientes));
+      await cambiar(cta.clientes);
+    });
+  });
 });

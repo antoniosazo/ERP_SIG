@@ -366,6 +366,17 @@ export async function anularDeposito(depositoId: string, empresaId: string, moti
 
 // ── Protesto: el banco devuelve el cheque y la deuda del cliente se reabre ──
 
+/** Reparte `monto` según los pesos dados, a dos decimales y sumando exacto. */
+function repartir(monto: number, pesos: number[]) {
+  const total = pesos.reduce((a, p) => a + p, 0);
+  let restante = monto;
+  return pesos.map((p, i) => {
+    const parte = i === pesos.length - 1 ? redondear(restante) : redondear((monto * p) / total);
+    restante -= parte;
+    return parte;
+  });
+}
+
 export async function protestarCheque(
   chequeId: string,
   empresaId: string,
@@ -398,13 +409,12 @@ export async function protestarCheque(
       .from(empresas)
       .where(eq(empresas.id, empresaId));
 
-    // La cuenta del cliente es la misma con que se contabilizó el cobro.
-    const [lineaCliente] = await tx
-      .select({ cuentaId: asientosLineas.cuentaId })
+    // Las cuentas del cliente son las mismas con que se contabilizó el cobro.
+    const lineasCliente = await tx
+      .select({ cuentaId: asientosLineas.cuentaId, haber: asientosLineas.montoHaberFuncional })
       .from(asientosLineas)
-      .where(and(eq(asientosLineas.asientoId, pago.asientoId!), eq(asientosLineas.terceroId, cheque.terceroId)))
-      .limit(1);
-    if (!lineaCliente) throw new Error("No se encontró la cuenta del cliente en el asiento del cobro");
+      .where(and(eq(asientosLineas.asientoId, pago.asientoId!), eq(asientosLineas.terceroId, cheque.terceroId)));
+    if (!lineasCliente.length) throw new Error("No se encontró la cuenta del cliente en el asiento del cobro");
 
     const monto = Number(cheque.monto);
     const gastos = redondear(input.gastosProtesto ?? 0);
@@ -451,7 +461,10 @@ export async function protestarCheque(
       documentoReferenciaId: cheque.id,
     });
     await tx.insert(asientosLineas).values([
-      linea(lineaCliente.cuentaId, monto, 0, cheque.terceroId, glosa),
+      // En la misma proporción en que se reabren los documentos; la última absorbe el redondeo.
+      ...repartir(monto, lineasCliente.map((l) => Number(l.haber))).map((parte, i) =>
+        linea(lineasCliente[i]!.cuentaId, parte, 0, cheque.terceroId, glosa),
+      ),
       ...(gastos > 0 ? [linea(input.cuentaGastoId!, gastos, 0, null, `Gastos de protesto cheque N° ${cheque.numero}`)] : []),
       linea(cb.cuentaContableId, 0, redondear(monto + gastos), null, glosa),
     ]);

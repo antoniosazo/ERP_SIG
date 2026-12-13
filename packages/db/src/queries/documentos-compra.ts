@@ -12,6 +12,7 @@ import {
   type TraerDesdeDocumentoInput,
 } from "@erp/shared";
 import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lte, or, sql } from "drizzle-orm";
+import { cuentasDeControl } from "./cuentas-control";
 import { db } from "../client";
 import type { Tx } from "../client";
 import {
@@ -1426,7 +1427,12 @@ async function construirAsientoCompra(
         eq(tercerosGrupos.empresaId, empresaId),
       )))[0]
     : undefined;
+  // Una nota de crédito rebaja la cuenta donde quedó su factura.
+  const deLaFactura = doc.docTipo === "nota_credito" && doc.documentoBaseId
+    ? (await cuentasDeControl(tx, "compra", [doc.documentoBaseId])).get(doc.documentoBaseId)?.[0]
+    : undefined;
   const cuentaPuente =
+    deLaFactura ??
     tercero?.cuentaContableAsociadaId ??
     grupoTercero?.cuentaContableAsociadaId ??
     (await resolverCuentaGeneral(tx, empresaId, "compra", "cuenta_por_pagar"));
