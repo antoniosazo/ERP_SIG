@@ -1,2 +1,9 @@
 packages:
   - "packages/*"
+
+# Mínimos por avisos de seguridad en dependencias indirectas (revisar al actualizar).
+overrides:
+  "cross-spawn@7": "^7.1.1"
+  "dompurify@3": "^3.5.0"
+  "fast-uri@3": "^3.1.9"
+  "source-map-js@1": "^1.2.2"
