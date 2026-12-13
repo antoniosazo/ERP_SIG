@@ -216,8 +216,9 @@ export function DocumentoCompraForm({
   const monedaActual = watch("monedaId");
   function cambiarMoneda(monedaId: string) {
     if (monedaId !== getValues("monedaId") && getValues("anticipos")?.length) setValue("anticipos", []);
+    // La tasa es de la moneda anterior: con 1, al guardar se toma la registrada para la fecha.
+    if (monedaId !== getValues("monedaId")) setValue("tipoCambio", 1);
     setValue("monedaId", monedaId);
-    if (monedaId === monedaFuncionalId) setValue("tipoCambio", 1);
   }
   const facturasQueSePuedenCorregir = useMemo(
     () => docsReferencia.filter((f) => f.terceroId === terceroActual && f.monedaId === monedaActual),

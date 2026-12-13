@@ -37,8 +37,9 @@ import {
   tercerosGrupos,
   tiposDocumento,
 } from "../schema";
+import { bloquearOperaciones } from "./bloqueos";
 import { crearActivoDesdeCompra } from "./activos-fijos";
-import { aplicacionesVigentes, saldosAnticipos } from "./anticipos-compra";
+import { aplicacionesVigentes, saldosAnticipos, agravaDescubierto, descubiertoDeAnticipos } from "./anticipos-compra";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import {
   contextoMoneda,
@@ -115,7 +116,15 @@ async function validarMaestrosDocumentoCompra(
   input: GuardarDocumentoCompraInput,
 ) {
   if (input.docTipo !== docTipo) throw new Error("El tipo interno del documento no se puede cambiar.");
-  await validarTipoDocumentoCompra(tx, input.tipoDocumentoId, docTipo);
+  const tipo = await validarTipoDocumentoCompra(tx, input.tipoDocumentoId, docTipo);
+  if (tipo?.codigoSii.startsWith("EXT")) {
+    const usados = input.lineas.filter((l) => !l.esExento).map((l) => l.impuestoId).filter((x): x is string => !!x);
+    const [conIva] = usados.length
+      ? await tx.select({ id: impuestos.id }).from(impuestos).where(and(
+          eq(impuestos.empresaId, empresaId), inArray(impuestos.id, usados), inArray(impuestos.tipo, ["IVA Crédito", "IVA Débito"])))
+      : [];
+    if (conIva) throw new Error("Un documento de proveedor extranjero no lleva IVA: marca la línea como exenta. El IVA de importación se registra con la DIN.");
+  }
 
   const [proveedor] = await tx
     .select({ id: terceros.id, tipo: terceros.tipoTercero, activo: terceros.activo, bloqueado: terceros.bloqueado })
@@ -582,7 +591,10 @@ export async function crearDocumentoCompra(
   input: CrearDocumentoCompraInput,
   ctx?: AuditoriaCtx,
 ) {
-  return db.transaction((tx) => crearDocumentoCompraTx(tx, empresaId, input, ctx));
+  return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    return crearDocumentoCompraTx(tx, empresaId, input, ctx);
+  });
 }
 
 async function crearDocumentoCompraTx(
@@ -888,13 +900,19 @@ export async function guardarDocumentoCompra(
   input: GuardarDocumentoCompraInput,
   ctx?: AuditoriaCtx,
 ) {
-  return db.transaction((tx) => guardarDocumentoCompraTx(tx, id, empresaId, input, ctx));
+  return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    return guardarDocumentoCompraTx(tx, id, empresaId, input, ctx);
+  });
 }
 
 // ── Pedido: abrir / traer / cerrar ───────────────────────────────────────────
 
 export async function abrirPedidoCompra(id: string, empresaId: string, ctx?: AuditoriaCtx) {
-  return db.transaction((tx) => abrirPedidoCompraTx(tx, id, empresaId, ctx));
+  return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    return abrirPedidoCompraTx(tx, id, empresaId, ctx);
+  });
 }
 
 async function abrirPedidoCompraTx(tx: Tx, id: string, empresaId: string, ctx?: AuditoriaCtx) {
@@ -945,6 +963,7 @@ export async function traerDesdeDocumento(
   ctx?: AuditoriaCtx,
 ) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [base] = await tx
       .select()
       .from(documentosCompra)
@@ -1196,6 +1215,7 @@ export async function cerrarPedidoCompra(
   ctx?: AuditoriaCtx,
 ) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [doc] = await tx
       .select()
       .from(documentosCompra)
@@ -1275,7 +1295,7 @@ async function construirAsientoCompra(
   }
 
   const fechaContab = doc.fechaContabilizacion ?? doc.fechaEmision;
-  const periodo = await periodoDe(empresaId, fechaContab);
+  const periodo = await periodoDe(empresaId, fechaContab, tx);
   if (!periodo) {
     errores.push("No hay un periodo contable para la fecha de contabilización. Genera el ejercicio.");
   } else if (PERIODO_BLOQUEA_COMPRA.has(periodo.estado)) {
@@ -1530,6 +1550,16 @@ async function construirAsientoCompra(
     });
   }
 
+  const idsIva = lineas.filter((l) => !l.esExento && l.impuestoId).map((l) => l.impuestoId!);
+  if (doc.tipoDocumentoId && idsIva.length) {
+    const [tipo] = await tx.select({ codigo: tiposDocumento.codigoSii }).from(tiposDocumento).where(eq(tiposDocumento.id, doc.tipoDocumentoId));
+    const [conIva] = tipo?.codigo.startsWith("EXT")
+      ? await tx.select({ id: impuestos.id }).from(impuestos).where(and(
+          eq(impuestos.empresaId, empresaId), inArray(impuestos.id, idsIva), inArray(impuestos.tipo, ["IVA Crédito", "IVA Débito"])))
+      : [];
+    if (conIva) errores.push("Un documento de proveedor extranjero no lleva IVA: marca la línea como exenta.");
+  }
+
   // IVA crédito consolidado por cuenta.
   const ivaPorCuenta = new Map<string, number>();
   for (const l of lineas) {
@@ -1560,7 +1590,10 @@ async function construirAsientoCompra(
     if (moneda.extranjera && esCredito && doc.documentoBaseId) {
       const saldo = (await saldosDocumentos(tx, empresaId, "compra", [doc.documentoBaseId])).get(doc.documentoBaseId);
       if (saldo && Number(doc.montoTotal) >= saldo.saldo - 0.005) {
-        restante = await valorLibroCompra(tx, empresaId, doc.documentoBaseId, moneda.decimales);
+        // Lo que excede al saldo queda a favor, a la tasa del documento: no es diferencia de cambio.
+        const exceso = Math.max(0, Number(doc.montoTotal) - saldo.saldo);
+        restante = (await valorLibroCompra(tx, empresaId, doc.documentoBaseId, moneda.decimales))
+          + redondear(exceso * tc, moneda.decimales);
       }
     }
     filas.push({
@@ -1731,8 +1764,10 @@ async function filasDeAnticipos(
     .select()
     .from(documentosCompra)
     .where(and(eq(documentosCompra.empresaId, empresaId), inArray(documentosCompra.id, ids)))
+    .orderBy(asc(documentosCompra.id))
     .for("update");
-  const saldos = await saldosAnticipos(tx, empresaId, ids, doc.id);
+  const fechaFactura = doc.fechaContabilizacion ?? doc.fechaEmision;
+  const saldos = await saldosAnticipos(tx, empresaId, ids, doc.id, fechaFactura);
   const vigentes = await aplicacionesVigentes(tx, empresaId, "anticipoId", ids, doc.id);
   const lineas = await tx
     .select({ docId: documentosCompraLineas.documentoCompraId, cuentaId: documentosCompraLineas.cuentaImputacionId })
@@ -1756,9 +1791,13 @@ async function filasDeAnticipos(
       errores.push(`El anticipo ${numero} es de otro proveedor o de otra moneda.`);
       continue;
     }
+    if ((anticipo.fechaContabilizacion ?? anticipo.fechaEmision) > fechaFactura) {
+      errores.push(`El anticipo ${numero} es posterior a la fecha de la factura.`);
+      continue;
+    }
     const monto = Number(p.monto);
     if (monto > saldo.disponible + 0.005) {
-      errores.push(`El anticipo ${numero} tiene disponible ${saldo.disponible.toLocaleString("es-CL")} (solo se descuenta lo pagado).`);
+      errores.push(`El anticipo ${numero} tiene disponible ${saldo.disponible.toLocaleString("es-CL")} pagado a la fecha de la factura (solo se descuenta lo pagado).`);
       continue;
     }
     aplicado = redondear(aplicado + monto, 4);
@@ -1808,6 +1847,7 @@ async function filasDeAnticipos(
  */
 export async function crearAnticipoCompra(empresaId: string, input: CrearAnticipoCompraInput, ctx: AuditoriaCtx) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [pedido] = await tx
       .select()
       .from(documentosCompra)
@@ -1837,7 +1877,7 @@ export async function crearAnticipoCompra(empresaId: string, input: CrearAnticip
       throw new Error(`El anticipo supera lo que queda de la orden (${disponible.toLocaleString("es-CL")}).`);
     }
 
-    const periodo = await periodoDe(empresaId, input.fecha);
+    const periodo = await periodoDe(empresaId, input.fecha, tx);
     if (!periodo) throw new Error("No hay un periodo contable para la fecha de contabilización. Genera el ejercicio.");
     if (PERIODO_BLOQUEA_COMPRA.has(periodo.estado)) {
       throw new Error(`El periodo ${periodo.anio}-${String(periodo.mes).padStart(2, "0")} está bloqueado para compras.`);
@@ -1982,6 +2022,7 @@ async function ivaCreditoImportacion(tx: Tx, empresaId: string) {
 export async function crearDin(empresaId: string, entrada: CrearDinInput, ctx: AuditoriaCtx) {
   const input = crearDinSchema.parse(entrada);
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [empresa] = await tx.select({ monedaId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
     if (!empresa) throw new Error("La empresa no existe.");
     const [proveedor] = await tx
@@ -1993,7 +2034,7 @@ export async function crearDin(empresaId: string, entrada: CrearDinInput, ctx: A
     }
     if (input.carpetaId) await exigirCarpetaAbierta(tx, empresaId, input.carpetaId);
 
-    const periodo = await periodoDe(empresaId, input.fecha);
+    const periodo = await periodoDe(empresaId, input.fecha, tx);
     if (!periodo) throw new Error("No hay un periodo contable para la fecha de contabilización. Genera el ejercicio.");
     if (PERIODO_BLOQUEA_COMPRA.has(periodo.estado)) {
       throw new Error(`El periodo ${periodo.anio}-${String(periodo.mes).padStart(2, "0")} está bloqueado para compras.`);
@@ -2219,7 +2260,7 @@ async function construirAsientoEntradaMercaderia(
   if (doc.docTipo !== "entrada_mercaderia") throw new Error("No es una entrada de mercadería");
 
   const fechaContab = doc.fechaContabilizacion ?? doc.fechaEmision;
-  const periodo = await periodoDe(empresaId, fechaContab);
+  const periodo = await periodoDe(empresaId, fechaContab, tx);
   if (!periodo) {
     errores.push("No hay un periodo contable para la fecha de contabilización. Genera el ejercicio.");
   } else if (PERIODO_BLOQUEA_COMPRA.has(periodo.estado)) {
@@ -2721,7 +2762,10 @@ export async function contabilizarDocumentoCompra(
   empresaId: string,
   ctx: AuditoriaCtx,
 ) {
-  return db.transaction((tx) => contabilizarDocumentoCompraTx(tx, id, empresaId, ctx));
+  return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    return contabilizarDocumentoCompraTx(tx, id, empresaId, ctx);
+  });
 }
 
 /** Guarda y contabiliza una factura de compra dentro de una sola transacción. */
@@ -2733,6 +2777,7 @@ export async function guardarYContabilizarFacturaCompra(
   opciones: { totalEsperado?: number; tolerancia?: number } = {},
 ) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const guardado = await guardarDocumentoCompraTx(tx, id, empresaId, input, ctx);
     if (guardado.docTipo !== "factura") throw new Error("El documento no es una factura de compra.");
     if (opciones.totalEsperado != null) {
@@ -2769,6 +2814,7 @@ export async function guardarDocumentoCompraYFinalizar(
   finalizar: boolean,
 ): Promise<ResultadoFinalizacion> {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const guardado = await guardarDocumentoCompraTx(tx, id, empresaId, input, ctx);
     if (!finalizar) return { abierto: false, contabilizado: false };
     return finalizarDocumentoCompraTx(tx, id, empresaId, guardado.docTipo, ctx);
@@ -2786,6 +2832,7 @@ export async function crearYGuardarDocumentoCompra(
   finalizar: boolean,
 ): Promise<{ docId: string } & ResultadoFinalizacion> {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const doc = await crearDocumentoCompraTx(
       tx,
       empresaId,
@@ -2813,6 +2860,7 @@ export async function anularDocumentoCompra(
   ctx: AuditoriaCtx,
 ) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [doc] = await tx.select().from(documentosCompra).where(and(
       eq(documentosCompra.id, id),
       eq(documentosCompra.empresaId, empresaId),
@@ -2871,7 +2919,7 @@ export async function anularDocumentoCompra(
     let asientoReversaId: string | null = null;
     let correlativoReversa: number | null = null;
     if (doc.asientoId) {
-      const periodo = await periodoDe(empresaId, fechaReversa);
+      const periodo = await periodoDe(empresaId, fechaReversa, tx);
       if (!periodo) throw new Error("No hay un período contable para la fecha de reversa.");
       if (PERIODO_BLOQUEA_COMPRA.has(periodo.estado)) {
         throw new Error("El período de la reversa está bloqueado para compras; reábrelo para anular.");
@@ -2948,6 +2996,7 @@ export async function descartarBorradorDocumentoCompra(
   ctx: AuditoriaCtx,
 ) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [doc] = await tx.select().from(documentosCompra).where(and(
       eq(documentosCompra.id, id),
       eq(documentosCompra.empresaId, empresaId),
@@ -3014,7 +3063,14 @@ export async function actualizarFechasDocumentoCompra(
   }
 
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    // Anticipos que toca el cambio de fecha, y cómo estaban cubiertos antes de moverlo.
+    const aplicados = await tx.select({ id: compraAnticiposAplicaciones.anticipoId }).from(compraAnticiposAplicaciones)
+      .where(eq(compraAnticiposAplicaciones.facturaId, id));
+    const anticipoIds = antes.docTipo === "anticipo" ? [id] : aplicados.map((x) => x.id);
+    const cubiertoAntes = await descubiertoDeAnticipos(tx, empresaId, anticipoIds);
     if (mueveAsiento) {
+      await exigirSinPrecioEntrega(tx, empresaId, [id]);
       await tx
         .update(asientosContables)
         .set({ fecha: input.fechaContabilizacion, updatedAt: new Date() })
@@ -3030,6 +3086,9 @@ export async function actualizarFechasDocumentoCompra(
       .where(and(eq(documentosCompra.id, id), eq(documentosCompra.empresaId, empresaId)))
       .returning();
     if (!doc) throw new Error("No se pudo actualizar el documento");
+    if (mueveAsiento && agravaDescubierto(cubiertoAntes, await descubiertoDeAnticipos(tx, empresaId, anticipoIds))) {
+      throw new Error("Con esa fecha la factura descontaría un anticipo que todavía no estaba pagado.");
+    }
     if (ctx) {
       await registrarAuditoria(tx, {
         empresaId,

@@ -4,6 +4,7 @@ import { and, asc, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import { asientosLineas, carpetasImportacion, compraDin, documentosCompra, planCuentas, preciosEntrega, preciosEntregaFuentes, preciosEntregaLineas, terceros } from "../schema";
+import { bloquearOperaciones } from "./bloqueos";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 
@@ -49,6 +50,7 @@ export async function listarCarpetasImportacion(empresaId: string) {
 
 export async function crearCarpetaImportacion(empresaId: string, input: CarpetaImportacionInput, ctx: AuditoriaCtx) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const anio = input.fechaApertura.slice(0, 4);
     const prefijo = `IMP-${anio}-`;
     const existentes = await tx
@@ -76,6 +78,7 @@ export async function crearCarpetaImportacion(empresaId: string, input: CarpetaI
 
 export async function cambiarEstadoCarpeta(empresaId: string, carpetaId: string, estado: "abierta" | "cerrada", ctx: AuditoriaCtx) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [antes] = await tx
       .select()
       .from(carpetasImportacion)
@@ -97,6 +100,7 @@ export async function cambiarEstadoCarpeta(empresaId: string, carpetaId: string,
  */
 export async function asignarCarpetaDocumento(empresaId: string, documentoId: string, carpetaId: string | null, ctx: AuditoriaCtx) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [doc] = await tx
       .select()
       .from(documentosCompra)

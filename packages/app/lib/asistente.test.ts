@@ -3,7 +3,8 @@ import { createServer } from "node:http";
 import { describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { detalleDelSistema, INSTRUCCIONES } from "./asistente/conocimiento";
-import { leerMensajes, limpiarError, nombreDePantalla, pantallasVisibles } from "./asistente/contexto";
+import { leerMensajes, limpiarError, nombreDePantalla, pantallasVisibles, sinCifras } from "./asistente/contexto";
+import { herramientasPara } from "./asistente/herramientas";
 import { GUIAS, textoDeGuia } from "./guias/texto";
 import { fueraDeHorario } from "./asistente/horario";
 import { responder } from "./asistente/responder";
@@ -146,4 +147,16 @@ describe("guías que Teo puede leer", () => {
       assert.doesNotMatch(texto, /\[object|\/panel\/|^\/(activos|contabilidad|tesoreria|configuracion)/m);
     }
   });
+});
+
+test("los errores de la bandeja se entregan a Teo sin montos", () => {
+  assert.equal(sinCifras("El total calculado (1190) difiere del total del DTE (1.200); revisa el borrador."), "El total calculado (…) difiere del total del DTE (…); revisa el borrador.");
+  assert.equal(sinCifras("El total calculado ($1.234.567) difiere del total del DTE ($5)."), "El total calculado (…) difiere del total del DTE (…).");
+  assert.equal(sinCifras("El periodo 2026-03 está bloqueado para compras."), "El periodo 2026-03 está bloqueado para compras.");
+});
+
+test("los errores de la bandeja SII piden el permiso de la bandeja", () => {
+  const nombres = (permisos: string[]) => herramientasPara(new Set(permisos)).map((h) => h.nombre).filter((n) => n.includes("bandeja"));
+  assert.deepEqual(nombres(["compras.documentos.ver", "ventas.documentos.ver"]), []);
+  assert.deepEqual(nombres(["integraciones.sii-bandeja.ver"]), ["ver_errores_bandeja_compras", "ver_errores_bandeja_ventas"]);
 });

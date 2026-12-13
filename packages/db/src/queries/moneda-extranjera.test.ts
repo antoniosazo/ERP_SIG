@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
-import { crearProductoGrupoSchema, crearProductoSchema, guardarDocumentoCompraSchema } from "@erp/shared";
+import { crearProductoGrupoSchema, crearProductoSchema, guardarDocumentoCompraSchema, guardarDocumentoVentaSchema } from "@erp/shared";
 import { config } from "dotenv";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import pg from "pg";
@@ -160,12 +160,12 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
     return { id: factura.id, contabilizar: () => guardar(factura.id, "factura", { fecha: "2026-03-10", tc, precio, cantidad, folio, tipo: "EXT" }) };
   }
 
-  const pagar = (documentoId: string, monto: number, tipoCambio: number) =>
+  const pagar = (documentoId: string, monto: number, tipoCambio: number, fecha = "2026-04-01") =>
     m.registrarPago(empresa, {
       tipo: "Efectuado",
       terceroId: proveedor,
-      fechaPago: "2026-04-01",
-      fechaContabilizacion: "2026-04-01",
+      fechaPago: fecha,
+      fechaContabilizacion: fecha,
       tipoCambio,
       medios: [{ metodoPagoId: metodoBanco, monto }],
       aplicaciones: [{ documentoId, monto }],
@@ -293,7 +293,7 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       // El anticipo no consume las cantidades de la orden.
       assert.deepEqual(await m.listarAnticiposDisponibles(empresa, proveedor, usd), [], "sin pagar no se puede descontar");
 
-      const pago1 = await delta(() => pagar(anticipoId, 50, 930));
+      const pago1 = await delta(() => pagar(anticipoId, 50, 930, "2026-03-05"));
       assert.deepEqual(pago1.cambio, { proveedores: 46000, cambio: 500, banco: -46500 });
       const [disponible] = await m.listarAnticiposDisponibles(empresa, proveedor, usd);
       assert.equal(disponible!.disponible, 50);
@@ -329,7 +329,7 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
     await m.conFirma(firma, async () => {
       const antes = await saldos();
       const { anticipo, entradaId } = await ordenConAnticipo(3, 33.33, 33.34, usd, { anticipo: 917.77, recepcion: 907.35 });
-      await pagar(anticipo.id, 33.34, 923.11);
+      await pagar(anticipo.id, 33.34, 923.11, "2026-03-05");
       const primera = await facturarCon(entradaId, 1, 33.33, 951.77, "INV-A2", [{ anticipoId: anticipo.id, monto: 11.11 }]);
       await primera.contabilizar();
       const segunda = await facturarCon(entradaId, 2, 33.33, 944.13, "INV-A3", [{ anticipoId: anticipo.id, monto: 22.23 }]);
@@ -507,6 +507,314 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       const entradaB = (await m.obtenerCarpetaImportacion(empresa, carpeta.id))!.documentos.filter((d) => d.docTipo === "entrada_mercaderia").find((d) => d.id !== entradaA)!;
       await m.anularDocumentoCompra(entradaB.id, empresa, "x", "2026-06-07", ctx);
       assert.equal((await stock(b)).cantidad, 0);
+    });
+  });
+
+  // ── Correcciones de la revisión del 12-12-2026 ───────────────────────────
+
+  /** Toma un bloqueo en otra conexión, lanza la operación y confirma que espera por él. */
+  async function mientrasBloqueado(sentencia: string, valores: unknown[], operaciones: () => Promise<unknown>[]) {
+    const [fila] = await m.dbPlataforma.select().from(m.plataforma.firmasContables).where(eq(m.plataforma.firmasContables.id, firma));
+    const url = new URL(process.env.FIRMAS_DATABASE_URL!);
+    url.pathname = `/${(fila as { baseDatos: string }).baseDatos}`;
+    const otro = new pg.Client({ connectionString: url.toString() });
+    await otro.connect();
+    try {
+      await otro.query("begin");
+      assert.ok((await otro.query(sentencia, valores)).rowCount, "no encontró la fila a bloquear");
+      let terminadas = 0;
+      const enCurso = operaciones().map((p) => p.finally(() => terminadas++));
+      const resultados = Promise.allSettled(enCurso);
+      await new Promise((r) => setTimeout(r, 700));
+      const esperando = terminadas === 0;
+      await otro.query("commit");
+      return { esperando, resultados: await resultados };
+    } finally {
+      await otro.end();
+    }
+  }
+
+  /** El candado que toma toda operación contable o de stock de la empresa. */
+  const CANDADO = "select pg_advisory_xact_lock(hashtextextended($1, 0))";
+  const candado = () => [`operaciones:${empresa}`];
+
+  const proveedorLocal = async (rut: string, nombre: string) => {
+    const id = (await m.crearTercero(empresa, { rut, razonSocial: nombre, tipoTercero: "Proveedor" })).id;
+    await m.db.update(m.terceros).set({ cuentaContableAsociadaId: cta.proveedores }).where(eq(m.terceros.id, id));
+    return id;
+  };
+
+  /** Documento de servicio en pesos con una sola línea, ya contabilizado. */
+  async function servicio(datos: { docTipo: "factura" | "nota_credito"; tercero: string; folio: string; fecha: string; monto: number; cuenta: string; base?: string; carpeta?: string; tipo?: string; impuestoId?: string }) {
+    const tipoDocumentoId = tipoDoc[datos.tipo ?? (datos.docTipo === "factura" ? "33" : "61")];
+    const doc = await m.crearDocumentoCompra(empresa, { docTipo: datos.docTipo, terceroId: datos.tercero, tipoDocumentoId, documentoBaseId: datos.base } as never, ctx);
+    if (datos.carpeta) await m.asignarCarpetaDocumento(empresa, doc.id, datos.carpeta, ctx);
+    await m.guardarDocumentoCompraYFinalizar(doc.id, empresa, guardarDocumentoCompraSchema.parse({
+      docTipo: datos.docTipo, modalidad: "Servicio", terceroId: datos.tercero, tipoDocumentoId, folio: datos.folio,
+      fechaEmision: datos.fecha, fechaVencimiento: datos.fecha, fechaContabilizacion: datos.fecha, monedaId: clp, tipoCambio: 1,
+      documentoBaseId: datos.base ?? null,
+      lineas: [{ glosa: "Servicio", cuentaImputacionId: datos.cuenta, cantidad: 1, precioUnitario: datos.monto, esExento: !datos.impuestoId, impuestoId: datos.impuestoId ?? null }],
+    }), ctx, true);
+    return doc.id;
+  }
+
+  test("nota de crédito extranjera mayor que el saldo: no inventa diferencia de cambio", async () => {
+    await m.conFirma(firma, async () => {
+      const entrada = await recibir(100, 1, 950);
+      await entrada.contabilizar();
+      const factura = await facturar(entrada.id, 100, 1, 950, "INV-R1");
+      await factura.contabilizar();
+      await pagar(factura.id, 80, 950);
+      const nota = await m.crearDocumentoCompra(empresa, { docTipo: "nota_credito", terceroId: proveedor, tipoDocumentoId: tipoDoc["EXT-NC"], documentoBaseId: factura.id } as never, ctx);
+      const { cambio } = await delta(() => guardar(nota.id, "nota_credito", { fecha: "2026-03-20", tc: 950, precio: 50, cantidad: 1, folio: "NC-R1", tipo: "EXT-NC", base: factura.id, servicio: true }));
+      assert.deepEqual(cambio, { gasto: -47500, proveedores: 47500 });
+    });
+  });
+
+  test("un documento de proveedor extranjero no admite IVA crédito", async () => {
+    await m.conFirma(firma, async () => {
+      const [iva] = await m.db.select().from(m.impuestos).where(and(eq(m.impuestos.empresaId, empresa), eq(m.impuestos.tipo, "IVA Crédito")));
+      await assert.rejects(
+        servicio({ docTipo: "factura", tercero: proveedor, folio: "INV-R3", fecha: "2026-03-10", monto: 1000, cuenta: cta.gasto, tipo: "EXT", impuestoId: iva!.id }),
+        /no lleva IVA/,
+      );
+    });
+  });
+
+  test("una factura no descuenta un anticipo pagado después de su fecha", async () => {
+    await m.conFirma(firma, async () => {
+      const { anticipo, entradaId } = await ordenConAnticipo(10, 100, 300, clp, { anticipo: 1, recepcion: 1 });
+      await m.registrarPago(empresa, { tipo: "Efectuado", terceroId: proveedor, fechaPago: "2026-04-01", fechaContabilizacion: "2026-04-01", medios: [{ metodoPagoId: metodoBanco, monto: 300 }], aplicaciones: [{ documentoId: anticipo.id, monto: 300 }] }, ctx);
+      const factura = await facturarCon(entradaId, 10, 100, 1, "INV-R10", [{ anticipoId: anticipo.id, monto: 300 }], clp);
+      await assert.rejects(factura.contabilizar(), /pagado a la fecha/);
+    });
+  });
+
+  test("anular el pago de un anticipo espera a quien lo está descontando", async () => {
+    await m.conFirma(firma, async () => {
+      const { anticipo } = await ordenConAnticipo(10, 100, 300, clp, { anticipo: 1, recepcion: 1 });
+      const { pago } = await m.registrarPago(empresa, { tipo: "Efectuado", terceroId: proveedor, fechaPago: "2026-03-05", fechaContabilizacion: "2026-03-05", medios: [{ metodoPagoId: metodoBanco, monto: 300 }], aplicaciones: [{ documentoId: anticipo.id, monto: 300 }] }, ctx);
+      const r = await mientrasBloqueado(CANDADO, candado(), () => [m.anularPago(pago.id, empresa, "Prueba", ctx)]);
+      assert.ok(r.esperando, "anuló sin esperar su turno");
+      assert.equal(r.resultados[0]!.status, "fulfilled");
+    });
+  });
+
+  test("dos altas simultáneas de la misma DIN: queda una sola", async () => {
+    await m.conFirma(firma, async () => {
+      await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "costos_importacion", cuentaId: cta.costos });
+      const uno = await proveedorLocal("76111111-6", "Aduana Uno");
+      const dos = await proveedorLocal("76222222-1", "Aduana Dos");
+      const din = { folio: "9000", fecha: "2026-05-02", derecho: 100, iva: 0 };
+      const r = await mientrasBloqueado(
+        "select 1 from series_numeracion where empresa_id = $1 and ambito = 'compra' and clave = 'din' for update",
+        [empresa],
+        () => [m.crearDin(empresa, { ...din, terceroId: uno }, ctx), m.crearDin(empresa, { ...din, terceroId: dos }, ctx)],
+      );
+      assert.deepEqual(r.resultados.map((x) => x.status).sort(), ["fulfilled", "rejected"]);
+      assert.match(String((r.resultados.find((x) => x.status === "rejected") as PromiseRejectedResult).reason), /ya está registrada/);
+    });
+  });
+
+  test("anular una DIN espera al reparto que tiene tomada la carpeta", async () => {
+    await m.conFirma(firma, async () => {
+      const carpeta = await m.crearCarpetaImportacion(empresa, { descripcion: "Bloqueo", fechaApertura: "2026-05-02" }, ctx);
+      const agente = await proveedorLocal("76333333-7", "Aduana Tres");
+      const din = await m.crearDin(empresa, { carpetaId: carpeta.id, terceroId: agente, folio: "9100", fecha: "2026-05-02", derecho: 100, iva: 0 }, ctx);
+      const r = await mientrasBloqueado(CANDADO, candado(), () => [m.anularDocumentoCompra(din.id, empresa, "x", "2026-05-03", ctx), m.asignarCarpetaDocumento(empresa, din.id, null, ctx)]);
+      assert.ok(r.esperando, "no esperó su turno");
+    });
+  });
+
+  /** Carpeta con una pieza recibida en pesos (10 unidades a 100) en la fecha indicada. */
+  async function carpetaConRecepcion(descripcion: string, fecha: string) {
+    const carpeta = await m.crearCarpetaImportacion(empresa, { descripcion, fechaApertura: fecha }, ctx);
+    return { carpeta, pieza: await recibirEnCarpeta(carpeta.id, descripcion, fecha) };
+  }
+
+  async function recibirEnCarpeta(carpetaId: string, descripcion: string, fecha: string) {
+    const [{ grupoId }] = await m.db.select({ grupoId: m.productos.grupoId }).from(m.productos).where(eq(m.productos.id, producto)) as [{ grupoId: string }];
+    const pieza = (await m.crearProducto(empresa, crearProductoSchema.parse({ nombre: descripcion, grupoId, esCompra: true, esInventario: true }))).id;
+    const base = {
+      modalidad: "Artículo", terceroId: proveedor, fechaEmision: fecha, fechaVencimiento: fecha, fechaContabilizacion: fecha, monedaId: clp, tipoCambio: 1,
+      lineas: [{ glosa: "Pieza", productoId: pieza, cuentaImputacionId: cta.existencias, cantidad: 10, precioUnitario: 100, esExento: true }],
+    };
+    const orden = await m.crearDocumentoCompra(empresa, { docTipo: "pedido", terceroId: proveedor } as never, ctx);
+    await m.guardarDocumentoCompraYFinalizar(orden.id, empresa, guardarDocumentoCompraSchema.parse({ ...base, docTipo: "pedido", tipoDocumentoId: null }), ctx, true);
+    await m.asignarCarpetaDocumento(empresa, orden.id, carpetaId, ctx);
+    const entrada = await m.traerDesdeDocumento(empresa, { documentoBaseId: orden.id, docTipoDestino: "entrada_mercaderia", lineas: [{ lineaBaseId: (await lineasDe(orden.id))[0]!.id, cantidad: 10 }] }, ctx);
+    await m.guardarDocumentoCompraYFinalizar(entrada.id, empresa, guardarDocumentoCompraSchema.parse({ ...base, docTipo: "entrada_mercaderia", tipoDocumentoId: tipoDoc.EXT }), ctx, true);
+    return pieza;
+  }
+
+  test("el precio de entrega no se fecha antes del costo que reparte", async () => {
+    await m.conFirma(firma, async () => {
+      const { carpeta } = await carpetaConRecepcion("Fechas", "2026-07-10");
+      const agente = await proveedorLocal("76444444-2", "Aduana Cuatro");
+      const din = await m.crearDin(empresa, { carpetaId: carpeta.id, terceroId: agente, folio: "9200", fecha: "2026-07-20", derecho: 100, iva: 0 }, ctx);
+      await assert.rejects(
+        m.crearPrecioEntrega(empresa, { carpetaId: carpeta.id, fecha: "2026-07-15", criterio: "valor", documentoIds: [din.id] }, ctx),
+        /anterior a los costos/,
+      );
+    });
+  });
+
+  test("una nota de crédito de flete posterior al reparto se descuenta del inventario", async () => {
+    await m.conFirma(firma, async () => {
+      const { carpeta, pieza } = await carpetaConRecepcion("Flete rebajado", "2026-08-01");
+      const fletes = await proveedorLocal("76555555-8", "Fletes Cinco");
+      const factura = await servicio({ docTipo: "factura", tercero: fletes, folio: "F-1", fecha: "2026-08-02", monto: 100, cuenta: cta.costos, carpeta: carpeta.id });
+      const reparto = { carpetaId: carpeta.id, fecha: "2026-08-03", criterio: "valor" as const };
+      await m.crearPrecioEntrega(empresa, { ...reparto, documentoIds: [factura] }, ctx);
+      const nota = await servicio({ docTipo: "nota_credito", tercero: fletes, folio: "NC-F", fecha: "2026-08-04", monto: 40, cuenta: cta.costos, base: factura, carpeta: carpeta.id });
+      const { resultado: pe, cambio } = await delta(() => m.crearPrecioEntrega(empresa, { ...reparto, fecha: "2026-08-05", documentoIds: [nota] }, ctx));
+      assert.deepEqual(cambio, { existencias: -40, costos: 40 });
+      assert.equal((await m.obtenerStock(m.db, empresa, pieza))!.costoPromedio, 106);
+      assert.equal((await m.obtenerCarpetaImportacion(empresa, carpeta.id))!.resumen.porDistribuir, 0);
+      await m.anularPrecioEntrega(empresa, pe.id, "2026-08-06", ctx);
+      assert.equal((await m.obtenerStock(m.db, empresa, pieza))!.costoPromedio, 110);
+    });
+  });
+
+  const nuevaCuenta = async (codigoCuenta: string, cambios: Record<string, unknown>) => {
+    const [modelo] = await m.db.select().from(m.planCuentas).where(and(eq(m.planCuentas.empresaId, empresa), eq(m.planCuentas.codigoCuenta, "2.1.1")));
+    const { id: _id, createdAt: _c, updatedAt: _u, ...resto } = modelo!;
+    return (await m.db.insert(m.planCuentas).values({ ...resto, codigoCuenta, nombreCuenta: codigoCuenta, ...cambios } as never).returning())[0]!.id;
+  };
+
+  const pagarEnPesos = (anticipoId: string, monto: number, fecha: string) =>
+    m.registrarPago(empresa, { tipo: "Efectuado", terceroId: proveedor, fechaPago: fecha, fechaContabilizacion: fecha, medios: [{ metodoPagoId: metodoBanco, monto }], aplicaciones: [{ documentoId: anticipoId, monto }] }, ctx);
+
+  test("el pago que respalda un anticipo a la fecha de la factura no se anula, ni la factura se adelanta", async () => {
+    await m.conFirma(firma, async () => {
+      const { anticipo, entradaId } = await ordenConAnticipo(10, 100, 300, clp, { anticipo: 1, recepcion: 1 });
+      const primero = await pagarEnPesos(anticipo.id, 150, "2026-03-05");
+      await pagarEnPesos(anticipo.id, 150, "2026-04-01");
+      const factura = await facturarCon(entradaId, 10, 100, 1, "INV-R8", [{ anticipoId: anticipo.id, monto: 150 }], clp);
+      await factura.contabilizar();
+      await assert.rejects(m.anularPago(primero.pago.id, empresa, "x", ctx), /anula primero la factura/);
+      await assert.rejects(
+        m.actualizarFechasDocumentoCompra(factura.id, empresa, { fechaVencimiento: "2026-03-10", fechaContabilizacion: "2026-03-02" }, ctx),
+        /anticipo/,
+      );
+    });
+  });
+
+  test("un costo ya repartido no cambia de fecha", async () => {
+    await m.conFirma(firma, async () => {
+      const { carpeta } = await carpetaConRecepcion("Fecha movida", "2026-07-10");
+      const fletes = await proveedorLocal("76666666-4", "Fletes Seis");
+      const factura = await servicio({ docTipo: "factura", tercero: fletes, folio: "F-9", fecha: "2026-07-25", monto: 100, cuenta: cta.costos, carpeta: carpeta.id });
+      await m.crearPrecioEntrega(empresa, { carpetaId: carpeta.id, fecha: "2026-07-26", criterio: "valor", documentoIds: [factura] }, ctx);
+      await assert.rejects(
+        m.actualizarFechasDocumentoCompra(factura, empresa, { fechaVencimiento: "2026-07-30", fechaContabilizacion: "2026-07-30" }, ctx),
+        /precio de entrega/,
+      );
+    });
+  });
+
+  test("un borrador extranjero guardado con IVA no se contabiliza", async () => {
+    await m.conFirma(firma, async () => {
+      const tipoDocumentoId = tipoDoc.EXT;
+      const doc = await m.crearDocumentoCompra(empresa, { docTipo: "factura", terceroId: proveedor, tipoDocumentoId } as never, ctx);
+      await m.guardarDocumentoCompra(doc.id, empresa, guardarDocumentoCompraSchema.parse({
+        docTipo: "factura", modalidad: "Servicio", terceroId: proveedor, tipoDocumentoId, folio: "INV-R11",
+        fechaEmision: "2026-03-10", fechaVencimiento: "2026-03-10", fechaContabilizacion: "2026-03-10", monedaId: clp, tipoCambio: 1,
+        lineas: [{ glosa: "Servicio", cuentaImputacionId: cta.gasto, cantidad: 1, precioUnitario: 1000, esExento: true }],
+      }), ctx);
+      const [iva] = await m.db.select().from(m.impuestos).where(and(eq(m.impuestos.empresaId, empresa), eq(m.impuestos.tipo, "IVA Crédito")));
+      await m.db.update(m.documentosCompraLineas).set({ impuestoId: iva!.id, esExento: false, montoImpuesto: "190" }).where(eq(m.documentosCompraLineas.documentoCompraId, doc.id));
+      await assert.rejects(m.contabilizarDocumentoCompra(doc.id, empresa, ctx), /no lleva IVA/);
+    });
+  });
+
+  test("la rebaja de un flete vuelve a las mismas mercaderías que lo recibieron", async () => {
+    await m.conFirma(firma, async () => {
+      const { carpeta, pieza } = await carpetaConRecepcion("Rebaja propia", "2026-08-10");
+      const fletes = await proveedorLocal("76777777-K", "Fletes Siete");
+      const factura = await servicio({ docTipo: "factura", tercero: fletes, folio: "F-7", fecha: "2026-08-11", monto: 100, cuenta: cta.costos, carpeta: carpeta.id });
+      const reparto = { carpetaId: carpeta.id, criterio: "valor" as const };
+      await m.crearPrecioEntrega(empresa, { ...reparto, fecha: "2026-08-12", documentoIds: [factura] }, ctx);
+      const posterior = await recibirEnCarpeta(carpeta.id, "Llegó después", "2026-08-13");
+      const nota = await servicio({ docTipo: "nota_credito", tercero: fletes, folio: "NC-7", fecha: "2026-08-14", monto: 100, cuenta: cta.costos, base: factura, carpeta: carpeta.id });
+      await m.crearPrecioEntrega(empresa, { ...reparto, fecha: "2026-08-15", documentoIds: [nota] }, ctx);
+      const costo = async (id: string) => (await m.obtenerStock(m.db, empresa, id))!.costoPromedio;
+      assert.equal(await costo(pieza), 100);
+      assert.equal(await costo(posterior), 100);
+    });
+  });
+
+  test("venta en dólares: el costo del asiento es el del kardex, sin multiplicarlo por la tasa", async () => {
+    await m.conFirma(firma, async () => {
+      const { pieza } = await carpetaConRecepcion("Venta en dólares", "2026-09-01");
+      const [{ grupoId }] = await m.db.select({ grupoId: m.productos.grupoId }).from(m.productos).where(eq(m.productos.id, pieza)) as [{ grupoId: string }];
+      const existencias = await nuevaCuenta("V.3", { clase: "Activo", tipoCuenta: "Otra", modoMoneda: "Cualquiera" });
+      const costoVenta = await nuevaCuenta("V.4", { clase: "Costos y Gastos", tipoCuenta: "Otra", modoMoneda: "Cualquiera" });
+      await m.db.update(m.productosGrupos).set({ cuentaInventarioDefaultId: existencias, cuentaCostoVentaDefaultId: costoVenta }).where(eq(m.productosGrupos.id, grupoId));
+      await m.db.update(m.productos).set({ esVenta: true }).where(eq(m.productos.id, pieza));
+      const porCobrar = await nuevaCuenta("V.1", { clase: "Activo", tipoCuenta: "Cliente", modoMoneda: "Cualquiera" });
+      const ingreso = await nuevaCuenta("V.2", { clase: "Ingresos", tipoCuenta: "Otra", modoMoneda: "Cualquiera" });
+      const cliente = (await m.crearTercero(empresa, { rut: "79333333-1", razonSocial: "Cliente", tipoTercero: "Cliente" })).id;
+      await m.db.update(m.terceros).set({ cuentaContableAsociadaId: porCobrar }).where(eq(m.terceros.id, cliente));
+      let folio = 0;
+      /** Vende una unidad en dólares y devuelve las líneas de costo y existencias del asiento. */
+      const vender = async () => {
+        const { docId } = await m.crearYGuardarDocumentoVenta(empresa, "Factura", guardarDocumentoVentaSchema.parse({
+          terceroId: cliente, tipoDocumentoId: tipoDoc["34"], folio: String(++folio), fechaEmision: "2026-09-02", fechaVencimiento: "2026-09-02", fechaContabilizacion: "2026-09-02",
+          monedaId: usd, tipoCambio: 950, lineas: [{ productoId: pieza, cuentaIngresoId: ingreso, cantidad: 1, precioUnitario: 5, esExento: true }],
+        }), ctx, true);
+        const [doc] = await m.db.select().from(m.documentosVenta).where(eq(m.documentosVenta.id, docId));
+        const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, doc!.asientoId!));
+        return [costoVenta, existencias].map((id) => lineas.find((l) => l.cuentaId === id)!);
+      };
+      const [costo, salida] = await vender();
+      assert.deepEqual([Number(costo!.montoDebeFuncional), Number(salida!.montoHaberFuncional)], [100, 100]);
+      assert.equal(costo!.monedaOrigenId, usd);
+      assert.equal(Number(costo!.montoDebeOrigen), 0.1053);
+
+      // Un costo que en dólares redondea a cero no se pierde.
+      await m.db.update(m.productoStock).set({ costoPromedio: "0.01" }).where(eq(m.productoStock.productoId, pieza));
+      const [minimo] = await vender();
+      assert.equal(Number(minimo!.montoDebeFuncional), 0.01);
+    });
+  });
+
+  test("un descubierto antiguo no permite quitar el respaldo de otra factura, ni impide moverla", async () => {
+    await m.conFirma(firma, async () => {
+      const { anticipo, entradaId } = await ordenConAnticipo(10, 100, 300, clp, { anticipo: 1, recepcion: 1 });
+      const viejo = await pagarEnPesos(anticipo.id, 100, "2026-03-05");
+      const primera = await facturarCon(entradaId, 5, 100, 1, "INV-R20", [{ anticipoId: anticipo.id, monto: 100 }], clp);
+      await primera.contabilizar();
+      // Así pudo quedar antes de la corrección: el pago es posterior a la factura que lo descontó.
+      await m.db.update(m.pagos).set({ fechaContabilizacion: "2026-03-20" }).where(eq(m.pagos.id, viejo.pago.id));
+      const nuevo = await pagarEnPesos(anticipo.id, 100, "2026-03-20");
+      const segunda = await facturarCon(entradaId, 5, 100, 1, "INV-R21", [{ anticipoId: anticipo.id, monto: 100 }], clp);
+      await m.db.update(m.documentosCompra).set({ fechaContabilizacion: "2026-03-30" }).where(eq(m.documentosCompra.id, segunda.id));
+      await guardar(segunda.id, "factura", { fecha: "2026-03-30", tc: 1, precio: 100, cantidad: 5, folio: "INV-R21", tipo: "EXT", anticipos: [{ anticipoId: anticipo.id, monto: 100 }], moneda: clp });
+
+      await assert.rejects(m.anularPago(nuevo.pago.id, empresa, "x", ctx), /anula primero la factura/);
+      await m.actualizarFechasDocumentoCompra(segunda.id, empresa, { fechaVencimiento: "2026-03-31", fechaContabilizacion: "2026-03-31" }, ctx);
+    });
+  });
+
+  test("la rebaja sigue el reparto original aunque ese reparto tuviera otros ajustes", async () => {
+    await m.conFirma(firma, async () => {
+      const { carpeta, pieza } = await carpetaConRecepcion("Rebaja mixta", "2026-10-01");
+      const fletes = await proveedorLocal("76888888-5", "Fletes Ocho");
+      const flete = (folio: string, fecha: string, monto: number, base?: string) =>
+        servicio({ docTipo: base ? "nota_credito" : "factura", tercero: fletes, folio, fecha, monto, cuenta: cta.costos, carpeta: carpeta.id, base });
+      const reparto = { carpetaId: carpeta.id, criterio: "valor" as const };
+      const chico = await flete("F-81", "2026-10-02", 80);
+      await m.crearPrecioEntrega(empresa, { ...reparto, fecha: "2026-10-03", documentoIds: [chico] }, ctx);
+      const posterior = await recibirEnCarpeta(carpeta.id, "Segunda llegada", "2026-10-04");
+      const grande = await flete("F-82", "2026-10-05", 100);
+      const rebajaChico = await flete("NC-81", "2026-10-05", 80, chico);
+      await m.crearPrecioEntrega(empresa, { ...reparto, fecha: "2026-10-06", documentoIds: [grande, rebajaChico] }, ctx);
+      const costo = async (id: string) => (await m.obtenerStock(m.db, empresa, id))!.costoPromedio;
+      assert.deepEqual([await costo(pieza), await costo(posterior)], [105, 105]);
+      const rebajaGrande = await flete("NC-82", "2026-10-07", 100, grande);
+      await m.crearPrecioEntrega(empresa, { ...reparto, fecha: "2026-10-08", documentoIds: [rebajaGrande] }, ctx);
+      assert.deepEqual([await costo(pieza), await costo(posterior)], [100, 100]);
     });
   });
 });

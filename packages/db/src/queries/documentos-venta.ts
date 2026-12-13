@@ -29,7 +29,9 @@ import {
   tercerosGrupos,
   tiposDocumento,
   usuarioEmpresa,
+  productoStock,
 } from "../schema";
+import { bloquearOperaciones } from "./bloqueos";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { tienePagosAplicados } from "./pagos-saldos";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
@@ -474,7 +476,10 @@ export async function crearDocumentoVenta(
   input: CrearDocumentoVentaInput,
   ctx?: AuditoriaCtx,
 ) {
-  return db.transaction((tx) => crearDocumentoVentaTx(tx, empresaId, input, ctx));
+  return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    return crearDocumentoVentaTx(tx, empresaId, input, ctx);
+  });
 }
 
 async function crearDocumentoVentaTx(
@@ -688,7 +693,10 @@ export async function guardarDocumentoVenta(
   input: GuardarDocumentoVentaInput,
   ctx?: AuditoriaCtx,
 ) {
-  return db.transaction((tx) => guardarDocumentoVentaTx(tx, id, empresaId, input, ctx));
+  return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    return guardarDocumentoVentaTx(tx, id, empresaId, input, ctx);
+  });
 }
 
 
@@ -697,6 +705,8 @@ export async function guardarDocumentoVenta(
 const PERIODO_BLOQUEA_VENTA = "Bloqueado"; // "Bloqueado excepto ventas" sí permite
 
 type FilaAsientoVenta = {
+  /** Monto en moneda funcional cuando no sale de convertir con la tasa del documento (costo de la mercadería). */
+  funcional?: { debe: number; haber: number };
   cuentaId: string;
   centroCostoId: string | null;
   terceroId: string | null;
@@ -743,7 +753,7 @@ async function construirAsientoVenta(
 
   const fechaContab = doc.fechaContabilizacion ?? doc.fechaEmision;
 
-  const periodo = await periodoDe(empresaId, fechaContab);
+  const periodo = await periodoDe(empresaId, fechaContab, tx);
   if (!periodo) {
     errores.push(
       "No hay un periodo contable para la fecha de contabilización. Genera el ejercicio.",
@@ -972,22 +982,26 @@ async function construirAsientoVenta(
       costoPorClave.set(clave, acc);
     }
     for (const c of costoPorClave.values()) {
+      // El costo está en moneda funcional; la fila se muestra en la moneda del documento.
+      const enDocumento = redondear(c.monto / Number(doc.tipoCambio), 4);
       // Venta: Debe Costo / Haber Existencias.  NC (devolución): invertido.
       filas.push({
         cuentaId: c.cuentaCosto,
         centroCostoId: null,
         terceroId: null,
         glosa: "Costo de venta",
-        debe: esCredito ? 0 : c.monto,
-        haber: esCredito ? c.monto : 0,
+        debe: esCredito ? 0 : enDocumento,
+        haber: esCredito ? enDocumento : 0,
+        funcional: { debe: esCredito ? 0 : c.monto, haber: esCredito ? c.monto : 0 },
       });
       filas.push({
         cuentaId: c.cuentaExist,
         centroCostoId: null,
         terceroId: null,
         glosa: "Existencias",
-        debe: esCredito ? c.monto : 0,
-        haber: esCredito ? 0 : c.monto,
+        debe: esCredito ? enDocumento : 0,
+        haber: esCredito ? 0 : enDocumento,
+        funcional: { debe: esCredito ? c.monto : 0, haber: esCredito ? 0 : c.monto },
       });
     }
   }
@@ -1097,8 +1111,8 @@ async function persistirAsientoVenta(
       montoHaberOrigen: f.haber.toString(),
       monedaOrigenId: doc.monedaId,
       tipoCambioAplicado: tc.toString(),
-      montoDebeFuncional: (f.debe * tc).toString(),
-      montoHaberFuncional: (f.haber * tc).toString(),
+      montoDebeFuncional: (f.funcional?.debe ?? f.debe * tc).toString(),
+      montoHaberFuncional: (f.funcional?.haber ?? f.haber * tc).toString(),
       documentoReferenciaId: doc.id,
     })),
   );
@@ -1332,7 +1346,10 @@ export async function contabilizarDocumentoVenta(
   empresaId: string,
   ctx: AuditoriaCtx,
 ) {
-  return db.transaction((tx) => contabilizarDocumentoVentaTx(tx, id, empresaId, ctx));
+  return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    return contabilizarDocumentoVentaTx(tx, id, empresaId, ctx);
+  });
 }
 
 export async function guardarYContabilizarFacturaVenta(
@@ -1343,6 +1360,7 @@ export async function guardarYContabilizarFacturaVenta(
   opciones: { totalEsperado?: number; tolerancia?: number } = {},
 ) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const guardado = await guardarDocumentoVentaTx(tx, id, empresaId, input, ctx);
     if (guardado.clase !== "Factura") throw new Error("El documento no es una factura.");
     if (opciones.totalEsperado != null) {
@@ -1368,6 +1386,7 @@ export async function guardarDocumentoVentaYFinalizar(
   finalizar: boolean,
 ): Promise<ResultadoFinalizacionVenta> {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     await guardarDocumentoVentaTx(tx, id, empresaId, input, ctx);
     if (!finalizar) return { contabilizado: false };
     await contabilizarDocumentoVentaTx(tx, id, empresaId, ctx);
@@ -1387,6 +1406,7 @@ export async function crearYGuardarDocumentoVenta(
   finalizar: boolean,
 ): Promise<{ docId: string } & ResultadoFinalizacionVenta> {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const doc = await crearDocumentoVentaTx(
       tx,
       empresaId,
@@ -1409,6 +1429,7 @@ export async function anularDocumentoVenta(
   ctx: AuditoriaCtx,
 ) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [doc] = await tx
       .select()
       .from(documentosVenta)
@@ -1426,7 +1447,7 @@ export async function anularDocumentoVenta(
     }
 
     if (doc.estado === "contabilizado" && doc.asientoId) {
-      const periodo = await periodoDe(empresaId, fechaReversa);
+      const periodo = await periodoDe(empresaId, fechaReversa, tx);
       if (!periodo) throw new Error("No hay un período contable para la fecha de reversa.");
       if (periodo.estado === PERIODO_BLOQUEA_VENTA) {
         throw new Error("El período de la reversa está bloqueado; reábrelo para anular.");
@@ -1529,6 +1550,7 @@ export async function descartarBorradorDocumentoVenta(
   ctx: AuditoriaCtx,
 ) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [doc] = await tx.select().from(documentosVenta).where(and(
       eq(documentosVenta.id, id),
       eq(documentosVenta.empresaId, empresaId),
@@ -1569,6 +1591,7 @@ export async function crearNotaCreditoDesdeFactura(
   ctx?: AuditoriaCtx,
 ) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [factura] = await tx
       .select()
       .from(documentosVenta)
@@ -1600,6 +1623,18 @@ export async function crearNotaCreditoDesdeFactura(
       .from(documentosVentaLineas)
       .where(eq(documentosVentaLineas.documentoVentaId, facturaId))
       .orderBy(asc(documentosVentaLineas.numeroLinea));
+
+    // Ventas antiguas: la línea no tiene almacén, pero el kardex sabe de cuál salió.
+    const salidas = await tx
+      .select({ productoId: stockMovimientos.productoId, almacenId: stockMovimientos.almacenId })
+      .from(stockMovimientos)
+      .where(and(
+        eq(stockMovimientos.empresaId, empresaId),
+        eq(stockMovimientos.origenTabla, "documentos_venta"),
+        eq(stockMovimientos.origenId, facturaId),
+        eq(stockMovimientos.tipo, "salida"),
+      ));
+    const almacenDeSalida = (productoId: string | null) => salidas.find((m) => m.productoId === productoId)?.almacenId ?? null;
 
     const idsImp = [
       ...new Set(lineasFactura.map((l) => l.impuestoId).filter((x): x is string => !!x)),
@@ -1685,7 +1720,7 @@ export async function crearNotaCreditoDesdeFactura(
           numeroLinea: i,
           glosa: l.glosa,
           productoId: l.productoId,
-          almacenId: l.almacenId,
+          almacenId: l.almacenId ?? almacenDeSalida(l.productoId),
           cuentaIngresoId: l.cuentaIngresoId,
           categoriaContableId: l.categoriaContableId,
           centroCostoId: l.centroCostoId,
@@ -1752,6 +1787,7 @@ export async function actualizarFechasDocumentoVenta(
   }
 
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     if (mueveAsiento) {
       await tx
         .update(asientosContables)

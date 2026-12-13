@@ -19,12 +19,13 @@ import {
   terceros,
   tercerosGrupos,
 } from "../schema";
+import { bloquearOperaciones } from "./bloqueos";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { obtenerAsientoCompraContabilizado } from "./documentos-compra";
 import { periodoDe } from "./periodos";
 import { contextoMoneda, redondearA, valorLibroCompra } from "./moneda-extranjera";
-import { saldosAnticipos } from "./anticipos-compra";
+import { agravaDescubierto, descubiertoDeAnticipos, saldosAnticipos } from "./anticipos-compra";
 import { saldosDocumentos } from "./pagos-saldos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 import { sembrarSeriesPago, siguienteCodigo } from "./series";
@@ -153,6 +154,7 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
   const tablaDoc = esRecibido ? "venta" : "compra";
 
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [empresa] = await tx
       .select({ monedaFuncionalId: empresas.monedaFuncionalId })
       .from(empresas)
@@ -580,6 +582,7 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
 
 export async function anularPago(pagoId: string, empresaId: string, motivo: string, ctx: AuditoriaCtx) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [pago] = await tx
       .select()
       .from(pagos)
@@ -589,7 +592,7 @@ export async function anularPago(pagoId: string, empresaId: string, motivo: stri
     if (pago.estado === "anulado") throw new Error("El pago ya está anulado");
     if (!pago.asientoId) throw new Error("El pago no tiene asiento que revertir");
 
-    const per = await periodoDe(empresaId, pago.fechaContabilizacion);
+    const per = await periodoDe(empresaId, pago.fechaContabilizacion, tx);
     if (per && periodoBloqueado(pago.tipo, per.estado)) {
       throw new Error("El período del pago está bloqueado; reábrelo para anularlo.");
     }
@@ -607,12 +610,15 @@ export async function anularPago(pagoId: string, empresaId: string, motivo: stri
       .select({ id: pagosDocumentos.documentoCompraId, monto: pagosDocumentos.montoAplicado })
       .from(pagosDocumentos)
       .where(eq(pagosDocumentos.pagoId, pagoId));
-    const saldos = await saldosAnticipos(tx, empresaId, aplicados.map((a) => a.id).filter((x): x is string => !!x));
-    for (const [id, saldo] of saldos) {
+    const ids = aplicados.map((a) => a.id).filter((x): x is string => !!x);
+    const saldos = await saldosAnticipos(tx, empresaId, ids);
+    // Ni el total pagado puede quedar bajo lo descontado, ni alguna factura sin respaldo a su fecha.
+    const bajoLoAplicado = [...saldos].some(([id, s]) => {
       const deEstePago = aplicados.filter((a) => a.id === id).reduce((a, x) => a + Number(x.monto), 0);
-      if (saldo.aplicado > 0 && saldo.pagado - deEstePago < saldo.aplicado - TOLERANCIA) {
-        throw new Error("Este pago respalda un anticipo ya descontado en una factura: anula primero la factura.");
-      }
+      return s.aplicado > 0 && s.pagado - deEstePago < s.aplicado - TOLERANCIA;
+    });
+    if (bajoLoAplicado || agravaDescubierto(await descubiertoDeAnticipos(tx, empresaId, ids), await descubiertoDeAnticipos(tx, empresaId, ids, pagoId))) {
+      throw new Error("Este pago respalda un anticipo ya descontado en una factura: anula primero la factura.");
     }
 
     const original = await tx.select().from(asientosLineas).where(eq(asientosLineas.asientoId, pago.asientoId));

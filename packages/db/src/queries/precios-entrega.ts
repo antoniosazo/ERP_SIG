@@ -23,6 +23,7 @@ import {
   productosGrupos,
   stockMovimientos,
 } from "../schema";
+import { bloquearOperaciones } from "./bloqueos";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { exigirCarpetaAbierta } from "./importaciones";
@@ -57,6 +58,9 @@ export async function costosPorDistribuir(exec: Exec, empresaId: string, carpeta
       numeroInterno: documentosCompra.numeroInterno,
       docTipo: documentosCompra.docTipo,
       asientoId: documentosCompra.asientoId,
+      fechaContabilizacion: documentosCompra.fechaContabilizacion,
+      fechaEmision: documentosCompra.fechaEmision,
+      documentoBaseId: documentosCompra.documentoBaseId,
     })
     .from(documentosCompra)
     .where(and(
@@ -80,9 +84,9 @@ export async function costosPorDistribuir(exec: Exec, empresaId: string, carpeta
     .map((d) => {
       const costo = lineas.filter((l) => l.asientoId === d.asientoId).reduce((a, l) => a + Number(l.debe) - Number(l.haber), 0);
       const repartido = tomado.filter((t) => t.documentoId === d.id).reduce((a, t) => a + Number(t.monto), 0);
-      return { id: d.id, numeroInterno: d.numeroInterno, docTipo: d.docTipo, pendiente: redondearA(costo - repartido, 4) };
+      return { id: d.id, numeroInterno: d.numeroInterno, docTipo: d.docTipo, baseId: d.documentoBaseId, fecha: d.fechaContabilizacion ?? d.fechaEmision, pendiente: redondearA(costo - repartido, 4) };
     })
-    .filter((d) => d.pendiente > 0.005);
+    .filter((d) => Math.abs(d.pendiente) > 0.005);
 }
 
 /** Mercadería recibida en la carpeta, según lo que entró al inventario. */
@@ -150,6 +154,9 @@ async function calcular(exec: Exec, empresaId: string, input: PrecioEntregaInput
     return f;
   });
   const total = redondearA(fuentes.reduce((a, f) => a + f.pendiente, 0), decimales);
+  if (!total) throw new Error("Los costos elegidos se compensan entre sí: no queda nada que repartir.");
+  const ultimoCosto = fuentes.map((f) => f.fecha).sort().at(-1)!;
+  if (input.fecha < ultimoCosto) throw new Error(`La fecha no puede ser anterior a los costos que reparte (${ultimoCosto}).`);
   const recepciones = await recepcionesDeCarpeta(exec, empresaId, input.carpetaId);
   if (!recepciones.length) throw new Error("La carpeta no tiene entradas de mercadería contabilizadas a las que repartir el costo.");
 
@@ -176,12 +183,47 @@ async function calcular(exec: Exec, empresaId: string, input: PrecioEntregaInput
     .select({ productoId: productoStock.productoId, cantidad: productoStock.cantidad, costoPromedio: productoStock.costoPromedio })
     .from(productoStock)
     .where(and(eq(productoStock.empresaId, empresaId), inArray(productoStock.productoId, idsProducto)));
-  const stock = bloquear ? await consulta.for("update") : await consulta;
+  const stock = bloquear ? await consulta.orderBy(asc(productoStock.productoId)).for("update") : await consulta;
 
-  let acumulado = 0;
+  const asignados = recepciones.map(() => 0);
+  const repartir = (monto: number, pesos: number[]) => {
+    const suma = pesos.reduce((a, b) => a + b, 0);
+    const ultima = pesos.reduce((u, p, i) => (p ? i : u), 0);
+    let acumulado = 0;
+    pesos.forEach((peso, i) => {
+      if (!peso) return;
+      const parte = i === ultima ? redondearA(monto - acumulado, decimales) : redondearA((monto * peso) / suma, decimales);
+      acumulado = redondearA(acumulado + parte, decimales);
+      asignados[i] = redondearA(asignados[i]! + parte, decimales);
+    });
+  };
+  // La rebaja de un costo ya repartido vuelve a las mismas recepciones, en la misma proporción.
+  let general = 0;
+  for (const f of fuentes) {
+    const originales = f.pendiente < 0 && f.baseId
+      ? await exec
+          .select({
+            entradaId: preciosEntregaLineas.entradaId, productoId: preciosEntregaLineas.productoId, criterio: preciosEntrega.criterio,
+            cantidad: preciosEntregaLineas.cantidad, valor: preciosEntregaLineas.valor, peso: productos.peso, volumen: productos.volumen,
+          })
+          .from(preciosEntregaLineas)
+          .innerJoin(productos, eq(productos.id, preciosEntregaLineas.productoId))
+          .innerJoin(preciosEntrega, eq(preciosEntrega.id, preciosEntregaLineas.precioEntregaId))
+          .innerJoin(preciosEntregaFuentes, eq(preciosEntregaFuentes.precioEntregaId, preciosEntrega.id))
+          .where(and(eq(preciosEntrega.empresaId, empresaId), eq(preciosEntrega.estado, "contabilizado"), eq(preciosEntregaFuentes.documentoId, f.baseId)))
+      : [];
+    const pesos = recepciones.map((r) =>
+      originales
+        .filter((o) => o.entradaId === r.entradaId && o.productoId === r.productoId)
+        .reduce((a, o) => a + (o.criterio === "valor" ? Number(o.valor) : o.criterio === "cantidad" ? Number(o.cantidad) : Number(o.cantidad) * Number(o.criterio === "peso" ? o.peso : o.volumen)), 0));
+    if (pesos.some((p) => p)) repartir(redondearA(f.pendiente, decimales), pesos);
+    else general += f.pendiente;
+  }
+  if (redondearA(general, decimales)) repartir(redondearA(general, decimales), bases);
+  const sobra = redondearA(total - asignados.reduce((a, b) => a + b, 0), decimales);
+  if (sobra) asignados[asignados.reduce((u, p, i) => (p ? i : u), 0)]! += sobra;
   const lineas = recepciones.map((r, i) => {
-    const asignado = i === recepciones.length - 1 ? redondearA(total - acumulado, decimales) : redondearA((total * bases[i]!) / sumaBases, decimales);
-    acumulado = redondearA(acumulado + asignado, decimales);
+    const asignado = redondearA(asignados[i]!, decimales);
     // Con costo promedio no hay lotes: lo recibido que ya no está en stock se considera vendido.
     const recibido = recepciones.filter((x) => x.productoId === r.productoId).reduce((a, x) => a + x.cant, 0);
     const saldo = Number(stock.find((s) => s.productoId === r.productoId)?.cantidad ?? 0);
@@ -226,6 +268,7 @@ export async function crearPrecioEntrega(empresaId: string, entrada: PrecioEntre
   const input = precioEntregaSchema.parse(entrada);
   await exigirPeriodo(empresaId, input.fecha);
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     // El bloqueo de la carpeta impide que dos repartos tomen el mismo costo.
     const carpeta = await exigirCarpetaAbierta(tx, empresaId, input.carpetaId);
     const { total, fuentes, lineas, monedaId } = await calcular(tx, empresaId, input, true);
@@ -290,8 +333,9 @@ export async function crearPrecioEntrega(empresaId: string, entrada: PrecioEntre
       montoHaberFuncional: haber.toString(),
     });
     await tx.insert(asientosLineas).values([
-      ...[...cargos].map(([cuentaId, monto]) => linea(cuentaId, redondearA(monto, 4), 0)),
-      linea(cuentaCostos, 0, total),
+      // Un monto negativo (rebaja de costo) se asienta al lado contrario.
+      ...[...cargos].map(([cuentaId, monto]) => linea(cuentaId, redondearA(Math.max(monto, 0), 4), redondearA(Math.max(-monto, 0), 4))),
+      linea(cuentaCostos, Math.max(-total, 0), Math.max(total, 0)),
     ]);
     await registrarAuditoriaCreacionAsiento(tx, empresaId, asiento.id, ctx);
 
@@ -323,6 +367,7 @@ export async function crearPrecioEntrega(empresaId: string, entrada: PrecioEntre
 export async function anularPrecioEntrega(empresaId: string, id: string, fechaReversa: string, ctx: AuditoriaCtx) {
   await exigirPeriodo(empresaId, fechaReversa);
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [pe] = await tx.select().from(preciosEntrega).where(and(eq(preciosEntrega.id, id), eq(preciosEntrega.empresaId, empresaId))).for("update");
     if (!pe) throw new Error("El precio de entrega no existe en esta empresa.");
     if (pe.estado === "anulado") throw new Error("El precio de entrega ya está anulado.");

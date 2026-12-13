@@ -2,7 +2,7 @@
  * Saldos de anticipos a proveedores: cuánto se ha pagado, cuánto se ha descontado en facturas
  * y cuánto queda disponible. Solo se puede aplicar lo pagado.
  */
-import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, lte, ne, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import { compraAnticiposAplicaciones, documentosCompra, pagos, pagosDocumentos } from "../schema";
@@ -45,6 +45,8 @@ export async function saldosAnticipos(
   empresaId: string,
   ids: string[],
   excluirFacturaId?: string,
+  /** Cuenta solo lo pagado hasta esta fecha contable. */
+  pagadoHasta?: string,
 ): Promise<Map<string, SaldoAnticipo>> {
   const out = new Map<string, SaldoAnticipo>();
   if (ids.length === 0) return out;
@@ -56,7 +58,7 @@ export async function saldosAnticipos(
     .select({ id: pagosDocumentos.documentoCompraId, monto: pagosDocumentos.montoAplicado })
     .from(pagosDocumentos)
     .innerJoin(pagos, eq(pagos.id, pagosDocumentos.pagoId))
-    .where(and(eq(pagos.empresaId, empresaId), eq(pagos.estado, "contabilizado"), inArray(pagosDocumentos.documentoCompraId, ids)));
+    .where(and(eq(pagos.empresaId, empresaId), eq(pagos.estado, "contabilizado"), inArray(pagosDocumentos.documentoCompraId, ids), ...(pagadoHasta ? [lte(pagos.fechaContabilizacion, pagadoHasta)] : [])));
   const aplicaciones = await aplicacionesVigentes(exec, empresaId, "anticipoId", ids, excluirFacturaId);
   for (const d of docs) {
     const pagado = redondear(pagosAplicados.filter((p) => p.id === d.id).reduce((a, p) => a + Number(p.monto), 0));
@@ -134,3 +136,42 @@ export async function facturasDeAnticipo(empresaId: string, anticipoId: string) 
     ));
   return filas.map((f) => ({ ...f, monto: Number(f.monto) }));
 }
+
+/**
+ * Lo descontado en cada factura que no estaba pagado a su fecha, por "anticipo|factura".
+ * `sinPagoId` calcula cómo quedaría al anular ese pago.
+ */
+export async function descubiertoDeAnticipos(exec: Exec, empresaId: string, anticipoIds: string[], sinPagoId?: string): Promise<Map<string, number>> {
+  const descubierto = new Map<string, number>();
+  if (!anticipoIds.length) return descubierto;
+  const fechaDoc = sql<string>`coalesce(${documentosCompra.fechaContabilizacion}, ${documentosCompra.fechaEmision})`;
+  const aplicaciones = await exec
+    .select({ anticipoId: compraAnticiposAplicaciones.anticipoId, facturaId: compraAnticiposAplicaciones.facturaId, monto: compraAnticiposAplicaciones.monto, fecha: fechaDoc })
+    .from(compraAnticiposAplicaciones)
+    .innerJoin(documentosCompra, eq(documentosCompra.id, compraAnticiposAplicaciones.facturaId))
+    .where(and(eq(documentosCompra.empresaId, empresaId), eq(documentosCompra.estado, "contabilizado"), inArray(compraAnticiposAplicaciones.anticipoId, anticipoIds)));
+  const pagados = await exec
+    .select({ anticipoId: pagosDocumentos.documentoCompraId, pagoId: pagos.id, monto: pagosDocumentos.montoAplicado, fecha: pagos.fechaContabilizacion })
+    .from(pagosDocumentos)
+    .innerJoin(pagos, eq(pagos.id, pagosDocumentos.pagoId))
+    .where(and(eq(pagos.empresaId, empresaId), eq(pagos.estado, "contabilizado"), inArray(pagosDocumentos.documentoCompraId, anticipoIds)));
+  const anticipos = await exec
+    .select({ id: documentosCompra.id, fecha: fechaDoc })
+    .from(documentosCompra)
+    .where(and(eq(documentosCompra.empresaId, empresaId), inArray(documentosCompra.id, anticipoIds)));
+  const suma = (filas: { monto: string }[]) => filas.reduce((a, f) => a + Number(f.monto), 0);
+  for (const a of anticipos) {
+    const suyas = aplicaciones.filter((x) => x.anticipoId === a.id);
+    for (const { facturaId, fecha } of suyas) {
+      const aplicado = suma(suyas.filter((x) => x.fecha <= fecha));
+      // Un anticipo posterior a la factura no la respalda en nada.
+      const pagado = a.fecha > fecha ? 0 : suma(pagados.filter((p) => p.anticipoId === a.id && p.pagoId !== sinPagoId && p.fecha <= fecha));
+      descubierto.set(`${a.id}|${facturaId}`, Math.max(0, redondear(aplicado - pagado)));
+    }
+  }
+  return descubierto;
+}
+
+/** El cambio deja sin respaldo a alguna factura, o a una que ya lo tenía incompleto le falta más. */
+export const agravaDescubierto = (antes: Map<string, number>, despues: Map<string, number>) =>
+  [...despues].some(([clave, monto]) => monto > (antes.get(clave) ?? 0) + 0.005);

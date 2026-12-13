@@ -7,10 +7,11 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import { productos, stockMovimientos, trasladosStock, trasladosStockLineas } from "../schema";
+import { bloquearOperaciones } from "./bloqueos";
 import { bloquearEmpresa, resolverAlmacen } from "./almacenes";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { periodoDe } from "./periodos";
-import { aplicarTrasladoStock, movimientoVigente } from "./stock";
+import { aplicarTrasladoStock } from "./stock";
 
 const BLOQUEA = new Set(["Bloqueado", "Bloqueado excepto ventas"]);
 
@@ -25,7 +26,7 @@ async function exigirFechaAlDia(tx: Tx, empresaId: string, productoIds: string[]
   const [ultimo] = await tx
     .select({ fecha: sql<string | null>`max(${stockMovimientos.fecha})` })
     .from(stockMovimientos)
-    .where(and(eq(stockMovimientos.empresaId, empresaId), inArray(stockMovimientos.productoId, productoIds), movimientoVigente));
+    .where(and(eq(stockMovimientos.empresaId, empresaId), inArray(stockMovimientos.productoId, productoIds)));
   if (ultimo?.fecha && fecha < ultimo.fecha) {
     throw new Error(`La fecha no puede ser anterior al último movimiento de stock de estos productos (${ultimo.fecha}).`);
   }
@@ -35,6 +36,7 @@ export async function crearTraslado(empresaId: string, entrada: TrasladoInput, c
   const input = trasladoSchema.parse(entrada);
   await exigirPeriodo(empresaId, input.fecha);
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     // Serializa la numeración y los cambios de almacenes de la empresa.
     await bloquearEmpresa(tx, empresaId);
     const origen = await resolverAlmacen(tx, empresaId, input.almacenOrigenId);
@@ -95,6 +97,7 @@ export async function anularTraslado(empresaId: string, id: string, entrada: Anu
   const { motivo, fechaReversa } = anularTrasladoSchema.parse(entrada);
   await exigirPeriodo(empresaId, fechaReversa);
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     await bloquearEmpresa(tx, empresaId);
     const propio = and(eq(trasladosStock.id, id), eq(trasladosStock.empresaId, empresaId));
     const [antes] = await tx.select().from(trasladosStock).where(propio).for("update");

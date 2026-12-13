@@ -6,7 +6,7 @@ import {
 } from "@erp/db";
 import type { Permiso } from "@erp/shared";
 import { FILAS_DETERMINACION } from "@/lib/determinacion-filas";
-import { limpiarError } from "@/lib/asistente/contexto";
+import { limpiarError, sinCifras } from "@/lib/asistente/contexto";
 import { GUIAS, textoDeGuia } from "@/lib/guias/texto";
 
 export type Herramienta = { nombre: string; descripcion: string; consultar: (empresaId: string) => Promise<string> };
@@ -41,7 +41,7 @@ function erroresBandeja(origen: "compra" | "venta") {
     const cuenta = new Map<string, number>();
     for (const f of filas) {
       if (!f.error) continue;
-      const error = limpiarError(f.error);
+      const error = sinCifras(limpiarError(f.error));
       cuenta.set(error, (cuenta.get(error) ?? 0) + 1);
     }
     const errores = [...cuenta].map(([error, n]) => `${n} documento(s): ${error}`);
@@ -66,13 +66,13 @@ const TODAS: (Herramienta & { permiso: Permiso })[] = [
   {
     nombre: "ver_errores_bandeja_compras",
     descripcion: "Motivos de error de los documentos de compra que no se pudieron cargar desde la Bandeja SII.",
-    permiso: "compras.documentos.ver",
+    permiso: "integraciones.sii-bandeja.ver",
     consultar: erroresBandeja("compra"),
   },
   {
     nombre: "ver_errores_bandeja_ventas",
     descripcion: "Motivos de error de los documentos de venta que no se pudieron cargar desde la Bandeja SII.",
-    permiso: "ventas.documentos.ver",
+    permiso: "integraciones.sii-bandeja.ver",
     consultar: erroresBandeja("venta"),
   },
 ];

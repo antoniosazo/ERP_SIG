@@ -1,5 +1,6 @@
 /** Stock por almacén de punta a punta con una base real (necesita el Postgres local); sin él se omite. */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { crearAlmacenSchema, crearProductoGrupoSchema, crearProductoSchema, guardarDocumentoCompraSchema, guardarDocumentoVentaSchema } from "@erp/shared";
@@ -46,6 +47,23 @@ describe("stock por almacén", { skip: !disponible && "sin Postgres local config
     await servidor.end();
   });
 
+  /** Lo que dejó armado la primera prueba, para las siguientes. */
+  let caso: {
+    empresa: string; principal: string; sucursal: string; grupoId: string; hoy: string;
+    recibir: (almacenId: string | null, cantidad: number, precio: number, productoId?: string) => Promise<string>;
+    vender: (almacenId: string | null, cantidad: number, productoId?: string) => Promise<{ docId: string }>;
+    tipoNota: string;
+  };
+
+  async function conexionFirma() {
+    const [fila] = await m.dbPlataforma.select().from(m.plataforma.firmasContables).where(eq(m.plataforma.firmasContables.id, firma));
+    const url = new URL(process.env.FIRMAS_DATABASE_URL!);
+    url.pathname = `/${(fila as { baseDatos: string }).baseDatos}`;
+    const cliente = new pg.Client({ connectionString: url.toString() });
+    await cliente.connect();
+    return cliente;
+  }
+
   test("cada documento mueve su almacén y el costo promedio es único", async () => {
     await m.conFirma(firma, async () => {
       const empresa = empresas[0]!;
@@ -77,8 +95,8 @@ describe("stock por almacén", { skip: !disponible && "sin Postgres local config
       const ajeno = (await m.listarAlmacenes(empresas[1]!))[0]!.id;
       const comun = { fechaEmision: "2026-03-02", fechaVencimiento: "2026-04-02", fechaContabilizacion: "2026-03-02", monedaId: clp!.id, tipoCambio: 1 };
 
-      const recibir = async (almacenId: string | null, cantidad: number, precio: number) => {
-        const lineas = [{ productoId: producto, almacenId, cuentaImputacionId: existencias, cantidad, precioUnitario: precio, esExento: true }];
+      const recibir = async (almacenId: string | null, cantidad: number, precio: number, productoId = producto) => {
+        const lineas = [{ productoId, almacenId, cuentaImputacionId: existencias, cantidad, precioUnitario: precio, esExento: true }];
         const orden = await m.crearDocumentoCompra(empresa, { docTipo: "pedido", terceroId: proveedor } as never, ctx);
         await m.guardarDocumentoCompraYFinalizar(orden.id, empresa, guardarDocumentoCompraSchema.parse({ ...comun, docTipo: "pedido", terceroId: proveedor, tipoDocumentoId: null, lineas }), ctx, true);
         const [base] = await m.db.select().from(m.documentosCompraLineas).where(eq(m.documentosCompraLineas.documentoCompraId, orden.id));
@@ -89,8 +107,8 @@ describe("stock por almacén", { skip: !disponible && "sin Postgres local config
         return entrada.id;
       };
       let folio = 0;
-      const vender = (almacenId: string | null, cantidad: number) =>
-        m.crearYGuardarDocumentoVenta(empresa, "Factura", guardarDocumentoVentaSchema.parse({ ...comun, terceroId: cliente, tipoDocumentoId: tipo["34"], folio: String(++folio), lineas: [{ productoId: producto, almacenId, cuentaIngresoId: ingreso, cantidad, precioUnitario: 500, esExento: true }] }), ctx, true);
+      const vender = (almacenId: string | null, cantidad: number, productoId = producto) =>
+        m.crearYGuardarDocumentoVenta(empresa, "Factura", guardarDocumentoVentaSchema.parse({ ...comun, terceroId: cliente, tipoDocumentoId: tipo["34"], folio: String(++folio), lineas: [{ productoId, almacenId, cuentaIngresoId: ingreso, cantidad, precioUnitario: 500, esExento: true }] }), ctx, true);
       // Las existencias por almacén deben sumar siempre el total de la empresa.
       const saldos = async () => {
         const porAlmacen = Object.fromEntries((await m.listarStockPorAlmacen(empresa)).map((f) => [f.almacenCodigo, Number(f.cantidad)]));
@@ -99,6 +117,7 @@ describe("stock por almacén", { skip: !disponible && "sin Postgres local config
         return porAlmacen;
       };
 
+      caso = { empresa, principal, sucursal, grupoId: grupo.id, recibir, vender, hoy: new Date().toISOString().slice(0, 10), tipoNota: tipo["61"]! };
       await assert.rejects(recibir(ajeno, 1, 100), /no existe en esta empresa/);
       await recibir(null, 2, 100); // sin almacén: entra al principal
       await recibir(sucursal, 8, 200);
@@ -170,6 +189,79 @@ describe("stock por almacén", { skip: !disponible && "sin Postgres local config
       // Sin almacén (código anterior): el trigger pone el principal.
       const [mov] = await m.db.insert(m.stockMovimientos).values({ empresaId: empresa, productoId: producto, fecha: "2026-03-02", tipo: "entrada", cantidad: "0", costoUnitario: "0", costoTotal: "0", saldoCantidad: "0", saldoCostoPromedio: "0" }).returning();
       assert.equal(mov!.almacenId, principal);
+    });
+  });
+
+  const nuevoProducto = async (nombre: string) =>
+    (await m.crearProducto(caso.empresa, crearProductoSchema.parse({ nombre, grupoId: caso.grupoId, esCompra: true, esVenta: true, esInventario: true }))).id;
+
+  test("un traslado no se fecha dentro del intervalo de otro anulado", async () => {
+    await m.conFirma(firma, async () => {
+      const pieza = await nuevoProducto("Intervalo");
+      await caso.recibir(null, 5, 100, pieza);
+      const otra = await m.crearAlmacen(caso.empresa, crearAlmacenSchema.parse({ codigo: "OTRA", nombre: "Otra" }), ctx);
+      const mover = (fecha: string) =>
+        m.crearTraslado(caso.empresa, { fecha, almacenOrigenId: caso.principal, almacenDestinoId: otra.id, lineas: [{ productoId: pieza, cantidad: 5 }] }, ctx);
+      const primero = await mover("2026-03-10");
+      await m.anularTraslado(caso.empresa, primero.id, { motivo: "error", fechaReversa: "2026-03-20" }, ctx);
+      await assert.rejects(mover("2026-03-15"), /anterior al último movimiento/);
+      await mover("2026-03-20");
+    });
+  });
+
+  test("la venta usa en el asiento el mismo costo que en el kardex aunque cambie mientras tanto", async () => {
+    await m.conFirma(firma, async () => {
+      const pieza = await nuevoProducto("Costo en carrera");
+      await caso.recibir(null, 5, 100, pieza);
+      const otro = await conexionFirma();
+      try {
+        await otro.query("begin");
+        await otro.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`operaciones:${caso.empresa}`]);
+        const venta = caso.vender(null, 1, pieza);
+        await new Promise((r) => setTimeout(r, 700));
+        await otro.query("update producto_stock set costo_promedio = 130 where producto_id = $1", [pieza]);
+        await otro.query("commit");
+        const { docId } = await venta;
+        const [movimiento] = await m.db.select().from(m.stockMovimientos).where(and(eq(m.stockMovimientos.productoId, pieza), eq(m.stockMovimientos.tipo, "salida")));
+        const [doc] = await m.db.select().from(m.documentosVenta).where(eq(m.documentosVenta.id, docId));
+        const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, doc!.asientoId!));
+        assert.equal(Number(movimiento!.costoTotal), 130);
+        assert.ok(lineas.some((l) => Number(l.montoDebeFuncional) === 130), "el asiento no usó el costo vigente");
+      } finally {
+        await otro.end();
+      }
+    });
+  });
+
+  test("la devolución de una venta sin almacén en la línea vuelve al almacén del que salió", async () => {
+    await m.conFirma(firma, async () => {
+      const pieza = await nuevoProducto("Venta antigua");
+      await caso.recibir(caso.principal, 5, 100, pieza);
+      const anterior = await caso.vender(caso.principal, 2, pieza);
+      const segunda = await caso.vender(caso.principal, 1, pieza);
+      // Así quedaron las ventas anteriores a la migración de almacenes: la línea sin almacén.
+      for (const v of [anterior, segunda]) {
+        await m.db.update(m.documentosVentaLineas).set({ almacenId: null }).where(eq(m.documentosVentaLineas.documentoVentaId, v.docId));
+      }
+      const nota = await m.crearNotaCreditoDesdeFactura(caso.empresa, anterior.docId, caso.tipoNota, 1000, ctx);
+      const [linea] = await m.db.select().from(m.documentosVentaLineas).where(eq(m.documentosVentaLineas.documentoVentaId, nota.id));
+      assert.equal(linea!.almacenId, caso.principal);
+
+      // Un borrador de devolución creado antes de la migración quedó también sin almacén.
+      await m.db.update(m.documentosVentaLineas).set({ almacenId: null }).where(eq(m.documentosVentaLineas.documentoVentaId, nota.id));
+
+      // La migración rellena las líneas antiguas desde la salida del kardex.
+      const sql = readFileSync(path.resolve(import.meta.dirname, "../../migrations/firma/0012_almacen_lineas_antiguas.sql"), "utf8");
+      const cliente = await conexionFirma();
+      try {
+        for (const sentencia of sql.split("--> statement-breakpoint")) await cliente.query(sentencia);
+      } finally {
+        await cliente.end();
+      }
+      const [rellena] = await m.db.select().from(m.documentosVentaLineas).where(eq(m.documentosVentaLineas.documentoVentaId, segunda.docId));
+      assert.equal(rellena!.almacenId, caso.principal);
+      const [borrador] = await m.db.select().from(m.documentosVentaLineas).where(eq(m.documentosVentaLineas.documentoVentaId, nota.id));
+      assert.equal(borrador!.almacenId, caso.principal, "el borrador de devolución");
     });
   });
 });

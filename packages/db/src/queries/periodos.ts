@@ -1,6 +1,7 @@
 import type { CambiarEstadoPeriodoInput } from "@erp/shared";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "../client";
+import type { Tx } from "../client";
 import { periodosContables } from "../schema";
 import { registrarAuditoria } from "./auditoria";
 
@@ -18,9 +19,10 @@ export function rangoDelMes(fechaISO: string): { anio: number; mes: number; fech
 }
 
 /** Periodo contable de una empresa que cubre la fecha dada (mismo mes), o `null`. */
-export async function periodoDe(empresaId: string, fechaISO: string) {
+/** Dentro de una transacción se pasa su `tx`: pedir otra conexión puede agotar el pool y colgarlo todo. */
+export async function periodoDe(empresaId: string, fechaISO: string, exec: Pick<typeof db, "select"> | Tx = db) {
   const { anio, mes } = rangoDelMes(fechaISO);
-  const [periodo] = await db
+  const [periodo] = await exec
     .select()
     .from(periodosContables)
     .where(

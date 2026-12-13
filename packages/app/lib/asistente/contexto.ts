@@ -59,6 +59,11 @@ export function nombreDePantalla(
 }
 
 /** Un error de base de datos trae la consulta y sus valores: eso no sale del sistema. */
+/** Quita montos y folios de un mensaje de error; las fechas y los periodos se conservan. */
+export function sinCifras(mensaje: string): string {
+  return mensaje.replace(/\b20\d{2}-\d{2}(?:-\d{2})?\b|\$?\d(?:[\d.,]*\d)?/g, (m) => (/^20\d{2}-/.test(m) ? m : "…"));
+}
+
 export function limpiarError(mensaje: string): string {
   return /failed query|params:/i.test(mensaje) ? "Error técnico al procesar el documento." : mensaje.slice(0, 300);
 }
