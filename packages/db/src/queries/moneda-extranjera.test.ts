@@ -114,6 +114,20 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
     return { resultado, cambio };
   }
 
+  /** Marca una línea del asiento como conciliada (lo que mira la protección) y exige que la operación se rechace. */
+  async function rechazaPorConciliado(asientoId: string, operacion: () => Promise<unknown>) {
+    const [linea] = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, asientoId)).limit(1);
+    let [cuenta] = await m.db.select().from(m.cuentasBancarias).limit(1);
+    if (!cuenta) {
+      const [banco] = await m.db.select().from(m.bancos).limit(1);
+      [cuenta] = await m.db.insert(m.cuentasBancarias).values({ empresaId: empresa, bancoId: banco!.id, numeroCuenta: "9", monedaId: clp, cuentaContableId: cta.banco }).returning();
+    }
+    const [grupo] = await m.db.insert(m.conciliaciones).values({ empresaId: empresa, cuentaBancariaId: cuenta!.id }).returning();
+    await m.db.insert(m.conciliacionesContables).values({ conciliacionId: grupo!.id, asientoLineaId: linea!.id });
+    await assert.rejects(operacion(), /conciliad/);
+    await m.db.delete(m.conciliaciones).where(eq(m.conciliaciones.id, grupo!.id));
+  }
+
   async function guardar(
     id: string,
     docTipo: "pedido" | "entrada_mercaderia" | "factura" | "nota_credito",
@@ -491,6 +505,9 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       await assert.rejects(m.anularDocumentoCompra(entradaA, empresa, "x", "2026-06-05", ctx), /anula primero ese reparto/);
       await assert.rejects(m.asignarCarpetaDocumento(empresa, din.id, null, ctx), /anula primero ese reparto/);
 
+      const [reparto1] = await m.db.select().from(m.preciosEntrega).where(eq(m.preciosEntrega.id, pe.id));
+      await rechazaPorConciliado(reparto1!.asientoId!, () => m.anularPrecioEntrega(empresa, pe.id, "2026-06-05", ctx));
+
       const reversa = await delta(() => m.anularPrecioEntrega(empresa, pe.id, "2026-06-05", ctx));
       assert.deepEqual(reversa.cambio, { existencias: -1260, gasto: -140, costos: 1400 });
       assert.equal((await stock(a)).costoPromedio, 100);
@@ -776,6 +793,18 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       await m.db.update(m.productoStock).set({ costoPromedio: "0.01" }).where(eq(m.productoStock.productoId, pieza));
       const [minimo] = await vender();
       assert.equal(Number(minimo!.montoDebeFuncional), 0.01);
+
+      // Con su asiento conciliado, ni la fecha de la venta ni una baja de activo fijo se tocan.
+      const [venta] = await m.db.select().from(m.documentosVenta).where(eq(m.documentosVenta.folio, "1"));
+      await rechazaPorConciliado(venta!.asientoId!, () =>
+        m.actualizarFechasDocumentoVenta(venta!.id, empresa, { fechaVencimiento: "2026-09-30", fechaContabilizacion: "2026-09-03" }, ctx));
+      const [baja] = await m.db.insert(m.activosFijosDocumentos)
+        .values({ empresaId: empresa, numero: 1, anio: 2026, tipoDoc: "BAJA_CAST", estado: "contabilizado", fecha: "2026-09-02", asientoId: venta!.asientoId })
+        .returning();
+      await rechazaPorConciliado(venta!.asientoId!, () => m.anularDocumentoActivoFijo(baja!.id, empresa, { motivo: "x" } as never, ctx));
+      await m.db.insert(m.cierresEjercicio).values({ empresaId: empresa, anio: 2026, cuentaResultadoId: ingreso, montoResultado: "0", estado: "contabilizado", asientoId: venta!.asientoId });
+      await rechazaPorConciliado(venta!.asientoId!, () => m.reabrirEjercicio(empresa, 2026, "x", ctx));
+      await m.db.delete(m.cierresEjercicio).where(eq(m.cierresEjercicio.empresaId, empresa));
     });
   });
 
@@ -793,7 +822,10 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       await guardar(segunda.id, "factura", { fecha: "2026-03-30", tc: 1, precio: 100, cantidad: 5, folio: "INV-R21", tipo: "EXT", anticipos: [{ anticipoId: anticipo.id, monto: 100 }], moneda: clp });
 
       await assert.rejects(m.anularPago(nuevo.pago.id, empresa, "x", ctx), /anula primero la factura/);
-      await m.actualizarFechasDocumentoCompra(segunda.id, empresa, { fechaVencimiento: "2026-03-31", fechaContabilizacion: "2026-03-31" }, ctx);
+      const mover = () => m.actualizarFechasDocumentoCompra(segunda.id, empresa, { fechaVencimiento: "2026-03-31", fechaContabilizacion: "2026-03-31" }, ctx);
+      const [factura] = await m.db.select().from(m.documentosCompra).where(eq(m.documentosCompra.id, segunda.id));
+      await rechazaPorConciliado(factura!.asientoId!, mover);
+      await mover();
     });
   });
 

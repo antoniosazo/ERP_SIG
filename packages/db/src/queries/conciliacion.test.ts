@@ -223,6 +223,10 @@ describe("conciliación bancaria", { skip: !disponible && "sin Postgres local co
       const depositoId = (deposito as { id?: string; deposito?: { id: string } }).id ?? (deposito as { deposito: { id: string } }).deposito.id;
       await conciliar([await enBanco(120, "2026-06-05")], [lineaDe(await ver("2026-06-30"), 120)]);
       await assert.rejects(m.anularDeposito(depositoId, empresa, "x", ctx), /conciliad/);
+      // Sin el calce se anula, también con una sola conexión (FIRMAS_DB_POOL_MAX=1).
+      const grupo = (await ver("2026-06-30")).conciliados.find((g) => g.lineas.some((l) => l.monto === 120))!;
+      await m.deshacerConciliacion(empresa, grupo.id, ctx);
+      await m.anularDeposito(depositoId, empresa, "x", ctx);
     });
   });
 
@@ -268,6 +272,62 @@ describe("conciliación bancaria", { skip: !disponible && "sin Postgres local co
         bancoId: cb!.bancoId, tipoCuenta: cb!.tipoCuenta, numeroCuenta: cb!.numeroCuenta, monedaId: cb!.monedaId,
         cuentaContableId: cb!.cuentaContableId, activa: true, saldoInicialConciliado: 1000, fechaSaldoInicial: "2026-05-01",
       }, ctx), /conciliaciones/);
+    });
+  });
+
+  test("corte anterior al saldo inicial, anulaciones falsas, destino bancario y cuentas compartidas", async () => {
+    await m.conFirma(firma, async () => {
+      await assert.rejects(ver("2026-03-30"), /anterior al saldo inicial/);
+
+      // Entrada y salida dentro de un mismo asiento: no es una anulación.
+      await m.guardarAsientoManual(empresa, {
+        fecha: "2026-10-01", glosa: "Ida y vuelta", tipo: "traspaso", libro: "Ambos", contabilizar: true,
+        lineas: [{ cuentaId: cta.banco, debe: 500.5, haber: 0 }, { cuentaId: cta.banco, debe: 0, haber: 500.5 }],
+      }, null, ctx);
+      const d = await ver("2026-10-31");
+      const propias = d.lineas.filter((l) => Math.abs(l.monto) === 500.5).map((l) => l.id);
+      assert.equal(propias.length, 2);
+      assert.ok(!d.sugerencias.some((s) => s.lineaIds.some((id) => propias.includes(id))));
+
+      const mov = await enBanco(-61, "2026-10-02");
+      await assert.rejects(
+        pago("Recibido", 61, "2026-10-02", { movimientoCartolaId: mov, medios: [{ metodoPagoId: metodo.banco2, monto: 61 }], cuentas: [{ cuentaId: cta.banco, monto: 61 }] }),
+        /medio de pago/,
+      );
+
+      const [b] = await m.db.select().from(m.bancos).limit(1);
+      const [clp] = await m.db.select().from(m.cuentasBancarias).where(eq(m.cuentasBancarias.id, banco));
+      const datos = { bancoId: b!.id, tipoCuenta: "Corriente" as const, numeroCuenta: "99", monedaId: clp!.monedaId, cuentaContableId: cta.banco, activa: true, saldoInicialConciliado: 0 };
+      await assert.rejects(m.crearCuentaBancariaEmpresa(empresa, datos), /elige otra cuenta contable/);
+      await assert.rejects(m.actualizarCuentaBancariaEmpresa(otro, empresa, { ...datos, numeroCuenta: "2" }), /elige otra cuenta contable/);
+    });
+  });
+
+  test("un pago directo con milésimas queda cuadrado, y revertir un asiento de ida y vuelta se puede calzar", async () => {
+    await m.conFirma(firma, async () => {
+      const p = await pago("Efectuado", 100, "2026-11-02", { medios: [{ metodoPagoId: metodo.banco, monto: 99.996 }] });
+      const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, p.asientoId!));
+      assert.deepEqual(lineas.map((l) => Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional)).sort((a, b) => a - b), [-100, 100]);
+
+      const asiento = await m.guardarAsientoManual(empresa, {
+        fecha: "2026-11-03", glosa: "Ida y vuelta anulada", tipo: "traspaso", libro: "Ambos", contabilizar: true,
+        lineas: [{ cuentaId: cta.banco, debe: 700.5, haber: 0 }, { cuentaId: cta.banco, debe: 0, haber: 700.5 }],
+      }, null, ctx);
+      await m.anularAsientoManual(empresa, asiento.id, { fecha: "2026-11-04", motivo: "x" }, ctx);
+      const d = await ver("2026-11-30");
+      assert.equal(d.sugerencias.find((s) => s.motivo === "anulación" && s.lineaIds.length === 4)?.movimientoIds.length, 0);
+    });
+  });
+
+  test("registrar desde la cartola un cobro a un cliente", async () => {
+    await m.conFirma(firma, async () => {
+      const mov = await enBanco(4321, "2026-11-10");
+      const p = await pago("Recibido", 4321, "2026-11-10", { cuentas: undefined, terceroId: cliente, movimientoCartolaId: mov });
+      assert.equal(p.terceroId, cliente);
+      const d = await ver("2026-11-30");
+      const grupo = d.conciliados.find((g) => g.movimientos.some((x) => x.id === mov));
+      assert.deepEqual(grupo?.lineas.map((l) => l.monto), [4321]);
+      cuadra(d);
     });
   });
 });

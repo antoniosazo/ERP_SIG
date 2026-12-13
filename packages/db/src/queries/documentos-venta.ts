@@ -1790,7 +1790,12 @@ export async function actualizarFechasDocumentoVenta(
 
   return db.transaction(async (tx) => {
     await bloquearOperaciones(tx, empresaId);
+    const [ahora] = await tx.select().from(documentosVenta).where(eq(documentosVenta.id, id));
+    if (ahora?.fechaContabilizacion !== antes.fechaContabilizacion || ahora?.estado !== antes.estado || ahora?.asientoId !== antes.asientoId) {
+      throw new Error("El documento cambió mientras lo editabas. Actualiza la pantalla e inténtalo de nuevo.");
+    }
     if (mueveAsiento) {
+      await exigirSinConciliar(tx, antes.asientoId!);
       await tx
         .update(asientosContables)
         .set({ fecha: input.fechaContabilizacion, updatedAt: new Date() })

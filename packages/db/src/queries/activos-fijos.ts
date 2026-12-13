@@ -41,6 +41,8 @@ import {
 } from "./activos-fijos-motor";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
+import { bloquearOperaciones } from "./bloqueos";
+import { exigirSinConciliar } from "./conciliacion";
 import { periodoDe } from "./periodos";
 import { sembrarSeriesActivoFijo, siguienteCodigo } from "./series";
 
@@ -1814,6 +1816,7 @@ export async function anularDocumentoActivoFijo(
   ctx: AuditoriaCtx,
 ) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [documento] = await tx
       .select()
       .from(activosFijosDocumentos)
@@ -1825,7 +1828,7 @@ export async function anularDocumentoActivoFijo(
     }
 
     const fechaContab = documento.fechaContabilizacion ?? documento.fecha;
-    const periodo = await periodoDe(empresaId, fechaContab);
+    const periodo = await periodoDe(empresaId, fechaContab, tx);
     if (periodo && PERIODO_BLOQUEA_AF.has(periodo.estado)) {
       throw new Error("El periodo del documento está bloqueado; reábrelo para anular.");
     }
@@ -1865,7 +1868,7 @@ export async function anularDocumentoActivoFijo(
     // DEP/DEP_MAN: solo se permite anular el período más reciente ya ejecutado de ese
     // libro (mismo espíritu que la secuencialidad de `ejecutarDepreciacion`, en reversa).
     const esDepreciacion = documento.tipoDoc === "DEP" || documento.tipoDoc === "DEP_MAN";
-    const periodoDoc = esDepreciacion && documento.libro ? await periodoDe(empresaId, documento.fecha) : null;
+    const periodoDoc = esDepreciacion && documento.libro ? await periodoDe(empresaId, documento.fecha, tx) : null;
     if (esDepreciacion && documento.libro && periodoDoc) {
       const [ultimaEjecucion] = await tx
         .select({ anio: periodosContables.anio, mes: periodosContables.mes })
@@ -1890,6 +1893,7 @@ export async function anularDocumentoActivoFijo(
 
     let asientoReversaId: string | null = null;
     if (documento.asientoId) {
+      await exigirSinConciliar(tx, documento.asientoId);
       const original = await tx.select().from(asientosLineas).where(eq(asientosLineas.asientoId, documento.asientoId));
       const [cab] = await tx.select().from(asientosContables).where(eq(asientosContables.id, documento.asientoId));
       const anio = Number(fechaContab.slice(0, 4));

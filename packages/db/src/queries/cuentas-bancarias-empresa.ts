@@ -3,8 +3,9 @@ import type {
   CrearMetodoPagoInput,
 } from "@erp/shared";
 import { and, asc, eq } from "drizzle-orm";
-import { db } from "../client";
+import { db, type Tx } from "../client";
 import { bancos, cuentasBancarias, metodosPago, monedas, planCuentas } from "../schema";
+import { bloquearOperaciones } from "./bloqueos";
 import { tieneConciliaciones } from "./conciliacion";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 
@@ -76,6 +77,19 @@ async function validarCuentaBancaria(empresaId: string, input: CrearCuentaBancar
   await validarCuentaContable(empresaId, input.cuentaContableId, ["Banco"], "Cuenta contable");
 }
 
+/** No se comparte la cuenta contable de un banco que ya tiene conciliaciones: las bloquearía. */
+async function exigirContableSinConciliaciones(tx: Tx, empresaId: string, cuentaContableId: string, cuentaId?: string) {
+  const otras = await tx
+    .select({ id: cuentasBancarias.id, numero: cuentasBancarias.numeroCuenta })
+    .from(cuentasBancarias)
+    .where(and(eq(cuentasBancarias.empresaId, empresaId), eq(cuentasBancarias.cuentaContableId, cuentaContableId)));
+  for (const o of otras) {
+    if (o.id !== cuentaId && (await tieneConciliaciones(tx, o.id))) {
+      throw new Error(`La cuenta ${o.numero} ya usa esa cuenta contable y tiene conciliaciones: elige otra cuenta contable.`);
+    }
+  }
+}
+
 export async function crearCuentaBancariaEmpresa(
   empresaId: string,
   input: CrearCuentaBancariaEmpresaInput,
@@ -83,6 +97,8 @@ export async function crearCuentaBancariaEmpresa(
 ) {
   await validarCuentaBancaria(empresaId, input);
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
+    await exigirContableSinConciliaciones(tx, empresaId, input.cuentaContableId);
     const [cuenta] = await tx
       .insert(cuentasBancarias)
       .values({
@@ -122,6 +138,7 @@ export async function actualizarCuentaBancariaEmpresa(
 ) {
   await validarCuentaBancaria(empresaId, input);
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [antes] = await tx
       .select()
       .from(cuentasBancarias)
@@ -133,6 +150,9 @@ export async function actualizarCuentaBancariaEmpresa(
       antes.fechaSaldoInicial !== (input.fechaSaldoInicial ?? null);
     if (cambiaBase && (await tieneConciliaciones(tx, cuentaId))) {
       throw new Error("La cuenta ya tiene conciliaciones: deshazlas antes de cambiar su cuenta contable, moneda o fecha del saldo inicial.");
+    }
+    if (antes.cuentaContableId !== input.cuentaContableId) {
+      await exigirContableSinConciliaciones(tx, empresaId, input.cuentaContableId, cuentaId);
     }
     const [cuenta] = await tx
       .update(cuentasBancarias)

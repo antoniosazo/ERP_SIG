@@ -27,6 +27,7 @@ import { bloquearOperaciones } from "./bloqueos";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { exigirCarpetaAbierta } from "./importaciones";
+import { exigirSinConciliar } from "./conciliacion";
 import { periodoDe } from "./periodos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 import { aplicarAjusteValorStock, movimientoVigente } from "./stock";
@@ -396,6 +397,7 @@ export async function anularPrecioEntrega(empresaId: string, id: string, fechaRe
       }
     }
 
+    await exigirSinConciliar(tx, pe.asientoId!);
     const originales = await tx.select().from(asientosLineas).where(eq(asientosLineas.asientoId, pe.asientoId!));
     const glosa = `Reversa: Precio de entrega ${pe.codigo}`;
     const [reversa] = await tx

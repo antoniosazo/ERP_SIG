@@ -107,6 +107,21 @@ export async function PagoNuevoPage({
             .map((m) => m.id),
         }
       : undefined;
+  // Con el enlace vencido no se muestra un formulario común: registraría el pago por segunda vez.
+  if (movimientoId && !desdeCartola) {
+    return (
+      <div className="space-y-4">
+        <TypographyHeading title={`Nuevo pago ${tipo.toLowerCase()}`} />
+        <p role="alert" className="text-sm">
+          Ese movimiento de la cartola ya no está pendiente, o no puedes registrarlo desde aquí. Revisa la conciliación
+          antes de crear otro pago.
+        </p>
+        <Link href={`/panel/${empresaId}/tesoreria/conciliacion`} className="text-sm underline">
+          Volver a Conciliación bancaria
+        </Link>
+      </div>
+    );
+  }
   const opcionesTerceros = terceros
     .filter((t) => t.tipoTercero === meta.terceroTipo && t.activo && !t.bloqueado)
     .map((t) => ({ id: t.id, label: `${t.razonSocial} (${t.rut})` }));

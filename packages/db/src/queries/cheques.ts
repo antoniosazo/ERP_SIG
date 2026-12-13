@@ -27,8 +27,8 @@ import { sembrarSeriesPago, siguienteCodigo } from "./series";
 const redondear = (n: number) => Math.round(n * 100) / 100;
 
 /** Depósitos y protestos son movimientos de cobranza: solo los bloquea un período "Bloqueado". */
-async function validarPeriodo(empresaId: string, fecha: string) {
-  const per = await periodoDe(empresaId, fecha);
+async function validarPeriodo(empresaId: string, fecha: string, exec?: Parameters<typeof periodoDe>[2]) {
+  const per = await periodoDe(empresaId, fecha, exec);
   if (!per) throw new Error("No hay un período contable para esa fecha. Genera el ejercicio.");
   if (per.estado === "Bloqueado") {
     throw new Error(`El período ${per.anio}-${String(per.mes).padStart(2, "0")} está bloqueado.`);
@@ -281,7 +281,7 @@ export async function anularDeposito(depositoId: string, empresaId: string, moti
     if (dep.estado === "anulado") throw new Error("El depósito ya está anulado");
     if (!dep.asientoId) throw new Error("El depósito no tiene asiento que revertir");
     await exigirSinConciliar(tx, dep.asientoId);
-    await validarPeriodo(empresaId, dep.fechaContabilizacion);
+    await validarPeriodo(empresaId, dep.fechaContabilizacion, tx);
 
     const items = await tx.select().from(cheques).where(eq(cheques.depositoId, depositoId));
     const protestado = items.find((c) => c.estado !== "depositado");

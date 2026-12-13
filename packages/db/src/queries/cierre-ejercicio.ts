@@ -5,6 +5,8 @@ import { asientosContables, asientosLineas, cierresEjercicio, periodosContables,
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { obtenerAsientoCompraContabilizado } from "./documentos-compra";
+import { bloquearOperaciones } from "./bloqueos";
+import { exigirSinConciliar } from "./conciliacion";
 import { listarPeriodos } from "./periodos";
 import { listarPlanCuentasDeEmpresa } from "./plan-cuentas";
 
@@ -243,6 +245,7 @@ export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioI
 
 export async function reabrirEjercicio(empresaId: string, anio: number, motivo: string, ctx: AuditoriaCtx) {
   return db.transaction(async (tx) => {
+    await bloquearOperaciones(tx, empresaId);
     const [cierre] = await tx
       .select()
       .from(cierresEjercicio)
@@ -259,6 +262,8 @@ export async function reabrirEjercicio(empresaId: string, anio: number, motivo: 
     if (siguiente?.estado === "contabilizado") {
       throw new Error(`Reabre primero el ejercicio ${anio + 1} (los cierres son secuenciales).`);
     }
+
+    await exigirSinConciliar(tx, cierre.asientoId);
 
     const original = await tx.select().from(asientosLineas).where(eq(asientosLineas.asientoId, cierre.asientoId));
     const [cab] = await tx.select().from(asientosContables).where(eq(asientosContables.id, cierre.asientoId));

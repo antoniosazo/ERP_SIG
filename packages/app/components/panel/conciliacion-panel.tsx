@@ -15,7 +15,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 const fmt = (n: number) => n.toLocaleString("es-CL");
 const fecha = (iso: string) => iso.split("-").reverse().join("-");
-const sumar = (xs: { monto: number }[]) => Math.round(xs.reduce((a, x) => a + x.monto, 0) * 100) / 100;
+// Misma precisión que el servidor: el botón no se habilita para algo que se va a rechazar.
+const sumar = (xs: { monto: number }[]) => xs.reduce((a, x) => a + Math.round(x.monto * 10_000), 0) / 10_000;
 
 export function ConciliacionPanel({
   empresaId,
@@ -68,12 +69,13 @@ export function ConciliacionPanel({
   // Lo elegido que ya no está pendiente (se concilió) se ignora.
   const elegidos = movimientos.filter((x) => movimientosElegidos.includes(x.id) && !x.conciliacionId);
   const elegidas = lineas.filter((x) => lineasElegidas.includes(x.id) && !x.conciliacionId);
-  const diferencia = Math.round((sumar(elegidos) - sumar(elegidas)) * 100) / 100;
+  const diferencia = Math.round((sumar(elegidos) - sumar(elegidas)) * 10_000) / 10_000;
   const puedeCalzar = elegidos.length + elegidas.length >= 2 && diferencia === 0;
 
   const claveDe = (s: CalceInput) => [...s.movimientoIds, ...s.lineaIds].join();
   const sugerencias = datos?.sugerencias ?? [];
-  const aceptadas = sugerencias.filter((s) => !descartadas.includes(claveDe(s)));
+  // El servidor recibe hasta 500 grupos por envío; el resto queda para el siguiente.
+  const aceptadas = sugerencias.filter((s) => !descartadas.includes(claveDe(s))).slice(0, 500);
 
   const alternar = (lista: string[], poner: (v: string[]) => void, id: string) =>
     poner(lista.includes(id) ? lista.filter((x) => x !== id) : [...lista, id]);
@@ -112,7 +114,7 @@ export function ConciliacionPanel({
         <>
           <Resumen datos={datos} />
 
-          {aceptadas.length + (sugerencias.length - aceptadas.length) > 0 && (
+          {sugerencias.length > 0 && (
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Sugerencias ({sugerencias.length})</CardTitle>

@@ -214,12 +214,18 @@ async function lineasDirectas(tx: Tx, empresaId: string, cuentas: NonNullable<Re
 
 export async function registrarPago(empresaId: string, input: RegistrarPagoInput, ctx: AuditoriaCtx) {
   const esRecibido = input.tipo === "Recibido";
-  const cuentas = input.cuentas ?? [];
+  let cuentas = input.cuentas ?? [];
   const directo = cuentas.length > 0;
   if (directo && (input.terceroId || input.aplicaciones.length)) {
     throw new Error("Un pago directo a cuentas no lleva cliente, proveedor ni documentos.");
   }
   if (!directo && !input.terceroId) throw new Error("Indica el cliente o proveedor, o las cuentas del pago.");
+  if (directo) {
+    const dos = <T extends { monto: number }>(x: T) => ({ ...x, monto: Math.round(x.monto * 100) / 100 });
+    cuentas = cuentas.map(dos);
+    input = { ...input, medios: input.medios.map(dos), cuentas };
+    if ([...input.medios, ...cuentas].some((x) => !(x.monto > 0))) throw new Error("Cada monto debe ser mayor a 0.");
+  }
   await validarPeriodo(empresaId, directo ? "Efectuado" : input.tipo, input.fechaContabilizacion);
   const tablaDoc = esRecibido ? "venta" : "compra";
 
@@ -636,6 +642,10 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
         .innerJoin(cuentasBancarias, eq(cuentasBancarias.id, cartolasMovimientos.cuentaBancariaId))
         .where(and(eq(cartolasMovimientos.id, input.movimientoCartolaId), eq(cuentasBancarias.empresaId, empresaId)));
       if (!movimiento) throw new Error("El movimiento de cartola no existe en esta empresa");
+      const deMedios = new Set<unknown>(lineasMedios);
+      if (lineasAsiento.some((l) => !deMedios.has(l) && l.cuentaId === movimiento.cuentaContableId)) {
+        throw new Error("La cuenta del banco solo puede ir en el medio de pago, no como destino ni en la diferencia de cambio.");
+      }
       const lineaIds = insertadas.filter((l) => l.cuentaId === movimiento.cuentaContableId).map((l) => l.id);
       if (!lineaIds.length) {
         throw new Error("El medio de pago no usa la cuenta contable del banco de este movimiento: elige un método de esa cuenta bancaria.");

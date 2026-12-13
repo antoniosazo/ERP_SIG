@@ -39,7 +39,7 @@ export default async function Page({
       />
       {!cuenta ? (
         <p className="text-sm text-muted-foreground">
-          No hay cuentas bancarias en pesos.{" "}
+          No hay cuentas bancarias en la moneda funcional.{" "}
           <Link href={`/panel/${empresaId}/configuracion/cuentas-bancarias`} className="underline">
             Crea una en Cuentas bancarias
           </Link>

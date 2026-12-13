@@ -24,8 +24,10 @@ import { bloquearOperaciones } from "./bloqueos";
 
 type Exec = Pick<typeof db, "select"> | Tx;
 
-const redondear = (n: number) => Math.round(n * 100) / 100;
-const sumar = (xs: { monto: number }[]) => redondear(xs.reduce((a, x) => a + x.monto, 0));
+// La misma precisión que las columnas de montos, para que el informe cuadre al decimal.
+const redondear = (n: number) => Math.round(n * 10_000) / 10_000;
+// En diezmilésimas enteras: así el orden de los sumandos no cambia el total.
+const sumar = (xs: { monto: number }[]) => xs.reduce((a, x) => a + Math.round(x.monto * 10_000), 0) / 10_000;
 /** Días de diferencia que admite una sugerencia automática. */
 const DIAS_SUGERENCIA = 5;
 
@@ -52,6 +54,7 @@ export type LineaLibro = {
   referencias: string[];
   /** Agrupa un asiento con sus reversas. */
   origenId: string;
+  esReversaManual: boolean;
   conciliacionId: string | null;
 };
 
@@ -94,7 +97,7 @@ async function exigirCuentaConciliable(exec: Exec, empresaId: string, cuentaBanc
   if (!cuenta) throw new Error("La cuenta bancaria no pertenece a esta empresa");
   const [empresa] = await exec.select({ monedaId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
   if (cuenta.monedaId !== empresa?.monedaId) {
-    throw new Error("Por ahora solo se concilian cuentas en la moneda funcional (pesos).");
+    throw new Error("Por ahora solo se concilian cuentas en la moneda funcional de la empresa.");
   }
   const otras = await exec
     .select({ numero: cuentasBancarias.numeroCuenta })
@@ -178,6 +181,8 @@ async function leerLineas(exec: Exec, empresaId: string, cuenta: Cuenta): Promis
     monto: redondear(Number(f.debe) - Number(f.haber)),
     referencias: [...new Set(referencias.get(f.origenId ?? "") ?? [])],
     origenId: f.origenId ?? f.asientoId,
+    // La reversa de un asiento manual apunta al asiento original.
+    esReversaManual: f.origenTabla === "asientos_contables",
     conciliacionId: null,
   }));
 }
@@ -213,7 +218,12 @@ function sugerir(movimientos: MovimientoBanco[], lineas: LineaLibro[]): Sugerenc
   for (const l of lineas) porOrigen.set(l.origenId, [...(porOrigen.get(l.origenId) ?? []), l]);
   const anuladas = new Set<string>();
   for (const grupo of porOrigen.values()) {
-    if (grupo.length > 1 && sumar(grupo) === 0) {
+    // Una anulación son dos asientos o más que se compensan. Si uno solo ya suma cero, son
+    // entradas y salidas reales que hay que buscar en la cartola, salvo que conste su reversa.
+    const porAsiento = new Map<string, LineaLibro[]>();
+    for (const l of grupo) porAsiento.set(l.asientoId, [...(porAsiento.get(l.asientoId) ?? []), l]);
+    const reversado = grupo.some((l) => l.esReversaManual);
+    if (porAsiento.size > 1 && sumar(grupo) === 0 && (reversado || [...porAsiento.values()].every((ls) => sumar(ls) !== 0))) {
       sugerencias.push({ movimientoIds: [], lineaIds: grupo.map((l) => l.id), motivo: "anulación" });
       for (const l of grupo) anuladas.add(l.id);
     }
@@ -240,6 +250,10 @@ export async function datosConciliacion(empresaId: string, cuentaBancariaId: str
   // Una sola instantánea: un calce hecho a la vez no puede descuadrar el informe.
   return db.transaction(async (tx) => {
     const cuenta = await exigirCuentaConciliable(tx, empresaId, cuentaBancariaId);
+    if (cuenta.fechaSaldoInicial && hasta < cuenta.fechaSaldoInicial) {
+      const inicio = cuenta.fechaSaldoInicial.split("-").reverse().join("-");
+      throw new Error(`La fecha de corte no puede ser anterior al saldo inicial de la cuenta (${inicio}).`);
+    }
     const todosMovimientos = await leerMovimientos(tx, cuenta);
     const todasLineas = await leerLineas(tx, empresaId, cuenta);
     const enCartola = await tx
@@ -354,7 +368,7 @@ export async function conciliarTx(
     ...(lineaIds.length ? await tx.select({ id: conciliacionesContables.id }).from(conciliacionesContables).where(inArray(conciliacionesContables.asientoLineaId, lineaIds)) : []),
   ];
   if (usadas.length) throw new Error("Una de las partidas ya está conciliada. Actualiza la pantalla.");
-  if (Math.abs(sumar(movimientos) - sumar(lineas)) > 0.005) {
+  if (sumar(movimientos) !== sumar(lineas)) {
     throw new Error(
       `No se puede conciliar: la cartola no suma lo mismo que los libros (${sumar(movimientos).toLocaleString("es-CL")} contra ${sumar(lineas).toLocaleString("es-CL")}).`,
     );
@@ -426,7 +440,7 @@ export async function exigirSinConciliar(tx: Tx, asientoId: string) {
     .where(eq(asientosLineas.asientoId, asientoId))
     .limit(1);
   if (fila) {
-    throw new Error("Este movimiento está conciliado con la cartola del banco: deshaz la conciliación en Tesorería antes de anularlo.");
+    throw new Error("Este movimiento está conciliado con la cartola del banco: deshaz la conciliación en Tesorería antes de anularlo o cambiarlo.");
   }
 }
 
