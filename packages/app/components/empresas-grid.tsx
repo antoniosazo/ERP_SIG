@@ -6,6 +6,7 @@ import { ChevronRightIcon, SearchIcon } from "lucide-react";
 import { formatearRut, normalizarRut } from "@erp/shared";
 import { colorPorNombre } from "@/lib/avatar-color";
 import { formatearFechaRelativa } from "@/lib/utils";
+import { CopiaPruebaBotones } from "@/components/copia-prueba-botones";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -19,14 +20,18 @@ export type EmpresaFila = {
   estado: string;
   aplicaIfrs: boolean;
   ultimoAcceso: string | null;
+  esPrueba: boolean;
+  tieneCopia: boolean;
 };
 
 export function EmpresasGrid({
   empresas,
   puedeCrear,
+  puedeCopiar,
 }: {
   empresas: EmpresaFila[];
   puedeCrear: boolean;
+  puedeCopiar: boolean;
 }) {
   const [query, setQuery] = useState("");
 
@@ -98,10 +103,10 @@ export function EmpresasGrid({
             const color = colorPorNombre(empresa.razonSocial);
             const activa = empresa.estado === "Activa";
             return (
+              <div key={empresa.id} className="flex flex-col gap-2">
               <Link
-                key={empresa.id}
                 href={`/panel/${empresa.id}`}
-                className={activa ? "group block" : "group block opacity-60"}
+                className={activa ? "group block flex-1" : "group block flex-1 opacity-60"}
               >
                 <Card
                   className="h-full border border-transparent transition hover:-translate-y-0.5 hover:border-teal-500 hover:shadow-md"
@@ -130,6 +135,11 @@ export function EmpresasGrid({
                           />
                           {empresa.estado}
                         </span>
+                        {empresa.esPrueba && (
+                          <Badge variant="outline" className="border-amber-500 text-amber-600 dark:text-amber-400">
+                            Prueba
+                          </Badge>
+                        )}
                         {empresa.aplicaIfrs && (
                           <Badge variant="outline" className="border-border text-muted-foreground">
                             IFRS
@@ -146,6 +156,8 @@ export function EmpresasGrid({
                   </CardContent>
                 </Card>
               </Link>
+              {puedeCopiar && <CopiaPruebaBotones empresa={empresa} />}
+              </div>
             );
           })}
         </div>

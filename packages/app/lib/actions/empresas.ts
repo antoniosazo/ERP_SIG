@@ -3,6 +3,8 @@
 import {
   actualizarEmpresa,
   actualizarVisualizacionEmpresa,
+  copiarEmpresaDePrueba,
+  eliminarEmpresaDePrueba,
   crearEmpresaConInicializacion,
 } from "@erp/db";
 import {
@@ -14,7 +16,7 @@ import {
   type EditarVisualizacionInput,
 } from "@erp/shared";
 import { revalidatePath } from "next/cache";
-import { auditCtx, requireAdminFirma, requirePermiso } from "@/lib/auth-helpers";
+import { auditCtx, requireAdminFirma, requirePermiso, requireSuperAdmin } from "@/lib/auth-helpers";
 
 export type CrearEmpresaResultado =
   | { ok: true; empresaId: string }
@@ -51,6 +53,36 @@ export async function crearEmpresaAction(input: CrearEmpresaInput): Promise<Crea
     return { ok: true, empresaId: empresa.id };
   } catch (error) {
     return { ok: false, error: mensajeError(error) };
+  }
+}
+
+/** Los errores de la base traen la consulta entera: a la pantalla va un texto corto. */
+function mensajeDeCopia(error: unknown, accion: string): string {
+  if (error instanceof Error && !error.message.startsWith("Failed query")) return error.message;
+  console.error(error);
+  return `No se pudo ${accion} la copia de prueba. Vuelve a intentarlo.`;
+}
+
+/** Copia una empresa de la firma en curso para hacer pruebas. Solo el superadmin. */
+export async function copiarEmpresaDePruebaAction(empresaId: string): Promise<EditarEmpresaResultado> {
+  const session = await requireSuperAdmin();
+  try {
+    await copiarEmpresaDePrueba(empresaId, auditCtx(session));
+    revalidatePath("/admin/empresas");
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: mensajeDeCopia(error, "crear") };
+  }
+}
+
+export async function eliminarEmpresaDePruebaAction(empresaId: string): Promise<EditarEmpresaResultado> {
+  const session = await requireSuperAdmin();
+  try {
+    await eliminarEmpresaDePrueba(empresaId, auditCtx(session));
+    revalidatePath("/admin/empresas");
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: mensajeDeCopia(error, "borrar") };
   }
 }
 

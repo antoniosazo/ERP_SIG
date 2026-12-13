@@ -12,7 +12,7 @@ const EPSILON = 0.01;
 const redondear = (n: number) => Math.round(n * 100) / 100;
 
 /** Huella para deduplicar un movimiento entre cartolas de una misma cuenta (sección 5.4). */
-function calcularHuella(cuentaBancariaId: string, f: Pick<FilaCartolaMapeada, "fecha" | "monto" | "nroDocumento" | "descripcion">) {
+export function calcularHuella(cuentaBancariaId: string, f: Pick<FilaCartolaMapeada, "fecha" | "monto" | "nroDocumento" | "descripcion">) {
   const base = `${cuentaBancariaId}|${f.fecha}|${redondear(f.monto).toFixed(2)}|${f.nroDocumento ?? ""}|${f.descripcion}`;
   return createHash("sha256").update(base).digest("hex");
 }

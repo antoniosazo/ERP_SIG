@@ -21,11 +21,13 @@ export async function contarEmpresas(exec: Pick<Tx, "select">): Promise<number> 
 }
 
 /**
- * Rechaza la empresa que pasaría el límite del plan de la firma en curso. El candado hace que dos
- * altas simultáneas se revisen de a una. El plan se lee antes de abrir la transacción.
+ * Rechaza la empresa que pasaría el límite del plan de la firma en curso. El candado de la tabla
+ * (deja leerla y usarla, no insertar ni modificarla) hace que dos altas se revisen de a una. Tiene
+ * que ser lo primero de la transacción: así, también en `repeatable read`, la cuenta ve lo que
+ * confirmó el alta anterior. El plan se lee antes de abrirla.
  */
 export async function exigirCupoDeEmpresas(tx: Tx, limites: Awaited<ReturnType<typeof limitesDeFirma>>) {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cupo_empresas'))`);
+  await tx.execute(sql`lock table ${empresas} in share row exclusive mode`);
   if ((await contarEmpresas(tx)) >= limites.empresas) {
     throw new Error(`El plan ${nombreDePlan(limites.plan)} permite hasta ${limites.empresas} empresas. Para crear otra, hay que cambiar de plan.`);
   }

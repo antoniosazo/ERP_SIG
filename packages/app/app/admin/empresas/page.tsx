@@ -21,11 +21,16 @@ export default async function EmpresasPage() {
   const limites = session.user.esAdminFirma ? await limitesDeFirma(session.user.firmaContableId) : null;
 
   // Sin dato real de "último acceso" todavía (no hay tracking en la base) — null lo oculta en la tarjeta.
-  const filas = empresas.map((e) => ({ ...e, ultimoAcceso: null }));
+  const conCopia = new Set(todasLasEmpresas.map((e) => e.copiaDeEmpresaId));
+  const filas = empresas.map((e) => ({ ...e, ultimoAcceso: null, esPrueba: !!e.copiaDeEmpresaId, tieneCopia: conCopia.has(e.id) }));
 
   return (
     <>
-      <EmpresasGrid empresas={filas} puedeCrear={!!limites && todasLasEmpresas.length < limites.empresas} />
+      <EmpresasGrid
+        empresas={filas}
+        puedeCrear={!!limites && todasLasEmpresas.length < limites.empresas}
+        puedeCopiar={session.user.esSuperAdmin}
+      />
       {limites && (
         <p className="mt-4 text-sm text-muted-foreground">
           {todasLasEmpresas.length} de {limites.empresas} empresas de tu plan.

@@ -88,7 +88,16 @@ export default async function PanelEmpresaLayout({
           <MobileTopBar razonSocial={empresa.razonSocial} userName={session.user.name ?? "—"} scheme={scheme} />
         }
         mobileTabBar={<MobileTabBar empresaId={empresaId} razonSocial={empresa.razonSocial} />}
-        contextoFirma={session.user.firmaVistaNombre ? <ContextoFirmaBanner nombre={session.user.firmaVistaNombre} /> : null}
+        contextoFirma={
+          <>
+            {session.user.firmaVistaNombre && <ContextoFirmaBanner nombre={session.user.firmaVistaNombre} />}
+            {empresa.copiaDeEmpresaId && (
+              <p className="shrink-0 border-b border-amber-500/40 bg-amber-500/15 px-4 py-1.5 text-center text-sm font-medium text-amber-700 dark:text-amber-300">
+                Empresa de prueba: lo que hagas aquí no cambia la empresa original.
+              </p>
+            )}
+          </>
+        }
       >
         {children}
       </PanelShell>

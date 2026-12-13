@@ -57,6 +57,9 @@ export async function guardarCredencialesSii(
     certificadoVence?: string | null;
   },
 ) {
+  // Con credenciales, aceptar o reclamar una factura copiada actuaría en el SII sobre la factura real.
+  const [empresa] = await db.select({ copiaDe: empresas.copiaDeEmpresaId }).from(empresas).where(eq(empresas.id, empresaId));
+  if (empresa?.copiaDe) throw new Error("Una empresa de prueba no se puede conectar al SII.");
   const set = {
     rut: input.rut,
     tipoFacturador: input.tipoFacturador,

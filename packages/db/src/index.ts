@@ -5,6 +5,7 @@ export * as plataforma from "./plataforma/schema";
 export * from "./queries/firmas";
 export * from "./queries/consultas-asistente";
 export * from "./queries/limites-plan";
+export * from "./queries/copia-empresa";
 export * from "./queries/empresas";
 export * from "./queries/asientos";
 export * from "./queries/asientos-manuales";

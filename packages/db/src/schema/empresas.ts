@@ -1,4 +1,4 @@
-import { boolean, date, integer, pgTable, text, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, date, integer, pgTable, text, unique, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { idColumn, timestampsColumns } from "./columns.helpers";
 import { empresaEstadoEnum } from "./enums";
 import { monedas } from "./monedas";
@@ -36,7 +36,10 @@ export const empresas = pgTable(
     separadorDecimal: text("separador_decimal").notNull().default(","),
     separadorMiles: text("separador_miles").notNull().default("."),
     decimalesTipoCambio: integer("decimales_tipo_cambio").notNull().default(6),
+    /** Si es una copia de prueba, la empresa de la que salió. */
+    copiaDeEmpresaId: uuid("copia_de_empresa_id").references((): AnyPgColumn => empresas.id, { onDelete: "restrict" }),
     ...timestampsColumns,
   },
-  (t) => [unique("empresas_rut_unique").on(t.rut)],
+  // Una sola copia por empresa; los nulos no chocan entre sí.
+  (t) => [unique("empresas_rut_unique").on(t.rut), unique("empresas_copia_de_unique").on(t.copiaDeEmpresaId)],
 );
