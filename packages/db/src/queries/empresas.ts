@@ -22,6 +22,12 @@ import { sembrarAlmacenPrincipal } from "./almacenes";
 import { rangoDelMes } from "./periodos";
 
 /**
+ * La contabilidad se lleva en pesos: el SII, las declaraciones de ingreso y los tipos de cambio
+ * vienen en CLP.
+ */
+const SOLO_PESOS = "Por ahora la moneda funcional debe ser el peso chileno (CLP).";
+
+/**
  * Proceso 0 — Alta de empresa cliente: inserta la empresa, clona sus monedas y su plan
  * de cuentas desde las plantillas elegidas, y abre el primer periodo contable. Todo en
  * una transacción: si algún clonado falla, la empresa tampoco queda creada.
@@ -48,6 +54,7 @@ export async function crearEmpresaConInicializacion(
 
     const codigoFuncional = codigoDe(input.monedaFuncionalId);
     if (!codigoFuncional) throw new Error("La moneda funcional seleccionada no es una plantilla válida");
+    if (codigoFuncional !== "CLP") throw new Error(SOLO_PESOS);
     const codigoReporte = input.monedaReporteId ? codigoDe(input.monedaReporteId) : null;
     if (input.monedaReporteId && !codigoReporte) {
       throw new Error("La moneda de reporte seleccionada no es una plantilla válida");
@@ -146,6 +153,11 @@ export async function actualizarEmpresa(
     throw new Error(
       "No se puede cambiar la moneda funcional: la empresa ya tiene transacciones contables registradas.",
     );
+  }
+  // Una empresa que ya tenga otra moneda puede seguir editándose; no puede elegir otra que no sea CLP.
+  if (actual && input.monedaFuncionalId !== actual.monedaFuncionalId) {
+    const [nueva] = await db.select({ codigo: monedas.codigo }).from(monedas).where(eq(monedas.id, input.monedaFuncionalId));
+    if (nueva?.codigo !== "CLP") throw new Error(SOLO_PESOS);
   }
 
   return db.transaction(async (tx) => {

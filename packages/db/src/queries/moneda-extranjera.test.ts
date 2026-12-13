@@ -1070,6 +1070,27 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
     });
   });
 
+  test("no se crea ni se cambia una empresa a una moneda funcional distinta del peso", async () => {
+    await m.conFirma(firma, async () => {
+      const [plantillaUsd] = await m.db.select().from(m.monedas).where(and(isNull(m.monedas.empresaId), eq(m.monedas.codigo, "USD")));
+      const [plantilla] = await m.db.select().from(m.planCuentasPlantillas).limit(1);
+      await assert.rejects(
+        m.crearEmpresaConInicializacion({ rut: "76111111-6", razonSocial: "En dólares", giro: "x", regimenTributario: "General", monedaFuncionalId: plantillaUsd!.id, permiteMultimoneda: true, aplicaIfrs: false, planCuentasPlantillaId: plantilla!.id, fechaPrimerPeriodoContable: "2026-01-01", estado: "Activa" } as never),
+        /peso chileno/,
+      );
+      // Sin asientos, para que sea esta regla la que responda y no la de «ya tiene transacciones».
+      const [clpPlantilla] = await m.db.select().from(m.monedas).where(and(isNull(m.monedas.empresaId), eq(m.monedas.codigo, "CLP")));
+      const nueva = await m.crearEmpresaConInicializacion({ rut: "76222222-1", razonSocial: "En pesos", giro: "x", regimenTributario: "General", monedaFuncionalId: clpPlantilla!.id, permiteMultimoneda: true, aplicaIfrs: false, planCuentasPlantillaId: plantilla!.id, fechaPrimerPeriodoContable: "2026-01-01", estado: "Activa" } as never);
+      const [suUsd] = await m.db.select().from(m.monedas).where(and(eq(m.monedas.empresaId, nueva.id), eq(m.monedas.codigo, "USD")));
+      const actual = (await m.obtenerEmpresa(nueva.id))!;
+      await assert.rejects(
+        m.actualizarEmpresa(nueva.id, { razonSocial: "En pesos", giro: "x", regimenTributario: "General", monedaFuncionalId: suUsd!.id, permiteMultimoneda: true, aplicaIfrs: false, estado: "Activa" } as never),
+        /peso chileno/,
+      );
+      assert.equal((await m.obtenerEmpresa(nueva.id))!.monedaFuncionalId, actual.monedaFuncionalId);
+    });
+  });
+
   test("solo el RUT genérico de extranjeros se puede repetir, y el SII no lo asigna a nadie", async () => {
     await m.conFirma(firma, async () => {
       await m.crearTercero(empresa, { rut: "77123123-K", razonSocial: "Nacional", tipoTercero: "Proveedor" });

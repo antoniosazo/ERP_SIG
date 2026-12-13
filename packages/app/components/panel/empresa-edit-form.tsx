@@ -122,7 +122,7 @@ export function EmpresaEditForm({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {monedas.map((moneda) => (
+                {monedas.filter((moneda) => moneda.label.startsWith("CLP") || moneda.id === valoresIniciales.monedaFuncionalId).map((moneda) => (
                   <SelectItem key={moneda.id} value={moneda.id}>
                     {moneda.label}
                   </SelectItem>

@@ -135,15 +135,17 @@ export function EmpresaForm({ monedas, plantillas }: EmpresaFormProps) {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {monedas.map((moneda) => (
+                {monedas.filter((moneda) => moneda.label.startsWith("CLP")).map((moneda) => (
                   <SelectItem key={moneda.id} value={moneda.id}>
                     {moneda.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            {errors.monedaFuncionalId && (
+            {errors.monedaFuncionalId ? (
               <p className="text-sm text-destructive">{errors.monedaFuncionalId.message}</p>
+            ) : (
+              <p className="text-xs text-muted-foreground">Por ahora la contabilidad se lleva en pesos.</p>
             )}
           </div>
 
