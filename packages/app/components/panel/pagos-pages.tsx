@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   listarBancos,
+  listarCentrosCosto,
+  listarPlanCuentasDeEmpresa,
   listarMetodosPago,
   listarPagos,
   listarTerceros,
@@ -33,8 +35,8 @@ export async function PagosListaPage({ empresaId, tipo }: { empresaId: string; t
         title={meta.titulo}
         description={
           tipo === "Recibido"
-            ? "Cobros a clientes. Se contabilizan al registrarse: banco o caja contra la cuenta del cliente."
-            : "Pagos a proveedores. Se contabilizan al registrarse: cuenta del proveedor contra banco o caja."
+            ? "Cobros a clientes o directos a una cuenta contable. Se contabilizan al registrarse, contra banco o caja."
+            : "Pagos a proveedores o directos a una cuenta contable. Se contabilizan al registrarse, contra banco o caja."
         }
       />
       <PagosLista
@@ -46,6 +48,8 @@ export async function PagosListaPage({ empresaId, tipo }: { empresaId: string; t
           fechaPago: p.fechaPago,
           tercero: p.tercero,
           terceroId: p.terceroId,
+          cuentas: p.cuentas,
+          anticipo: p.anticipo,
           medios: p.medios,
           montoTotal: Number(p.montoTotal),
           montoAplicado: Number(p.montoAplicado),
@@ -69,10 +73,12 @@ export async function PagoNuevoPage({
   documentoInicialId?: string;
 }) {
   const meta = PAGO_META[tipo];
-  const [terceros, metodos, bancos] = await Promise.all([
+  const [terceros, metodos, bancos, cuentas, centros] = await Promise.all([
     listarTerceros(empresaId),
     listarMetodosPago(empresaId),
     listarBancos(),
+    listarPlanCuentasDeEmpresa(empresaId),
+    listarCentrosCosto(empresaId),
   ]);
   const opcionesTerceros = terceros
     .filter((t) => t.tipoTercero === meta.terceroTipo && t.activo && !t.bloqueado)
@@ -84,7 +90,7 @@ export async function PagoNuevoPage({
     <>
       <TypographyHeading
         title={`Nuevo ${meta.singular}`}
-        description="Selecciona los documentos a saldar y los medios. Lo que exceda lo aplicado queda como anticipo."
+        description="Salda documentos de un tercero (lo que exceda queda como anticipo) o registra directo a cuentas contables."
       />
       <PagoForm
         empresaId={empresaId}
@@ -96,6 +102,18 @@ export async function PagoNuevoPage({
           .filter((m) => m.activo && (m.sentido === "Ambos" || m.sentido === tipo))
           .map((m) => ({ id: m.id, nombre: m.nombre, tipo: m.tipo }))}
         bancos={bancos.map((b) => ({ id: b.id, label: b.nombre }))}
+        cuentas={cuentas
+          .filter((c) => c.activa && c.nivelImputable && c.modoMoneda !== "Extranjera fija" && c.tipoCuenta !== "Cliente" && c.tipoCuenta !== "Proveedor")
+          .map((c) => ({
+            id: c.id,
+            label: `${c.codigoCuenta} ${c.nombreCuenta}`,
+            requiereCentroCosto: c.requiereCentroCosto,
+            requiereTercero: c.requiereAnalisisTerceros,
+          }))}
+        centrosCosto={centros
+          .filter((c) => c.estado === "Activo")
+          .map((c) => ({ id: c.id, label: `${c.codigo} ${c.nombre}` }))}
+        socios={terceros.filter((t) => t.activo).map((t) => ({ id: t.id, label: t.razonSocial, detalle: t.rut }))}
       />
     </>
   );
@@ -113,7 +131,7 @@ export async function PagoDetallePage({
   const meta = PAGO_META[tipo];
   const d = await obtenerPagoConDetalle(pagoId, empresaId);
   if (!d || d.pago.tipo !== tipo) notFound();
-  const { pago, monedaExtranjera, tercero, medios, aplicaciones, asiento, reversa } = d;
+  const { pago, monedaExtranjera, tercero, medios, cuentas, aplicaciones, anticipo, asiento, reversa } = d;
   const total = Number(pago.montoTotal);
   const aplicado = Number(pago.montoAplicado);
   const anulado = pago.estado === "anulado";
@@ -124,11 +142,15 @@ export async function PagoDetallePage({
     <>
       <VolverBoton fallbackHref={`/panel/${empresaId}/tesoreria/${meta.slug}`} />
       <TypographyHeading
-        title={`${meta.titulo.slice(0, -1)} ${pago.numeroInterno}`}
+        title={`${meta.singular[0]!.toUpperCase()}${meta.singular.slice(1)} ${pago.numeroInterno}`}
         description={
-          <TerceroEnlace empresaId={empresaId} terceroId={tercero?.id}>
-            {meta.tercero}: {tercero?.razonSocial ?? "—"} ({tercero?.rut ?? ""})
-          </TerceroEnlace>
+          tercero ? (
+            <TerceroEnlace empresaId={empresaId} terceroId={tercero.id}>
+              {meta.tercero}: {tercero.razonSocial} ({tercero.rut})
+            </TerceroEnlace>
+          ) : (
+            "Directo a cuentas contables"
+          )
         }
       />
 
@@ -148,8 +170,8 @@ export async function PagoDetallePage({
           <Dato etiqueta="Fecha de contabilización">{pago.fechaContabilizacion}</Dato>
           <Dato etiqueta="Total">{monedaExtranjera && `${monedaExtranjera} `}{fmt(total)}</Dato>
           {monedaExtranjera && <Dato etiqueta="Tipo de cambio del pago">{fmt(Number(pago.tipoCambio))}</Dato>}
-          <Dato etiqueta="Aplicado a documentos">{monedaExtranjera && `${monedaExtranjera} `}{fmt(aplicado)}</Dato>
-          {total - aplicado > 0.005 && <Dato etiqueta="Anticipo (sin documento)">{fmt(total - aplicado)}</Dato>}
+          {tercero && <Dato etiqueta="Aplicado a documentos">{monedaExtranjera && `${monedaExtranjera} `}{fmt(aplicado)}</Dato>}
+          {anticipo > 0.005 && <Dato etiqueta="Anticipo (sin documento)">{fmt(anticipo)}</Dato>}
           {pago.referencia && <Dato etiqueta="Referencia">{pago.referencia}</Dato>}
           {pago.glosa && <Dato etiqueta="Glosa">{pago.glosa}</Dato>}
         </CardContent>
@@ -191,46 +213,78 @@ export async function PagoDetallePage({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Documentos pagados</CardTitle>
-        </CardHeader>
-        <CardContent className="overflow-x-auto">
-          {aplicaciones.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Sin documentos: todo el monto es anticipo.</p>
-          ) : (
+      {!tercero ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Cuentas contables</CardTitle>
+          </CardHeader>
+          <CardContent className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="text-left text-xs text-muted-foreground">
                 <tr>
-                  <th className="py-1">Documento</th>
-                  <th>Folio</th>
-                  <th>Emisión</th>
-                  <th className="text-right">Total</th>
-                  <th className="text-right">Aplicado</th>
+                  <th className="py-1">Cuenta</th>
+                  <th>Centro de costo</th>
+                  <th>Detalle</th>
+                  <th className="text-right">Monto</th>
                 </tr>
               </thead>
               <tbody>
-                {aplicaciones.map((a) => (
-                  <tr key={a.id} className="border-t">
+                {cuentas.map((c) => (
+                  <tr key={c.id} className="border-t">
                     <td className="py-1.5">
-                      <Link href={rutaDoc(a.origen, a.documentoId)} className="hover:underline">
-                        {a.tipo} <span className="font-mono text-muted-foreground">{a.numeroInterno}</span>
-                      </Link>
-                      {a.montoAplicado < 0 && (
-                        <span className="ml-2 text-xs text-destructive">reapertura por cheque protestado</span>
-                      )}
+                      {c.cuentaCodigo} — {c.cuentaNombre}
                     </td>
-                    <td className="font-mono">{a.folio ?? "—"}</td>
-                    <td>{a.fechaEmision}</td>
-                    <td className="text-right tabular-nums">{monedaExtranjera && `${monedaExtranjera} `}{fmt(a.total)}</td>
-                    <td className="text-right tabular-nums">{monedaExtranjera && `${monedaExtranjera} `}{fmt(a.montoAplicado)}</td>
+                    <td>{c.centroCosto ?? "—"}</td>
+                    <td className="text-muted-foreground">{[c.tercero, c.glosa].filter(Boolean).join(" · ") || "—"}</td>
+                    <td className="text-right tabular-nums">{fmt(Number(c.monto))}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          )}
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Documentos pagados</CardTitle>
+          </CardHeader>
+          <CardContent className="overflow-x-auto">
+            {aplicaciones.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Sin documentos: todo el monto es anticipo.</p>
+            ) : (
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th className="py-1">Documento</th>
+                    <th>Folio</th>
+                    <th>Emisión</th>
+                    <th className="text-right">Total</th>
+                    <th className="text-right">Aplicado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {aplicaciones.map((a) => (
+                    <tr key={a.id} className="border-t">
+                      <td className="py-1.5">
+                        <Link href={rutaDoc(a.origen, a.documentoId)} className="hover:underline">
+                          {a.tipo} <span className="font-mono text-muted-foreground">{a.numeroInterno}</span>
+                        </Link>
+                        {a.montoAplicado < 0 && (
+                          <span className="ml-2 text-xs text-destructive">reapertura por cheque protestado</span>
+                        )}
+                      </td>
+                      <td className="font-mono">{a.folio ?? "—"}</td>
+                      <td>{a.fechaEmision}</td>
+                      <td className="text-right tabular-nums">{monedaExtranjera && `${monedaExtranjera} `}{fmt(a.total)}</td>
+                      <td className="text-right tabular-nums">{monedaExtranjera && `${monedaExtranjera} `}{fmt(a.montoAplicado)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {asiento && <AsientoTabla empresaId={empresaId} a={asiento} titulo="Asiento" />}
       {reversa && <AsientoTabla empresaId={empresaId} a={reversa} titulo="Asiento de reversa" />}

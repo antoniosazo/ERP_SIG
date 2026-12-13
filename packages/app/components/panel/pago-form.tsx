@@ -8,6 +8,13 @@ import { documentosAbiertosAction, registrarPagoAction } from "@/lib/actions/pag
 import { PAGO_META } from "@/lib/pagos";
 import { useCambiosSinGuardar } from "@/components/panel/cambios-sin-guardar";
 import { MontoInput } from "@/components/panel/monto-input";
+import {
+  nuevaLineaCuenta,
+  PagoCuentasEditor,
+  type CuentaPagoOpcion,
+  type LineaCuentaForm,
+} from "@/components/panel/pago-cuentas-editor";
+import type { OpcionBuscable } from "@/components/panel/selector-buscable";
 import { VolverBoton } from "@/components/panel/volver-boton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,6 +47,8 @@ type MedioForm = {
 };
 
 const fmt = (n: number) => n.toLocaleString("es-CL");
+/** Los cobros en moneda extranjera todavía no existen; los pagos a proveedores sí. */
+const cobrable = (tipo: PagoTipo, d: { monedaExtranjera: string | null }) => tipo === "Efectuado" || !d.monedaExtranjera;
 const hoy = () => new Date().toISOString().slice(0, 10);
 const num = (s: string) => {
   const n = Number(s.replace(",", "."));
@@ -54,6 +63,9 @@ export function PagoForm({
   bancos,
   terceroInicialId,
   documentoInicialId,
+  cuentas,
+  centrosCosto,
+  socios,
 }: {
   empresaId: string;
   tipo: PagoTipo;
@@ -62,10 +74,16 @@ export function PagoForm({
   bancos: Opcion[];
   terceroInicialId?: string;
   documentoInicialId?: string;
+  cuentas: CuentaPagoOpcion[];
+  centrosCosto: OpcionBuscable[];
+  socios: OpcionBuscable[];
 }) {
   const meta = PAGO_META[tipo];
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  // Se paga o cobra a un cliente/proveedor, o directo a cuentas contables.
+  const [directo, setDirecto] = useState(false);
+  const [lineas, setLineas] = useState<LineaCuentaForm[]>([nuevaLineaCuenta(1)]);
   const [terceroId, setTerceroId] = useState(terceroInicialId ?? "");
   const [fechaPago, setFechaPago] = useState(hoy());
   const [fechaContab, setFechaContab] = useState(hoy());
@@ -82,6 +100,8 @@ export function PagoForm({
     terceroId !== (terceroInicialId ?? "") ||
       !!glosa ||
       !!referencia ||
+      lineas.length > 1 ||
+      lineas.some((l) => l.cuentaId || l.monto || l.glosa) ||
       medioManual ||
       medios.length > 1 ||
       medios.some((m) => m.metodoPagoId || m.monto || m.referencia || m.chequeNumero || m.chequeBancoId || m.fechaCobro) ||
@@ -101,7 +121,7 @@ export function PagoForm({
         return;
       }
       setDocs(r.documentos);
-      const objetivo = r.documentos.find((d) => d.id === documentoInicialId);
+      const objetivo = r.documentos.find((d) => d.id === documentoInicialId && cobrable(tipo, d));
       if (objetivo) setSeleccion({ [objetivo.id]: String(objetivo.saldo) });
     });
   }, [documentoInicialId, empresaId, terceroInicialId, tipo]);
@@ -122,16 +142,22 @@ export function PagoForm({
     () => Object.values(seleccion).reduce((a, m) => a + num(m), 0),
     [seleccion],
   );
-  // Con un solo medio y sin edición manual, su monto es lo aplicado a documentos.
+  const totalCuentas = lineas.reduce((a, l) => a + num(l.monto), 0);
+  const totalAsignado = directo ? totalCuentas : totalAplicado;
+  // Con un solo medio y sin edición manual, su monto es lo aplicado a documentos o a cuentas.
   const montoAutomatico = medios.length === 1 && !medioManual;
   const montoDe = (m: MedioForm) =>
-    montoAutomatico ? (totalAplicado ? String(totalAplicado) : "") : m.monto;
+    montoAutomatico ? (totalAsignado ? String(totalAsignado) : "") : m.monto;
   const totalMedios = medios.reduce((a, m) => a + num(montoDe(m)), 0);
 
-  const anticipo = Math.max(totalMedios - totalAplicado, 0);
-  const faltante = totalAplicado - totalMedios;
+  const anticipo = directo ? 0 : Math.max(totalMedios - totalAplicado, 0);
+  const faltante = totalAsignado - totalMedios;
+  // Un pago directo debe cuadrar exacto; con tercero, lo que sobra es anticipo.
+  const descuadrado = directo
+    ? Math.abs(faltante) > 0.005 || lineas.some((l) => !l.cuentaId || num(l.monto) <= 0)
+    : faltante > 0.005;
   // La moneda del pago es la de los documentos seleccionados.
-  const marcados = docs.filter((d) => d.id in seleccion);
+  const marcados = directo ? [] : docs.filter((d) => d.id in seleccion);
   const moneda = marcados[0]?.monedaExtranjera ?? null;
   const monedasMezcladas = marcados.some((d) => d.monedaExtranjera !== moneda);
   const tc = num(tipoCambio);
@@ -154,11 +180,20 @@ export function PagoForm({
   }
 
   function registrar() {
-    if (!terceroId) return toast.error(`Selecciona un ${meta.tercero.toLowerCase()}.`);
+    if (!directo && !terceroId) return toast.error(`Selecciona un ${meta.tercero.toLowerCase()}.`);
     startTransition(async () => {
       const r = await registrarPagoAction(empresaId, {
         tipo,
-        terceroId,
+        terceroId: directo ? null : terceroId,
+        cuentas: directo
+          ? lineas.map((l) => ({
+              cuentaId: l.cuentaId,
+              monto: num(l.monto),
+              centroCostoId: l.centroCostoId || null,
+              terceroId: (cuentas.find((c) => c.id === l.cuentaId)?.requiereTercero && l.terceroId) || null,
+              glosa: l.glosa || null,
+            }))
+          : undefined,
         tipoCambio: moneda ? tc : null,
         fechaPago,
         fechaContabilizacion: fechaContab,
@@ -172,7 +207,7 @@ export function PagoForm({
           chequeBancoId: m.chequeBancoId || null,
           fechaCobro: m.fechaCobro || null,
         })),
-        aplicaciones: Object.entries(seleccion).map(([documentoId, monto]) => ({ documentoId, monto: num(monto) })),
+        aplicaciones: directo ? [] : Object.entries(seleccion).map(([documentoId, monto]) => ({ documentoId, monto: num(monto) })),
       });
       if (r.ok) {
         toast.success(`${meta.singular[0]!.toUpperCase()}${meta.singular.slice(1)} registrado y contabilizado.`);
@@ -182,29 +217,48 @@ export function PagoForm({
   }
 
   const tipoMetodo = new Map(metodos.map((m) => [m.id, m.tipo]));
+  // Los cheques quedan asociados a un cliente o proveedor.
+  const metodosDisponibles = directo ? metodos.filter((m) => m.tipo !== "Cheque") : metodos;
+
+  function cambiarModo(aCuentas: boolean) {
+    setDirecto(aCuentas);
+    if (aCuentas) {
+      setMedios((prev) => prev.map((m) => (tipoMetodo.get(m.metodoPagoId) === "Cheque" ? { ...m, metodoPagoId: "" } : m)));
+    }
+  }
 
   return (
     <div className="space-y-5">
+      <div className="flex flex-wrap gap-2" role="group" aria-label={`Destino del ${meta.accion}`}>
+        <Button type="button" size="sm" variant={directo ? "outline" : "default"} aria-pressed={!directo} onClick={() => cambiarModo(false)}>
+          A un {meta.tercero.toLowerCase()}
+        </Button>
+        <Button type="button" size="sm" variant={directo ? "default" : "outline"} aria-pressed={directo} onClick={() => cambiarModo(true)}>
+          A cuentas contables
+        </Button>
+      </div>
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Datos del {meta.singular}</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-2 sm:col-span-2">
-            <Label>{meta.tercero}</Label>
-            <Select value={terceroId || undefined} onValueChange={elegirTercero}>
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder={`Selecciona un ${meta.tercero.toLowerCase()}`} />
-              </SelectTrigger>
-              <SelectContent>
-                {terceros.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          {!directo && (
+            <div className="space-y-2 sm:col-span-2">
+              <Label>{meta.tercero}</Label>
+              <Select value={terceroId || undefined} onValueChange={elegirTercero}>
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder={`Selecciona un ${meta.tercero.toLowerCase()}`} />
+                </SelectTrigger>
+                <SelectContent>
+                  {terceros.map((t) => (
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="space-y-2">
             <Label htmlFor="fechaPago">Fecha del {meta.accion}</Label>
             <Input
@@ -232,82 +286,91 @@ export function PagoForm({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">
-            {tipo === "Recibido" ? "Facturas pendientes de cobro" : "Facturas pendientes de pago"}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {!terceroId ? (
-            <p className="text-sm text-muted-foreground">Selecciona un {meta.tercero.toLowerCase()} para ver sus documentos abiertos.</p>
-          ) : cargandoDocs ? (
-            <p className="text-sm text-muted-foreground">Cargando…</p>
-          ) : docs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No tiene documentos con saldo. Si registras el {meta.accion} igual, quedará como anticipo.
-            </p>
-          ) : (
-            <div className="overflow-x-auto rounded-lg border">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
-                  <tr>
-                    <th className="w-8 px-3 py-2" />
-                    <th className="px-3 py-2">Documento</th>
-                    <th className="px-3 py-2">Folio</th>
-                    <th className="px-3 py-2">Emisión</th>
-                    <th className="px-3 py-2">Vencimiento</th>
-                    <th className="px-3 py-2 text-right">Total</th>
-                    <th className="px-3 py-2 text-right">Saldo</th>
-                    <th className="w-40 px-3 py-2 text-right">A {meta.accion === "cobro" ? "cobrar" : "pagar"}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {docs.map((d) => {
-                    const marcado = d.id in seleccion;
-                    const vencido = d.fechaVencimiento && d.fechaVencimiento < hoy();
-                    return (
-                      <tr key={d.id} className="border-t">
-                        <td className="px-3 py-2">
-                          <input type="checkbox" checked={marcado} onChange={() => alternarDoc(d)} aria-label={`Seleccionar ${d.numeroInterno ?? d.folio}`} />
-                        </td>
-                        <td className="px-3 py-2">
-                          {d.tipo} <span className="font-mono text-muted-foreground">{d.numeroInterno}</span>
-                        </td>
-                        <td className="px-3 py-2 font-mono">{d.folio ?? "—"}</td>
-                        <td className="px-3 py-2">{d.fechaEmision}</td>
-                        <td className={`px-3 py-2 ${vencido ? "text-destructive" : ""}`}>{d.fechaVencimiento ?? "—"}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">
-                          {d.monedaExtranjera && `${d.monedaExtranjera} `}{fmt(d.total)}
-                        </td>
-                        <td className="px-3 py-2 text-right tabular-nums">
-                          {d.monedaExtranjera && `${d.monedaExtranjera} `}{fmt(d.saldo)}
-                        </td>
-                        <td className="px-3 py-2 text-right">
-                          {marcado && (
-                            <MontoInput
-                              className="ml-auto h-8 w-32"
-                              valor={num(seleccion[d.id] ?? "")}
-                              onValorChange={(v) => setSeleccion((prev) => ({ ...prev, [d.id]: String(v) }))}
-                            />
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {directo ? (
+        <PagoCuentasEditor lineas={lineas} onChange={setLineas} cuentas={cuentas} centrosCosto={centrosCosto} socios={socios} />
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">
+              {tipo === "Recibido" ? "Facturas pendientes de cobro" : "Facturas pendientes de pago"}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!terceroId ? (
+              <p className="text-sm text-muted-foreground">Selecciona un {meta.tercero.toLowerCase()} para ver sus documentos abiertos.</p>
+            ) : cargandoDocs ? (
+              <p className="text-sm text-muted-foreground">Cargando…</p>
+            ) : docs.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No tiene documentos con saldo. Si registras el {meta.accion} igual, quedará como anticipo.
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border">
+                <table className="w-full text-sm">
+                  <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+                    <tr>
+                      <th className="w-8 px-3 py-2" />
+                      <th className="px-3 py-2">Documento</th>
+                      <th className="px-3 py-2">Folio</th>
+                      <th className="px-3 py-2">Emisión</th>
+                      <th className="px-3 py-2">Vencimiento</th>
+                      <th className="px-3 py-2 text-right">Total</th>
+                      <th className="px-3 py-2 text-right">Saldo</th>
+                      <th className="w-40 px-3 py-2 text-right">A {meta.accion === "cobro" ? "cobrar" : "pagar"}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {docs.map((d) => {
+                      const marcado = d.id in seleccion;
+                      const vencido = d.fechaVencimiento && d.fechaVencimiento < hoy();
+                      return (
+                        <tr key={d.id} className="border-t">
+                          <td className="px-3 py-2">
+                            <input type="checkbox" checked={marcado} disabled={!cobrable(tipo, d)} onChange={() => alternarDoc(d)} aria-label={`Seleccionar ${d.numeroInterno ?? d.folio}`} />
+                          </td>
+                          <td className="px-3 py-2">
+                              {d.tipo} <span className="font-mono text-muted-foreground">{d.numeroInterno}</span>
+                            {!cobrable(tipo, d) && (
+                              <span className="block text-xs text-muted-foreground">
+                                En {d.monedaExtranjera}: el cobro en moneda extranjera aún no está disponible
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 font-mono">{d.folio ?? "—"}</td>
+                          <td className="px-3 py-2">{d.fechaEmision}</td>
+                          <td className={`px-3 py-2 ${vencido ? "text-destructive" : ""}`}>{d.fechaVencimiento ?? "—"}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {d.monedaExtranjera && `${d.monedaExtranjera} `}{fmt(d.total)}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {d.monedaExtranjera && `${d.monedaExtranjera} `}{fmt(d.saldo)}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            {marcado && (
+                              <MontoInput
+                                className="ml-auto h-8 w-32"
+                                valor={num(seleccion[d.id] ?? "")}
+                                onValorChange={(v) => setSeleccion((prev) => ({ ...prev, [d.id]: String(v) }))}
+                              />
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Medios de {meta.accion === "cobro" ? "cobro" : "pago"}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          {metodos.length === 0 && (
+          {metodosDisponibles.length === 0 && (
             <p className="text-sm text-destructive">
               No hay métodos de pago activos para este sentido. Créalos en Administración → Bancos y pagos → Métodos de pago.
             </p>
@@ -323,7 +386,7 @@ export function PagoForm({
                       <SelectValue placeholder="Selecciona" />
                     </SelectTrigger>
                     <SelectContent>
-                      {metodos.map((x) => (
+                      {metodosDisponibles.map((x) => (
                         <SelectItem key={x.id} value={x.id}>
                           {x.nombre}
                         </SelectItem>
@@ -432,8 +495,8 @@ export function PagoForm({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1 text-sm">
           <div className="flex justify-between gap-8">
-            <span className="text-muted-foreground">Aplicado a documentos</span>
-            <span className="tabular-nums">{fmt(totalAplicado)}</span>
+            <span className="text-muted-foreground">{directo ? "Total en cuentas" : "Aplicado a documentos"}</span>
+            <span className="tabular-nums">{fmt(totalAsignado)}</span>
           </div>
           <div className="flex justify-between gap-8">
             <span className="text-muted-foreground">Total medios de {meta.accion === "cobro" ? "cobro" : "pago"}</span>
@@ -445,6 +508,12 @@ export function PagoForm({
               <span className="tabular-nums">{fmt(anticipo)}</span>
             </div>
           )}
+          {directo && faltante < -0.005 && (
+            <div className="flex justify-between gap-8 text-destructive">
+              <span>Faltan cuentas por</span>
+              <span className="tabular-nums">{fmt(-faltante)}</span>
+            </div>
+          )}
           {faltante > 0.005 && (
             <div className="flex justify-between gap-8 text-destructive">
               <span>Faltan medios por</span>
@@ -454,7 +523,7 @@ export function PagoForm({
         </div>
         <div className="flex gap-2">
           <VolverBoton fallbackHref={`/panel/${empresaId}/tesoreria/${meta.slug}`} />
-          <Button onClick={registrar} disabled={isPending || totalMedios <= 0 || faltante > 0.005 || monedasMezcladas || (!!moneda && tc <= 0)}>
+          <Button onClick={registrar} disabled={isPending || totalMedios <= 0 || descuadrado || monedasMezcladas || (!!moneda && tc <= 0)}>
             {isPending ? "Registrando…" : `Registrar y contabilizar`}
           </Button>
         </div>

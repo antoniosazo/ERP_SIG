@@ -4,6 +4,7 @@ import { idColumn, montoColumn, timestampsColumns, tipoCambioColumn } from "./co
 import { chequeEstadoEnum, chequeTipoEnum, metodoPagoTipoEnum, pagoEstadoEnum, pagoTipoEnum } from "./enums";
 import { asientosContables } from "./asientos-contables";
 import { cuentasBancarias } from "./cuentas-bancarias";
+import { centrosCosto } from "./centros-costo";
 import { bancos } from "./bancos";
 import { documentosCompra } from "./documentos-compra";
 import { documentosVenta } from "./documentos-venta";
@@ -29,9 +30,8 @@ export const pagos = pgTable(
       .references(() => empresas.id, { onDelete: "restrict" }),
     tipo: pagoTipoEnum("tipo").notNull(),
     numeroInterno: text("numero_interno").notNull(),
-    terceroId: uuid("tercero_id")
-      .notNull()
-      .references(() => terceros.id, { onDelete: "restrict" }),
+    /** Nulo en los pagos directos a cuentas contables (ver `pagos_cuentas`). */
+    terceroId: uuid("tercero_id").references(() => terceros.id, { onDelete: "restrict" }),
     fechaPago: date("fecha_pago").notNull(),
     fechaContabilizacion: date("fecha_contabilizacion").notNull(),
     monedaId: uuid("moneda_id")
@@ -73,6 +73,27 @@ export const pagosMedios = pgTable("pagos_medios", {
   chequeBancoId: uuid("cheque_banco_id").references(() => bancos.id, { onDelete: "set null" }),
   fechaCobro: date("fecha_cobro"),
 });
+
+/** Contrapartida de un pago directo a cuentas contables (comisiones, impuestos, intereses…). */
+export const pagosCuentas = pgTable(
+  "pagos_cuentas",
+  {
+    id: idColumn(),
+    pagoId: uuid("pago_id")
+      .notNull()
+      .references(() => pagos.id, { onDelete: "cascade" }),
+    numeroLinea: integer("numero_linea").notNull(),
+    cuentaId: uuid("cuenta_id")
+      .notNull()
+      .references(() => planCuentas.id, { onDelete: "restrict" }),
+    centroCostoId: uuid("centro_costo_id").references(() => centrosCosto.id, { onDelete: "restrict" }),
+    /** Solo en cuentas que exigen análisis por socio. */
+    terceroId: uuid("tercero_id").references(() => terceros.id, { onDelete: "restrict" }),
+    glosa: text("glosa"),
+    monto: montoColumn("monto").notNull(),
+  },
+  (t) => [check("pagos_cuentas_monto_positivo", sql`${t.monto} > 0`)],
+);
 
 /**
  * Registro de cheques (no es un maestro que se digita: nace de la línea de cheque de un

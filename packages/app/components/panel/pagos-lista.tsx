@@ -13,8 +13,11 @@ export type PagoFila = {
   id: string;
   numeroInterno: string;
   fechaPago: string;
-  tercero: string;
-  terceroId: string;
+  /** Nulos en los pagos directos a cuentas. */
+  tercero: string | null;
+  terceroId: string | null;
+  cuentas: string;
+  anticipo: number;
   medios: string;
   montoTotal: number;
   montoAplicado: number;
@@ -52,7 +55,7 @@ export function PagosLista({
               <TableRow>
                 <TableHead className="w-28">N°</TableHead>
                 <TableHead className="w-28">Fecha</TableHead>
-                <TableHead>{meta.tercero}</TableHead>
+                <TableHead>{meta.tercero} o cuenta</TableHead>
                 <TableHead>Medios</TableHead>
                 <TableHead className="text-right">Total</TableHead>
                 <TableHead className="text-right">Aplicado</TableHead>
@@ -78,13 +81,13 @@ export function PagosLista({
                   <TableCell className="tabular-nums text-muted-foreground">{p.fechaPago}</TableCell>
                   <TableCell>
                     <TerceroEnlace empresaId={empresaId} terceroId={p.terceroId}>
-                      {p.tercero}
+                      {p.tercero ?? p.cuentas}
                     </TerceroEnlace>
                   </TableCell>
                   <TableCell className="text-muted-foreground">{p.medios || "—"}</TableCell>
                   <TableCell className="text-right tabular-nums">{p.monedaExtranjera && `${p.monedaExtranjera} `}{fmt(p.montoTotal)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmt(p.montoAplicado)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmt(Math.max(p.montoTotal - p.montoAplicado, 0))}</TableCell>
+                  <TableCell className="text-right tabular-nums">{p.terceroId ? fmt(p.montoAplicado) : "—"}</TableCell>
+                  <TableCell className="text-right tabular-nums">{p.terceroId ? fmt(p.anticipo) : "—"}</TableCell>
                   <TableCell>
                     <Badge variant={p.estado === "contabilizado" ? "default" : "secondary"}>
                       {p.estado === "contabilizado" ? "Contabilizado" : "Anulado"}

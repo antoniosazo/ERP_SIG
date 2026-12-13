@@ -92,6 +92,13 @@
       "when": 1797119107038,
       "tag": "0012_almacen_lineas_antiguas",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797121309015,
+      "tag": "0013_cooing_calypso",
+      "breakpoints": true
     }
   ]
 }

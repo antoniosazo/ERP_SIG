@@ -203,7 +203,12 @@ export type AsientoDetalle = NonNullable<Awaited<ReturnType<typeof obtenerAsient
 
 // ── Maestros y resolución de líneas ─────────────────────────────────────────
 
-async function cargarMaestros(tx: Tx, empresaId: string, input: AsientoManualData) {
+type LineasConMaestros = {
+  lineas: readonly { cuentaId?: string | null; terceroId?: string | null; centroCostoId?: string | null }[];
+};
+
+/** Maestros que usan las líneas de un asiento (o de un pago directo a cuentas). */
+export async function cargarMaestros(tx: Tx, empresaId: string, input: LineasConMaestros) {
   const terceroIds = [...new Set(input.lineas.map((l) => l.terceroId).filter((x): x is string => !!x))];
   const ccIds = [...new Set(input.lineas.map((l) => l.centroCostoId).filter((x): x is string => !!x))];
 
