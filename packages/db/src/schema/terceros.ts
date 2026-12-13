@@ -67,8 +67,8 @@ export const terceros = pgTable(
     ...timestampsColumns,
   },
   (t) => [
-    // Los proveedores extranjeros comparten el RUT genérico 55.555.555-5.
-    uniqueIndex("terceros_empresa_rut_unique").on(t.empresaId, t.rut).where(sql`not ${t.esExtranjero}`),
+    // Solo el RUT genérico de los extranjeros (55.555.555-5) se puede repetir.
+    uniqueIndex("terceros_empresa_rut_unico").on(t.empresaId, t.rut).where(sql`${t.rut} <> '55555555-5'`),
     uniqueIndex("terceros_empresa_codigo_unique")
       .on(t.empresaId, t.codigo)
       .where(sql`${t.codigo} is not null`),

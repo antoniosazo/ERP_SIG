@@ -1,5 +1,5 @@
-import { timingSafeEqual } from "node:crypto";
 import { conFirma, listarEmpresasConXmlSii, listarFirmasContables } from "@erp/db";
+import { rechazarCron } from "@/lib/cron";
 import { descargarXmlABandeja } from "@/lib/sii/descarga-xml";
 
 export const dynamic = "force-dynamic";
@@ -8,25 +8,14 @@ export const maxDuration = 300;
 /** Ventana de la corrida horaria: cubre DTE que el SII publica con días de atraso. */
 const DIAS_VENTANA = 10;
 
-/** Compara el secreto en tiempo constante — evita que la latencia delate el valor byte a byte. */
-function autorizado(header: string | null, secreto: string): boolean {
-  const esperado = Buffer.from(`Bearer ${secreto}`);
-  const recibido = Buffer.from(header ?? "");
-  if (recibido.length !== esperado.length) return false;
-  return timingSafeEqual(recibido, esperado);
-}
-
 /**
  * Tarea horaria: baja los XML de compras y ventas de cada empresa con SII Gratuito y los
  * deja en la bandeja de validación. No hay sesión de usuario: se protege con `CRON_SECRET`
  * (header `Authorization: Bearer <secreto>`), que el programador externo debe enviar.
  */
 export async function GET(request: Request) {
-  const secreto = process.env.CRON_SECRET;
-  if (!secreto) return Response.json({ error: "CRON_SECRET no está configurado." }, { status: 500 });
-  if (!autorizado(request.headers.get("authorization"), secreto)) {
-    return Response.json({ error: "No autorizado." }, { status: 401 });
-  }
+  const rechazo = rechazarCron(request);
+  if (rechazo) return rechazo;
 
   const resultados: { firmaId: string; empresaId: string; rut: string; ok: boolean; detalle: string }[] = [];
   const firmas = (await listarFirmasContables()).filter((f) => f.estado === "Activa" && f.estadoBase === "lista");

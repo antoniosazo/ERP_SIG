@@ -1,5 +1,5 @@
 import { date, index, numeric, pgTable, text, uuid } from "drizzle-orm/pg-core";
-import { idColumn, montoColumn, timestampsColumns } from "./columns.helpers";
+import { costoPromedioColumn, idColumn, montoColumn, timestampsColumns } from "./columns.helpers";
 import { stockMovimientoTipoEnum } from "./enums";
 import { almacenes } from "./almacenes";
 import { asientosContables } from "./asientos-contables";
@@ -29,7 +29,7 @@ export const stockMovimientos = pgTable(
     costoUnitario: montoColumn("costo_unitario").notNull(),
     costoTotal: montoColumn("costo_total").notNull(),
     saldoCantidad: numeric("saldo_cantidad", { precision: 19, scale: 6 }).notNull(),
-    saldoCostoPromedio: montoColumn("saldo_costo_promedio").notNull(),
+    saldoCostoPromedio: costoPromedioColumn("saldo_costo_promedio").notNull(),
     origenTabla: text("origen_tabla"),
     origenId: uuid("origen_id"),
     asientoId: uuid("asiento_id").references(() => asientosContables.id, { onDelete: "set null" }),

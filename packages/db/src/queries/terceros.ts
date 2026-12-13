@@ -1,6 +1,6 @@
 import type { CrearTerceroInput, EditarTerceroInput } from "@erp/shared";
 import { and, asc, eq } from "drizzle-orm";
-import { formatearRut, normalizarRut } from "@erp/shared";
+import { formatearRut, normalizarRut, RUT_GENERICO_EXTRANJERO } from "@erp/shared";
 import { db } from "../client";
 import {
   terceros,
@@ -52,7 +52,7 @@ export async function obtenerTerceroConDetalle(terceroId: string, empresaId: str
 
 /** El RUT genérico de extranjeros siempre marca al socio como extranjero. */
 function esExtranjero(input: { rut: string; esExtranjero?: boolean }) {
-  return !!input.esExtranjero || normalizarRut(input.rut) === normalizarRut("55555555-5");
+  return !!input.esExtranjero || normalizarRut(input.rut) === RUT_GENERICO_EXTRANJERO;
 }
 
 function valoresEditables(input: EditarTerceroInput) {

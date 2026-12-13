@@ -49,6 +49,29 @@ async function decimalesDe(exec: Exec, empresaId: string) {
 
 const redondearA = (n: number, decimales: number) => Math.round((n + Number.EPSILON) * 10 ** decimales) / 10 ** decimales;
 
+/**
+ * Redondea un reparto en unidades mínimas de la moneda: cada parte se trunca y las unidades que
+ * faltan van a las de mayor resto. Así ninguna parte queda con el signo contrario al total.
+ */
+function redondearCuotas(cuotas: number[], total: number, decimales: number): number[] {
+  const factor = 10 ** decimales;
+  const signo = total < 0 ? -1 : 1;
+  const unidades = cuotas.map((c) => signo * c * factor);
+  const partes = unidades.map((u) => Math.floor(u + 1e-7));
+  const orden = unidades
+    .map((u, i) => ({ i, resto: u - partes[i]! }))
+    .sort((a, b) => (Math.abs(a.resto - b.resto) > 1e-7 ? b.resto - a.resto : a.i - b.i));
+  const faltan = Math.round(signo * total * factor) - partes.reduce((a, b) => a + b, 0);
+  for (const { i } of orden.slice(0, Math.max(0, faltan))) partes[i]! += 1;
+  return partes.map((p) => (p === 0 ? 0 : (signo * p) / factor));
+}
+
+/** Reparte un monto según los pesos, ya redondeado. */
+export function repartirPorMayorResto(monto: number, pesos: number[], decimales: number): number[] {
+  const suma = pesos.reduce((a, b) => a + b, 0);
+  return redondearCuotas(pesos.map((p) => (suma > 0 ? (monto * p) / suma : 0)), monto, decimales);
+}
+
 /** Costo de cada documento de la carpeta que todavía no se ha repartido. */
 export async function costosPorDistribuir(exec: Exec, empresaId: string, carpetaId: string) {
   const cuentaCostos = await resolverCuentaGeneral(exec, empresaId, "compra", "costos_importacion");
@@ -189,13 +212,8 @@ async function calcular(exec: Exec, empresaId: string, input: PrecioEntregaInput
   const asignados = recepciones.map(() => 0);
   const repartir = (monto: number, pesos: number[]) => {
     const suma = pesos.reduce((a, b) => a + b, 0);
-    const ultima = pesos.reduce((u, p, i) => (p ? i : u), 0);
-    let acumulado = 0;
     pesos.forEach((peso, i) => {
-      if (!peso) return;
-      const parte = i === ultima ? redondearA(monto - acumulado, decimales) : redondearA((monto * peso) / suma, decimales);
-      acumulado = redondearA(acumulado + parte, decimales);
-      asignados[i] = redondearA(asignados[i]! + parte, decimales);
+      asignados[i]! += (monto * peso) / suma;
     });
   };
   // La rebaja de un costo ya repartido vuelve a las mismas recepciones, en la misma proporción.
@@ -217,14 +235,13 @@ async function calcular(exec: Exec, empresaId: string, input: PrecioEntregaInput
       originales
         .filter((o) => o.entradaId === r.entradaId && o.productoId === r.productoId)
         .reduce((a, o) => a + (o.criterio === "valor" ? Number(o.valor) : o.criterio === "cantidad" ? Number(o.cantidad) : Number(o.cantidad) * Number(o.criterio === "peso" ? o.peso : o.volumen)), 0));
-    if (pesos.some((p) => p)) repartir(redondearA(f.pendiente, decimales), pesos);
+    if (pesos.some((p) => p)) repartir(f.pendiente, pesos);
     else general += f.pendiente;
   }
-  if (redondearA(general, decimales)) repartir(redondearA(general, decimales), bases);
-  const sobra = redondearA(total - asignados.reduce((a, b) => a + b, 0), decimales);
-  if (sobra) asignados[asignados.reduce((u, p, i) => (p ? i : u), 0)]! += sobra;
+  if (general) repartir(general, bases);
+  const redondeados = redondearCuotas(asignados, total, decimales);
   const lineas = recepciones.map((r, i) => {
-    const asignado = redondearA(asignados[i]!, decimales);
+    const asignado = redondeados[i]!;
     // Con costo promedio no hay lotes: lo recibido que ya no está en stock se considera vendido.
     const recibido = recepciones.filter((x) => x.productoId === r.productoId).reduce((a, x) => a + x.cant, 0);
     const saldo = Number(stock.find((s) => s.productoId === r.productoId)?.cantidad ?? 0);

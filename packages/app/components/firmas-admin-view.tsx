@@ -66,10 +66,10 @@ function Indicador({
       <Card className={`h-full gap-3 border-2 transition-colors ${activo ? "border-primary bg-primary/10" : "border-border hover:bg-muted/50"}`} size="sm">
         <CardHeader className="flex flex-row items-center justify-between gap-2">
           <CardTitle className="text-sm font-medium text-muted-foreground">{titulo}</CardTitle>
-          <span className={alerta ? "text-warning" : "text-primary"} aria-hidden="true">{icono}</span>
+          <span className={alerta ? "text-warning-text" : "text-primary"} aria-hidden="true">{icono}</span>
         </CardHeader>
         <CardContent>
-          <p className={`text-3xl font-semibold tabular-nums tracking-tight ${alerta ? "text-warning" : ""}`}>{valor}</p>
+          <p className={`text-3xl font-semibold tabular-nums tracking-tight ${alerta ? "text-warning-text" : ""}`}>{valor}</p>
         </CardContent>
       </Card>
     </button>

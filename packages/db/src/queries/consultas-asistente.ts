@@ -48,8 +48,14 @@ export async function devolverConsultaAsistente(id: string): Promise<void> {
 
 export const DIAS_CONSULTAS_GUARDADAS = 90;
 
-const borrarAntiguas = (ahora: Date) =>
-  dbPlataforma.delete(consultasAsistente).where(lt(consultasAsistente.creadaEn, new Date(ahora.getTime() - DIAS_CONSULTAS_GUARDADAS * 86_400_000)));
+/** Borra las consultas que ya cumplieron el plazo. Devuelve cuántas eran. */
+export async function borrarConsultasAntiguas(ahora = new Date()): Promise<number> {
+  const filas = await dbPlataforma
+    .delete(consultasAsistente)
+    .where(lt(consultasAsistente.creadaEn, new Date(ahora.getTime() - DIAS_CONSULTAS_GUARDADAS * 86_400_000)))
+    .returning({ id: consultasAsistente.id });
+  return filas.length;
+}
 
 /** Completa la consulta ya reservada con lo que se preguntó y se respondió. */
 export async function guardarRespuestaAsistente(
@@ -58,7 +64,7 @@ export async function guardarRespuestaAsistente(
   ahora = new Date(),
 ): Promise<void> {
   await dbPlataforma.update(consultasAsistente).set(datos).where(eq(consultasAsistente.id, id));
-  await borrarAntiguas(ahora);
+  await borrarConsultasAntiguas(ahora);
 }
 
 /** Cada persona solo puede valorar sus propias consultas. */
@@ -78,7 +84,7 @@ const FRASES_DE_FALTA = ["no está disponible", "no existe", "no tengo esa infor
 
 /** Para el superadministrador: lo que se le ha preguntado a Teo, lo más nuevo primero. */
 export async function listarConsultasAsistente(filtro: FiltroConsultas = "todas", limite = 100) {
-  await borrarAntiguas(new Date());
+  await borrarConsultasAntiguas();
   const condicion =
     filtro === "no-sirvieron"
       ? eq(consultasAsistente.voto, -1)

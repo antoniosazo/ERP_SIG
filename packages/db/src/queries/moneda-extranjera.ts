@@ -8,7 +8,7 @@
  *
  * Los documentos en moneda funcional no pasan por aquí.
  */
-import { and, desc, eq, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import { asientosLineas, documentosCompra, documentosVenta, empresas, monedas, pagos, pagosDocumentos, planCuentas, tiposCambio } from "../schema";
@@ -50,8 +50,23 @@ export async function contextoMoneda(exec: Exec, empresaId: string, monedaId: st
   };
 }
 
-/** Último tipo de cambio registrado hasta la fecha (null si no hay ninguno). */
+/** Diferencia que se tolera al comparar saldos: media unidad mínima de la moneda, a lo más 0,005. */
+export async function holguraDe(exec: Exec, monedaId: string): Promise<number> {
+  const [fila] = await exec.select({ decimales: monedas.decimales }).from(monedas).where(eq(monedas.id, monedaId));
+  return Math.min(0.005, 0.5 / 10 ** Math.min(fila?.decimales ?? 0, 4));
+}
+
+/**
+ * Último tipo de cambio registrado hasta la fecha (null si no hay ninguno). Los tipos de cambio se
+ * guardan en pesos: si la empresa lleva otra moneda funcional no sirven y hay que ingresarlo a mano.
+ */
 export async function tipoCambioDelDia(exec: Exec, monedaId: string, fecha: string): Promise<number | null> {
+  const [funcional] = await exec
+    .select({ codigo: monedas.codigo })
+    .from(empresas)
+    .innerJoin(monedas, eq(monedas.id, empresas.monedaFuncionalId))
+    .where(sql`${empresas.id} = (select empresa_id from monedas where id = ${monedaId})`);
+  if (funcional?.codigo !== "CLP") return null;
   const [fila] = await exec
     .select({ valor: tiposCambio.valorEnClp })
     .from(tiposCambio)

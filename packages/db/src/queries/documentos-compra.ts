@@ -44,15 +44,7 @@ import { exigirSinConciliar } from "./conciliacion";
 import { crearActivoDesdeCompra } from "./activos-fijos";
 import { aplicacionesVigentes, saldosAnticipos, agravaDescubierto, descubiertoDeAnticipos } from "./anticipos-compra";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
-import {
-  contextoMoneda,
-  convertirAFuncional,
-  redondearA,
-  tipoCambioDelDia,
-  valorLibroCompra,
-  type ContextoMoneda,
-  type FilaConMoneda,
-} from "./moneda-extranjera";
+import { contextoMoneda, convertirAFuncional, redondearA, tipoCambioDelDia, valorLibroCompra, type ContextoMoneda, type FilaConMoneda, holguraDe } from "./moneda-extranjera";
 import { exigirCarpetaAbierta, exigirSinPrecioEntrega } from "./importaciones";
 import { saldosDocumentos, tienePagosAplicados } from "./pagos-saldos";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
@@ -766,7 +758,7 @@ async function guardarDocumentoCompraTx(
     if (calc.total <= 0) throw new Error("El total del documento debe ser mayor a 0.");
     if (antes.docTipo === "nota_credito" && input.documentoBaseId) {
       const saldo = await saldoNotaCreditoDeFacturaCompra(tx, empresaId, input.documentoBaseId, id);
-      if (saldo != null && calc.total > saldo + 0.01) {
+      if (saldo != null && calc.total > saldo + (await holguraDe(tx, input.monedaId))) {
         throw new Error(`La nota de crédito ($${pesos(calc.total)}) supera el saldo disponible de la factura ($${pesos(saldo)}).`);
       }
     }
@@ -2035,6 +2027,10 @@ export async function crearDin(empresaId: string, entrada: CrearDinInput, ctx: A
     await bloquearOperaciones(tx, empresaId);
     const [empresa] = await tx.select({ monedaId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
     if (!empresa) throw new Error("La empresa no existe.");
+    const [funcional] = await tx.select({ codigo: monedas.codigo }).from(monedas).where(eq(monedas.id, empresa.monedaId!));
+    if (funcional?.codigo !== "CLP") {
+      throw new Error("La declaración de ingreso viene en pesos: por ahora solo se registra en empresas con moneda funcional CLP.");
+    }
     const [proveedor] = await tx
       .select()
       .from(terceros)
@@ -2622,7 +2618,7 @@ async function contabilizarDocumentoCompraTx(
       }
       if (prev.docTipo === "nota_credito") {
         const saldo = await saldoNotaCreditoDeFacturaCompra(tx, empresaId, prev.documentoBaseId, id);
-        if (saldo != null && Number(prev.montoTotal) > saldo + 0.01) {
+        if (saldo != null && Number(prev.montoTotal) > saldo + (await holguraDe(tx, prev.monedaId))) {
           throw new Error(`La nota de crédito ($${pesos(Number(prev.montoTotal))}) supera el saldo disponible de la factura ($${pesos(saldo)}).`);
         }
       }

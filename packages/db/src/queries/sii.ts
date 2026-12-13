@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { normalizarRut } from "@erp/shared";
+import { normalizarRut, RUT_GENERICO_EXTRANJERO } from "@erp/shared";
 import { db } from "../client";
 import {
   categoriasContables,
@@ -7,7 +7,9 @@ import {
   documentosCompraLineas,
   documentosVenta,
   documentosVentaLineas,
+  empresas,
   impuestos,
+  monedas,
   siiCredenciales,
   siiDtesPendientes,
   planCuentas,
@@ -139,8 +141,15 @@ async function prepararEntornoSii(empresaId: string) {
   const tiposDoc = await db.select().from(tiposDocumento);
   const tipoDocPorSii = new Map(tiposDoc.map((t) => [t.codigoSii, t.id]));
   const imps = await db.select().from(impuestos).where(eq(impuestos.empresaId, empresaId));
+  const [funcional] = await db
+    .select({ id: monedas.id, codigo: monedas.codigo })
+    .from(empresas)
+    .innerJoin(monedas, eq(monedas.id, empresas.monedaFuncionalId))
+    .where(eq(empresas.id, empresaId));
   return {
     tipoDocPorSii,
+    /** Los DTE vienen en pesos: null si la empresa lleva otra moneda funcional. */
+    pesosId: funcional?.codigo === "CLP" ? funcional.id : null,
     ivaCompra: imps.find((i) => i.tipo === "IVA Crédito" && i.activo),
     ivaVenta: imps.find((i) => i.tipo === "IVA Débito" && i.activo),
     gastoGeneral: await resolverCuentaGeneral(db, empresaId, "compra", "gasto"),
@@ -232,6 +241,15 @@ async function crearBorradorSii(
   const clase = CLASE_POR_DTE[d.tipoDte];
   if (!tipoDocumentoId || !clase) {
     throw new Error(`Tipo de DTE ${d.tipoDte} no está en el catálogo de documentos.`);
+  }
+
+  if (rutNorm === RUT_GENERICO_EXTRANJERO) {
+    throw new Error("El RUT 55.555.555-5 es el genérico de extranjeros y no identifica a nadie: registra este documento a mano.");
+  }
+
+  const pesosId = env.pesosId;
+  if (!pesosId) {
+    throw new Error("Los documentos del SII vienen en pesos: por ahora solo se importan en empresas con moneda funcional CLP.");
   }
 
   // Contraparte: buscar por RUT, o crear.
@@ -336,7 +354,8 @@ async function crearBorradorSii(
       fechaEmision: d.fechaEmision,
       fechaVencimiento: fechaVenc,
       fechaContabilizacion: d.fechaRecepcionSii || d.fechaEmision,
-      monedaId: doc.monedaId,
+      // Siempre en pesos, aunque el tercero prefiera otra moneda.
+      monedaId: pesosId,
       tipoCambio: 1,
       descuentoGlobalPct: 0,
       condicionPagoDias: contraparte.condicionPagoDias ?? undefined,
@@ -417,7 +436,8 @@ async function crearBorradorSii(
       fechaEmision: d.fechaEmision,
       fechaVencimiento: fechaVenc,
       fechaContabilizacion: d.fechaEmision,
-      monedaId: doc.monedaId,
+      // Siempre en pesos, aunque el tercero prefiera otra moneda.
+      monedaId: pesosId,
       tipoCambio: 1,
       descuentoGlobalPct: 0,
       documentoReferenciaId,
@@ -549,6 +569,7 @@ async function asegurarContraparte(
   razonSocial: string,
   ctx?: AuditoriaCtx,
 ): Promise<boolean> {
+  if (rut === RUT_GENERICO_EXTRANJERO) return false;
   const [existe] = await db
     .select({ id: terceros.id })
     .from(terceros)
@@ -649,7 +670,7 @@ export async function guardarDtesEnBandeja(
     // ¿Ya existe como documento? (mismo criterio de idempotencia que `crearBorradorSii`)
     let documentoId: string | null = null;
     const tipoDocumentoId = env.tipoDocPorSii.get(String(d.tipoDte));
-    if (tipoDocumentoId) {
+    if (tipoDocumentoId && rut !== RUT_GENERICO_EXTRANJERO) {
       const [tercero] = await db
         .select({ id: terceros.id })
         .from(terceros)
@@ -903,7 +924,7 @@ export async function repararBorradoresDeBandeja(
               .orderBy(asc(documentosCompraLineas.numeroLinea))
               .limit(1)
           : [];
-        if (!doc || doc.estado !== "borrador" || !l0) {
+        if (!doc || doc.estado !== "borrador" || !l0 || !env.pesosId) {
           out.omitidos++;
           continue;
         }
@@ -920,8 +941,8 @@ export async function repararBorradoresDeBandeja(
             fechaEmision: doc.fechaEmision,
             fechaVencimiento: doc.fechaVencimiento ?? doc.fechaEmision,
             fechaContabilizacion: doc.fechaContabilizacion ?? doc.fechaEmision,
-            monedaId: doc.monedaId,
-            tipoCambio: Number(doc.tipoCambio),
+            monedaId: env.pesosId,
+            tipoCambio: 1,
             descuentoGlobalPct: Number(doc.descuentoGlobalPct),
             condicionPagoDias: doc.condicionPagoDias ?? undefined,
             glosa: doc.glosa,
@@ -952,7 +973,7 @@ export async function repararBorradoresDeBandeja(
               .orderBy(asc(documentosVentaLineas.numeroLinea))
               .limit(1)
           : [];
-        if (!doc || doc.estado !== "borrador" || !l0) {
+        if (!doc || doc.estado !== "borrador" || !l0 || !env.pesosId) {
           out.omitidos++;
           continue;
         }
@@ -968,8 +989,8 @@ export async function repararBorradoresDeBandeja(
             fechaEmision: doc.fechaEmision,
             fechaVencimiento: doc.fechaVencimiento ?? doc.fechaEmision,
             fechaContabilizacion: doc.fechaContabilizacion ?? doc.fechaEmision,
-            monedaId: doc.monedaId,
-            tipoCambio: Number(doc.tipoCambio),
+            monedaId: env.pesosId,
+            tipoCambio: 1,
             descuentoGlobalPct: Number(doc.descuentoGlobalPct),
             glosa: doc.glosa,
             lineas: lineas.map((l) => ({

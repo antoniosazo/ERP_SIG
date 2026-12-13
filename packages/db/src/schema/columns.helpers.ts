@@ -14,5 +14,11 @@ export const timestampsColumns = {
  */
 export const montoColumn = (name: string) => numeric(name, { precision: 18, scale: 4 });
 
+/**
+ * Costo promedio de inventario. Con 4 decimales, un ajuste pequeño sobre muchas unidades se perdía
+ * al recalcular el promedio.
+ */
+export const costoPromedioColumn = (name: string) => numeric(name, { precision: 24, scale: 10 });
+
 /** Valores de tipo de cambio / UF: más decimales que un monto normal. */
 export const tipoCambioColumn = (name: string) => numeric(name, { precision: 18, scale: 6 });

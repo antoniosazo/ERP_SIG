@@ -40,7 +40,7 @@ export type SubResultado = { ok: true } | { ok: false; error: string };
 function mensajeError(error: unknown): string {
   if (!(error instanceof Error)) return "Error desconocido";
   const texto = `${error.message} ${error.cause instanceof Error ? error.cause.message : ""}`;
-  if (texto.includes("terceros_empresa_rut_unique")) {
+  if (texto.includes("terceros_empresa_rut_unico")) {
     return "Ya existe un tercero con ese RUT en esta empresa.";
   }
   return error.message;

@@ -229,7 +229,7 @@ export function DocumentoVentaForm({
   const refId = watch("documentoReferenciaId") as string | undefined;
   const saldoRef =
     clase === "Nota de Crédito" && refId ? (saldosReferencia?.[refId] ?? null) : null;
-  const excedeSaldo = saldoRef != null && totales.total > saldoRef + 0.01;
+  const excedeSaldo = saldoRef != null && totales.total > saldoRef + 0.00005;
 
   function recomputarVencimiento(dias?: number) {
     if (readOnly) return;

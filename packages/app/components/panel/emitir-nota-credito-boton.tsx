@@ -42,7 +42,7 @@ export function EmitirNotaCreditoBoton({
   const [tipoDocumentoId, setTipoDocumentoId] = useState(tiposNC[0]?.id ?? "");
   const [monto, setMonto] = useState(saldo);
 
-  if (saldo <= 0.01) {
+  if (saldo <= 0.00005) {
     return (
       <Button type="button" variant="secondary" disabled>
         Sin saldo para nota de crédito
@@ -55,7 +55,7 @@ export function EmitirNotaCreditoBoton({
       toast.error("Elige el tipo de documento.");
       return;
     }
-    if (!(monto > 0) || monto > saldo + 0.01) {
+    if (!(monto > 0) || monto > saldo + 0.00005) {
       toast.error("El monto debe ser mayor que cero y no superar el saldo disponible.");
       return;
     }
@@ -90,7 +90,7 @@ export function EmitirNotaCreditoBoton({
             <div className="space-y-2">
               <Label>Monto de la nota de crédito</Label>
               <MontoInput valor={monto} onValorChange={setMonto} />
-              {monto > saldo + 0.01 && <p className="text-sm text-destructive">El monto supera el saldo disponible.</p>}
+              {monto > saldo + 0.00005 && <p className="text-sm text-destructive">El monto supera el saldo disponible.</p>}
             </div>
             <div className="space-y-2">
               <Label>Tipo de documento (SII)</Label>
@@ -112,7 +112,7 @@ export function EmitirNotaCreditoBoton({
             <Button variant="outline" onClick={() => setAbierto(false)}>
               Cancelar
             </Button>
-            <Button onClick={emitir} disabled={isPending || !tipoDocumentoId || !(monto > 0) || monto > saldo + 0.01}>
+            <Button onClick={emitir} disabled={isPending || !tipoDocumentoId || !(monto > 0) || monto > saldo + 0.00005}>
               {isPending ? "Emitiendo..." : "Emitir y abrir"}
             </Button>
           </DialogFooter>

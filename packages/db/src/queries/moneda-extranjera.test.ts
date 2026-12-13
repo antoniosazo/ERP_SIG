@@ -4,7 +4,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { crearProductoGrupoSchema, crearProductoSchema, guardarDocumentoCompraSchema, guardarDocumentoVentaSchema } from "@erp/shared";
 import { config } from "dotenv";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import pg from "pg";
 
 config({ path: path.resolve(import.meta.dirname, "../../../../.env"), quiet: true });
@@ -1003,6 +1003,122 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       }, ctx);
       assert.equal(await saldo(porCobrar), 0);
       assert.equal(await saldo(porCobrar2), 0);
+    });
+  });
+
+  test("el reparto en pesos nunca deja una parte con el signo contrario", () => {
+    assert.deepEqual(m.repartirPorMayorResto(2, [1, 1, 1, 1], 0), [1, 1, 0, 0]);
+    assert.deepEqual(m.repartirPorMayorResto(-2, [1, 1, 1, 1], 0), [-1, -1, 0, 0]);
+    assert.deepEqual(m.repartirPorMayorResto(100, [1, 0, 1, 1], 0), [34, 0, 33, 33]);
+    assert.deepEqual(m.repartirPorMayorResto(0.05, [1, 2], 2), [0.02, 0.03]);
+    assert.deepEqual(m.repartirPorMayorResto(-1000, [1, 1, 1, 1], 0), [-250, -250, -250, -250]);
+    // El reparto suma exactamente el total que se le pide, también con medios negativos.
+    assert.equal(m.repartirPorMayorResto(-2, [1, 1, 1], 0).reduce((a, b) => a + b, 0), -2);
+  });
+
+  test("un ajuste pequeño sobre muchas unidades no se pierde en el costo promedio", async () => {
+    await m.conFirma(firma, async () => {
+      const grupo = await m.crearProductoGrupo(empresa, crearProductoGrupoSchema.parse({ codigo: "GRA", nombre: "A granel" }));
+      const tornillo = (await m.crearProducto(empresa, crearProductoSchema.parse({ nombre: "Tornillo", grupoId: grupo.id, esCompra: true, esInventario: true }))).id;
+      const [almacen] = await m.db.select().from(m.almacenes).where(and(eq(m.almacenes.empresaId, empresa), eq(m.almacenes.esPrincipal, true)));
+      await m.db.transaction(async (tx) => {
+        const mov = { almacenId: almacen!.id, fecha: "2026-11-01" };
+        await m.aplicarEntradaStock(tx, empresa, tornillo, { ...mov, cantidad: 1_000_000, costoUnitario: 100 });
+        await m.aplicarAjusteValorStock(tx, empresa, tornillo, { fecha: mov.fecha, monto: 40 });
+        assert.equal((await m.obtenerStock(tx, empresa, tornillo))!.costoPromedio, 100.00004);
+        const salida = await m.aplicarSalidaStock(tx, empresa, tornillo, { ...mov, cantidad: 1_000_000 });
+        assert.equal(salida.costoTotal, 100_000_040);
+      });
+    });
+  });
+
+  test("vender de a una unidad no deja el ajuste perdido en existencias", async () => {
+    await m.conFirma(firma, async () => {
+      const grupo = await m.crearProductoGrupo(empresa, crearProductoGrupoSchema.parse({ codigo: "UNI", nombre: "Por unidad" }));
+      const clavo = (await m.crearProducto(empresa, crearProductoSchema.parse({ nombre: "Clavo", grupoId: grupo.id, esCompra: true, esInventario: true }))).id;
+      const [almacen] = await m.db.select().from(m.almacenes).where(and(eq(m.almacenes.empresaId, empresa), eq(m.almacenes.esPrincipal, true)));
+      await m.db.transaction(async (tx) => {
+        const mov = { almacenId: almacen!.id, fecha: "2026-11-02" };
+        await m.aplicarEntradaStock(tx, empresa, clavo, { ...mov, cantidad: 3, costoUnitario: 100 });
+        await m.aplicarAjusteValorStock(tx, empresa, clavo, { fecha: mov.fecha, monto: 0.0001 });
+        let total = 0;
+        for (let i = 0; i < 3; i++) total += (await m.aplicarSalidaStock(tx, empresa, clavo, { ...mov, cantidad: 1 })).costoTotal;
+        assert.equal(Math.round(total * 10000), 3_000_001);
+      });
+    });
+  });
+
+  test("sin pesos como moneda funcional no hay tipo de cambio automático ni declaración de ingreso", async () => {
+    await m.conFirma(firma, async () => {
+      const { tipoCambioDelDia } = await import("./moneda-extranjera");
+      await m.db.insert(m.tiposCambio).values([
+        { monedaId: usd, fecha: "2026-01-02", valorEnClp: "950", origen: "Manual" },
+        { monedaId: clp, fecha: "2026-01-02", valorEnClp: "1", origen: "Manual" },
+      ]);
+      assert.equal(await tipoCambioDelDia(m.db, usd, "2026-01-02"), 950);
+      await m.db.update(m.empresas).set({ monedaFuncionalId: usd }).where(eq(m.empresas.id, empresa));
+      try {
+        assert.equal(await tipoCambioDelDia(m.db, clp, "2026-01-02"), null);
+        await assert.rejects(
+          m.crearDin(empresa, { terceroId: proveedor, folio: "1", fecha: "2026-03-10", cargos: 1000, iva: 190 } as never, ctx),
+          /moneda funcional CLP|pesos/,
+        );
+      } finally {
+        await m.db.update(m.empresas).set({ monedaFuncionalId: clp }).where(eq(m.empresas.id, empresa));
+        await m.db.delete(m.tiposCambio).where(inArray(m.tiposCambio.monedaId, [usd, clp]));
+      }
+    });
+  });
+
+  test("solo el RUT genérico de extranjeros se puede repetir, y el SII no lo asigna a nadie", async () => {
+    await m.conFirma(firma, async () => {
+      await m.crearTercero(empresa, { rut: "77123123-K", razonSocial: "Nacional", tipoTercero: "Proveedor" });
+      await assert.rejects(m.crearTercero(empresa, { rut: "77123123-K", razonSocial: "Copia", tipoTercero: "Proveedor", esExtranjero: true }));
+      const antes = (await m.db.select().from(m.terceros).where(eq(m.terceros.empresaId, empresa))).length;
+      const r = await m.importarDocumentosRcv(empresa, "compra", "2026-03", [
+        { rutContraparte: "55.555.555-5", nombreContraparte: "Quien sea", tipoDte: 33, folio: "9001", fechaEmision: "2026-03-10", montoExento: 0, montoNeto: 1000, montoIva: 190, montoTotal: 1190 },
+      ], ctx);
+      assert.equal(r.errores, 1);
+      assert.match(r.detalle[0]!.resultado, /genérico/);
+      assert.equal((await m.db.select().from(m.terceros).where(eq(m.terceros.empresaId, empresa))).length, antes);
+    });
+  });
+
+  test("lo que llega del SII queda en pesos aunque el proveedor prefiera dólares", async () => {
+    await m.conFirma(firma, async () => {
+      const id = (await m.crearTercero(empresa, { rut: "76555444-3", razonSocial: "Prefiere USD", tipoTercero: "Proveedor" })).id;
+      await m.db.update(m.terceros).set({ monedaId: usd }).where(eq(m.terceros.id, id));
+      await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "gasto", cuentaId: cta.gasto });
+      const dte = { rutContraparte: "76555444-3", tipoDte: 34, folio: "9200", fechaEmision: "2026-03-10", montoExento: 119000, montoNeto: 0, montoIva: 0, montoTotal: 119000 };
+      await m.importarDocumentosRcv(empresa, "compra", "2026-03", [dte], ctx);
+      const [doc] = await m.db.select().from(m.documentosCompra).where(and(eq(m.documentosCompra.empresaId, empresa), eq(m.documentosCompra.terceroId, id)));
+      assert.deepEqual([doc!.monedaId, Number(doc!.tipoCambio), Number(doc!.montoTotal)], [clp, 1, 119000]);
+    });
+  });
+
+  test("una nota de crédito en dólares no puede superar el saldo ni por un centavo", async () => {
+    await m.conFirma(firma, async () => {
+      const base = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.empresaId, empresa));
+      const { id: _id, createdAt: _c, updatedAt: _u, ...resto } = base.find((c) => c.codigoCuenta === "2.1.1")!;
+      const nueva = async (codigoCuenta: string, cambios: object) =>
+        (await m.db.insert(m.planCuentas).values({ ...resto, codigoCuenta, nombreCuenta: codigoCuenta, modoMoneda: "Cualquiera", ...cambios }).returning())[0]!.id;
+      const porCobrar = await nueva("N.1", { clase: "Activo", tipoCuenta: "Cliente" });
+      const ingreso = await nueva("N.2", { clase: "Ingresos", tipoCuenta: "Otra" });
+      const cliente = (await m.crearTercero(empresa, { rut: "78555555-4", razonSocial: "Cliente NC", tipoTercero: "Cliente" })).id;
+      await m.db.update(m.terceros).set({ cuentaContableAsociadaId: porCobrar }).where(eq(m.terceros.id, cliente));
+      const { docId } = await m.crearYGuardarDocumentoVenta(empresa, "Factura", guardarDocumentoVentaSchema.parse({
+        terceroId: cliente, tipoDocumentoId: tipoDoc["34"], folio: "9100", fechaEmision: "2026-05-02", fechaVencimiento: "2026-05-02", fechaContabilizacion: "2026-05-02",
+        monedaId: usd, tipoCambio: 950, lineas: [{ cuentaIngresoId: ingreso, glosa: "Servicio", cantidad: 1, precioUnitario: 100, esExento: true }],
+      }), ctx, true);
+      await assert.rejects(m.crearNotaCreditoDesdeFactura(empresa, docId, tipoDoc["61"]!, 100.01, ctx), /no superar/);
+
+      // En UF, con cuatro decimales, tampoco por milésimas.
+      const uf = (await m.db.select().from(m.monedas).where(and(eq(m.monedas.empresaId, empresa), eq(m.monedas.codigo, "UF"))))[0]!.id;
+      const enUf = await m.crearYGuardarDocumentoVenta(empresa, "Factura", guardarDocumentoVentaSchema.parse({
+        terceroId: cliente, tipoDocumentoId: tipoDoc["34"], folio: "9101", fechaEmision: "2026-05-02", fechaVencimiento: "2026-05-02", fechaContabilizacion: "2026-05-02",
+        monedaId: uf, tipoCambio: 38000, lineas: [{ cuentaIngresoId: ingreso, glosa: "Servicio", cantidad: 1, precioUnitario: 1, esExento: true }],
+      }), ctx, true);
+      await assert.rejects(m.crearNotaCreditoDesdeFactura(empresa, enUf.docId, tipoDoc["61"]!, 1.004, ctx), /no superar/);
     });
   });
 });

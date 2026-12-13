@@ -9,6 +9,32 @@ const redondear = (x: number, decimales = 4) => {
   return Math.round((x + Number.EPSILON) * f) / f;
 };
 
+/** El costo promedio se guarda con más decimales que un monto (ver `costoPromedioColumn`). */
+const redondearPromedio = (x: number) => redondear(x, 10);
+
+/**
+ * Costo de sacar `cantidad` de un saldo: lo que baja su valor. Así las salidas parciales suman
+ * exactamente el valor del inventario y la última se lleva lo que dejó el redondeo.
+ */
+export function costoDeSalida(saldo: number, promedio: number, cantidad: number): number {
+  return redondear(redondear(saldo * promedio) - redondear(redondear(saldo - cantidad, 6) * promedio));
+}
+
+/**
+ * Saldo y promedio después de que entra mercadería. El valor que había se toma redondeado, para que
+ * lo que sube el inventario sea exactamente el costo de la entrada.
+ */
+export function saldoTrasEntrada(saldo: number, promedio: number, cantidad: number, costoTotal: number) {
+  const nuevaCantidad = redondear(saldo + cantidad, 6);
+  return {
+    cantidad: nuevaCantidad,
+    promedio: nuevaCantidad > 0 ? redondearPromedio((redondear(saldo * promedio) + costoTotal) / nuevaCantidad) : 0,
+  };
+}
+
+/** Lo que vale una entrada a un costo unitario. */
+export const costoDeEntrada = (cantidad: number, costoUnitario: number) => redondear(cantidad * costoUnitario);
+
 type Exec = Pick<typeof db, "select"> | Tx;
 
 /** Los movimientos de un precio de entrega o traslado anulado se anulan entre sí: no cuentan. */
@@ -39,7 +65,7 @@ export async function aplicarAjusteValorStock(
   if (!saldo || cantidad <= 0.000001) throw new Error("No queda stock al que sumarle el costo.");
   const valor = cantidad * Number(saldo.costoPromedio) + ajuste.monto;
   if (valor < -0.01) throw new Error("El ajuste dejaría el inventario con valor negativo.");
-  const nuevoProm = redondear(Math.max(valor, 0) / cantidad);
+  const nuevoProm = redondearPromedio(Math.max(valor, 0) / cantidad);
   await tx
     .update(productoStock)
     .set({ costoPromedio: nuevoProm.toString(), updatedAt: new Date() })
@@ -115,9 +141,8 @@ export async function aplicarEntradaStock(
 
   const qtyPrev = saldo ? Number(saldo.cantidad) : 0;
   const promPrev = saldo ? Number(saldo.costoPromedio) : 0;
-  const costoTotal = redondear(entrada.cantidad * entrada.costoUnitario);
-  const nuevaQty = redondear(qtyPrev + entrada.cantidad, 6);
-  const nuevoProm = nuevaQty > 0 ? redondear((qtyPrev * promPrev + costoTotal) / nuevaQty) : 0;
+  const costoTotal = costoDeEntrada(entrada.cantidad, entrada.costoUnitario);
+  const { cantidad: nuevaQty, promedio: nuevoProm } = saldoTrasEntrada(qtyPrev, promPrev, entrada.cantidad, costoTotal);
 
   if (saldo) {
     await tx
@@ -214,7 +239,7 @@ export async function aplicarReversaEntrada(
   if (valor < -0.01) {
     throw new Error("No se puede anular la entrada porque produciría un valor de inventario negativo.");
   }
-  const nuevoProm = nuevaQty > 0 ? redondear(Math.max(valor, 0) / nuevaQty) : 0;
+  const nuevoProm = nuevaQty > 0 ? redondearPromedio(Math.max(valor, 0) / nuevaQty) : 0;
 
   if (saldo) {
     await tx
@@ -277,7 +302,7 @@ export async function aplicarSalidaStock(
   }
 
   const costoUnitario = prom;
-  const costoTotal = redondear(salida.cantidad * costoUnitario);
+  const costoTotal = costoDeSalida(qtyPrev, prom, salida.cantidad);
   const nuevaQty = redondear(qtyPrev - salida.cantidad, 6);
 
   if (saldo) {
@@ -341,9 +366,7 @@ export async function aplicarReversaSalida(
   const promPrev = saldo ? Number(saldo.costoPromedio) : 0;
   const cant = Number(mov.cantidad);
   const costoTotal = Number(mov.costoTotal);
-  const nuevaQty = redondear(qtyPrev + cant, 6);
-  const nuevoProm =
-    nuevaQty > 0 ? redondear((qtyPrev * promPrev + costoTotal) / nuevaQty) : 0;
+  const { cantidad: nuevaQty, promedio: nuevoProm } = saldoTrasEntrada(qtyPrev, promPrev, cant, costoTotal);
 
   if (saldo) {
     await tx

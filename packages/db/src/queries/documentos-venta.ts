@@ -33,6 +33,7 @@ import {
   usuarioEmpresa,
   productoStock,
 } from "../schema";
+import { holguraDe } from "./moneda-extranjera";
 import { bloquearOperaciones } from "./bloqueos";
 import { exigirSinConciliar } from "./conciliacion";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
@@ -46,6 +47,9 @@ import {
   aplicarReversaEntrada,
   aplicarReversaSalida,
   aplicarSalidaStock,
+  costoDeEntrada,
+  costoDeSalida,
+  saldoTrasEntrada,
   obtenerStock,
   stockEnAlmacen,
 } from "./stock";
@@ -654,7 +658,7 @@ async function guardarDocumentoVentaTx(
     const saldo = await saldoNotaCreditoDeFactura(tx, empresaId, input.documentoReferenciaId, {
       excluirDocId: id,
     });
-    if (saldo != null && calc.total > saldo + 0.01) {
+    if (saldo != null && calc.total > saldo + (await holguraDe(tx, input.monedaId))) {
       throw new Error(
         `La nota de crédito ($${pesos(calc.total)}) supera el saldo disponible de la factura ($${pesos(saldo)}).`,
       );
@@ -797,7 +801,7 @@ async function construirAsientoVenta(
     const saldo = await saldoNotaCreditoDeFactura(tx, empresaId, doc.documentoReferenciaId, {
       excluirDocId: docId,
     });
-    if (saldo != null && Number(doc.montoTotal) > saldo + 0.01) {
+    if (saldo != null && Number(doc.montoTotal) > saldo + (await holguraDe(tx, doc.monedaId))) {
       errores.push(
         `La nota de crédito ($${pesos(Number(doc.montoTotal))}) supera el saldo disponible de la factura ($${pesos(saldo)}).`,
       );
@@ -975,6 +979,8 @@ async function construirAsientoVenta(
       string,
       { cuentaCosto: string; cuentaExist: string; monto: number }
     >();
+    // Saldo que va quedando si el mismo producto está en varias líneas.
+    const saldoPorProducto = new Map<string, { cantidad: number; promedio: number }>();
     for (const l of lineas) {
       const p = l.productoId ? prodPorId.get(l.productoId) : undefined;
       if (!p || !p.esInventario || Number(l.cantidad) === 0) continue;
@@ -1007,7 +1013,17 @@ async function construirAsientoVenta(
           continue;
         }
       }
-      const costoLinea = redondear(Number(l.cantidad) * (stock?.costoPromedio ?? 0), 4);
+      // Los mismos cálculos que hará el kardex al registrar cada línea.
+      const antes = saldoPorProducto.get(l.productoId!) ?? { cantidad: stock?.cantidad ?? 0, promedio: stock?.costoPromedio ?? 0 };
+      const cantidad = Number(l.cantidad);
+      let costoLinea: number;
+      if (esCredito) {
+        costoLinea = costoDeEntrada(cantidad, antes.promedio);
+        saldoPorProducto.set(l.productoId!, saldoTrasEntrada(antes.cantidad, antes.promedio, cantidad, costoLinea));
+      } else {
+        costoLinea = costoDeSalida(antes.cantidad, antes.promedio, cantidad);
+        saldoPorProducto.set(l.productoId!, { cantidad: Math.round((antes.cantidad - cantidad) * 1e6) / 1e6, promedio: antes.promedio });
+      }
       if (costoLinea === 0) continue;
       const clave = `${cuentaCosto}::${cuentaExist}`;
       const acc =
@@ -1311,7 +1327,8 @@ async function contabilizarDocumentoVentaTx(
       cantidad: documentosVentaLineas.cantidad,
     })
     .from(documentosVentaLineas)
-    .where(eq(documentosVentaLineas.documentoVentaId, id));
+    .where(eq(documentosVentaLineas.documentoVentaId, id))
+    .orderBy(asc(documentosVentaLineas.numeroLinea));
   const idsLinea = [...new Set(lineasDoc.map((l) => l.productoId).filter((x): x is string => !!x))];
   if (idsLinea.length) {
     const invRows = await tx
@@ -1641,10 +1658,11 @@ export async function crearNotaCreditoDesdeFactura(
     await validarTipoDocumentoVenta(tx, tipoDocumentoId, "Nota de Crédito");
 
     const saldo = await saldoNotaCreditoDeFactura(tx, empresaId, facturaId);
-    if (saldo == null || saldo <= 0.01) {
+    const holgura = await holguraDe(tx, factura.monedaId);
+    if (saldo == null || saldo <= holgura) {
       throw new Error("La factura no tiene saldo disponible para notas de crédito.");
     }
-    if (montoMaximo <= 0 || montoMaximo > saldo + 0.01) {
+    if (montoMaximo <= 0 || montoMaximo > saldo + holgura) {
       throw new Error(`El monto de la nota de crédito debe ser mayor a cero y no superar $${pesos(saldo)}.`);
     }
 
@@ -1702,7 +1720,7 @@ export async function crearNotaCreditoDesdeFactura(
       moneda?.decimales ?? 0,
       Number(factura.descuentoGlobalPct),
     );
-    if (calc.total > montoMaximo + 0.01) {
+    if (calc.total > montoMaximo + holgura) {
       factor *= montoMaximo / calc.total;
       calc = calcularTotalesVenta(
         lineasEscaladas(),
@@ -1711,7 +1729,7 @@ export async function crearNotaCreditoDesdeFactura(
         Number(factura.descuentoGlobalPct),
       );
     }
-    if (calc.total <= 0 || calc.total > saldo + 0.01) {
+    if (calc.total <= 0 || calc.total > saldo + holgura) {
       throw new Error("No se pudo calcular una nota de crédito dentro del saldo disponible.");
     }
 

@@ -1,5 +1,8 @@
 /** Utilidades de RUT chileno: normalización y validación de dígito verificador (módulo 11). */
 
+/** RUT que el SII asigna a todos los extranjeros sin RUT chileno: no identifica a nadie. */
+export const RUT_GENERICO_EXTRANJERO = "55555555-5";
+
 export function normalizarRut(rutSucio: string): string {
   return rutSucio.replace(/[.\s]/g, "").toUpperCase();
 }

@@ -1,5 +1,5 @@
 import { numeric, pgTable, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import { idColumn, montoColumn, timestampsColumns } from "./columns.helpers";
+import { costoPromedioColumn, idColumn, timestampsColumns } from "./columns.helpers";
 import { empresas } from "./empresas";
 import { productos } from "./productos";
 
@@ -18,7 +18,7 @@ export const productoStock = pgTable(
       .notNull()
       .references(() => productos.id, { onDelete: "cascade" }),
     cantidad: numeric("cantidad", { precision: 19, scale: 6 }).notNull().default("0"),
-    costoPromedio: montoColumn("costo_promedio").notNull().default("0"),
+    costoPromedio: costoPromedioColumn("costo_promedio").notNull().default("0"),
     ...timestampsColumns,
   },
   (t) => [uniqueIndex("producto_stock_empresa_producto_unique").on(t.empresaId, t.productoId)],
