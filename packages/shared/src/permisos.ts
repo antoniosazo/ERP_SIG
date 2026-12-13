@@ -92,6 +92,9 @@ export const CATALOGO_PERMISOS = [
       { clave: "stock", nombre: "Existencias", acciones: ["ver"] },
       { clave: "almacenes", nombre: "Almacenes", acciones: ["ver", "editar"] },
       { clave: "traslados", nombre: "Traslados entre almacenes", acciones: ["ver", "crear", "anular"] },
+      { clave: "entradas", nombre: "Entrada de mercancías (ajustes)", acciones: ["ver", "crear", "anular"] },
+      { clave: "salidas", nombre: "Salida de mercancías (ajustes)", acciones: ["ver", "crear", "anular"] },
+      { clave: "conceptos", nombre: "Conceptos de ajuste de inventario", acciones: ["ver", "editar"] },
     ],
   },
   {
@@ -147,6 +150,8 @@ export const PERMISOS_SOLO_ADMINISTRADOR: readonly Permiso[] = [
   "ventas.documentos.anular",
   "compras.documentos.anular",
   "inventario.traslados.anular",
+  "inventario.entradas.anular",
+  "inventario.salidas.anular",
   "config.empresa.editar",
   "contabilidad.cierre.ejecutar",
   "contabilidad.periodos.reabrir",
@@ -175,7 +180,7 @@ export const PERMISOS_PERFIL_BASE: Record<Rol, readonly Permiso[]> = {
 
 export const DESCRIPCION_PERFIL_BASE: Record<Rol, string> = {
   Administrador: "Acceso completo a la empresa.",
-  Contador: "Todo, salvo anular documentos y traslados, editar la empresa, cerrar el ejercicio y reabrir períodos.",
+  Contador: "Todo, salvo anular documentos, traslados y ajustes de inventario, editar la empresa, cerrar el ejercicio y reabrir períodos.",
   Asistente: "Solo consulta las pantallas, sin modificar datos.",
 };
 

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
-import { esRutValido } from "@erp/shared";
+import { crearProductoGrupoSchema, crearProductoSchema, esRutValido } from "@erp/shared";
 import { config } from "dotenv";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import pg from "pg";
@@ -72,6 +72,15 @@ describe("copia de prueba de una empresa", { skip: !disponible && "sin Postgres 
     const [cartola] = await d.insert(m.cartolas).values({ empresaId: id, cuentaBancariaId: cuenta!.id, fechaDesde: "2026-01-01", fechaHasta: "2026-01-31", saldoInicial: "0", saldoFinal: "1500", origen: "Manual" } as never).returning();
     await d.insert(m.cartolasMovimientos).values({ cartolaId: cartola!.id, cuentaBancariaId: cuenta!.id, ...FILA, monto: String(FILA.monto), huella: m.calcularHuella(cuenta!.id, FILA) } as never);
     await d.insert(m.siiCredenciales).values({ empresaId: id, rut: "76000001-0" } as never);
+
+    // Un ajuste de inventario contabilizado, con su movimiento de stock.
+    await d.update(m.periodosContables).set({ estado: "Desbloqueado" }).where(eq(m.periodosContables.empresaId, id));
+    const imputables = (await d.select().from(m.planCuentas).where(eq(m.planCuentas.empresaId, id)))
+      .filter((c) => c.activa && c.nivelImputable && !c.requiereAnalisisTerceros && !c.requiereCentroCosto && c.modoMoneda !== "Extranjera fija");
+    const grupo = await m.crearProductoGrupo(id, crearProductoGrupoSchema.parse({ codigo: "AJ", nombre: "Ajustes", cuentaInventarioDefaultId: imputables[0]!.id }));
+    const articulo = await m.crearProducto(id, crearProductoSchema.parse({ nombre: "Pieza", grupoId: grupo.id, esCompra: true, esVenta: true, esInventario: true }));
+    const concepto = (await m.listarConceptosAjuste(id, "entrada"))[0]!.id;
+    await m.crearAjusteStock(id, { clase: "entrada", fecha: "2026-01-10", conceptoId: concepto, lineas: [{ productoId: articulo.id, cantidad: 2, costoUnitario: 100, cuentaId: imputables[1]!.id }] }, ctx);
   }
 
   before(async () => {

@@ -6,6 +6,7 @@ export * from "./queries/firmas";
 export * from "./queries/consultas-asistente";
 export * from "./queries/limites-plan";
 export * from "./queries/copia-empresa";
+export * from "./queries/ajustes-stock";
 export * from "./queries/empresas";
 export * from "./queries/asientos";
 export * from "./queries/asientos-manuales";

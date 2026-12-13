@@ -19,6 +19,7 @@ import {
   sembrarSeriesVenta,
 } from "./series";
 import { sembrarAlmacenPrincipal } from "./almacenes";
+import { sembrarConceptosAjuste } from "./ajustes-stock";
 import { exigirCupoDeEmpresas, limitesDeFirmaActual } from "./limites-plan";
 import { rangoDelMes } from "./periodos";
 
@@ -99,6 +100,7 @@ export async function crearEmpresaConInicializacion(
     await sembrarSeriesProducto(tx, empresa.id);
     await sembrarSeriesCompra(tx, empresa.id);
     await sembrarAlmacenPrincipal(tx, empresa.id);
+    await sembrarConceptosAjuste(tx, empresa.id);
 
     await clonarPlanDeCuentas(tx, input.planCuentasPlantillaId, empresa.id);
     await completarReglasSugeridas(tx, empresa.id, ctx);

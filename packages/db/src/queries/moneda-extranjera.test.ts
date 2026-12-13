@@ -1142,4 +1142,24 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       await assert.rejects(m.crearNotaCreditoDesdeFactura(empresa, enUf.docId, tipoDoc["61"]!, 1.004, ctx), /no superar/);
     });
   });
+
+  test("una salida anulada no estorba al reparto, salvo para fecharlo antes de su reversa", async () => {
+    await m.conFirma(firma, async () => {
+      const { carpeta, pieza } = await carpetaConRecepcion("Reparto y ajuste", "2026-08-03");
+      const agente = await proveedorLocal("76555555-9", "Aduana Cinco");
+      const din = await m.crearDin(empresa, { carpetaId: carpeta.id, terceroId: agente, folio: "9500", fecha: "2026-08-03", derecho: 100, iva: 0 }, ctx);
+      const concepto = (await m.listarConceptosAjuste(empresa, "salida"))[0]!.id;
+      const sacarYAnular = async (fecha: string, fechaReversa: string) => {
+        const s = await m.crearAjusteStock(empresa, { clase: "salida", fecha, conceptoId: concepto, lineas: [{ productoId: pieza, cantidad: 10, cuentaId: cta.gasto }] }, ctx);
+        await m.anularAjusteStock(empresa, s.id, "salida", { motivo: "x", fechaReversa }, ctx);
+      };
+      await sacarYAnular("2026-08-05", "2026-08-20");
+      const reparto = (fecha: string) => m.crearPrecioEntrega(empresa, { carpetaId: carpeta.id, fecha, criterio: "valor", documentoIds: [din.id] }, ctx);
+      // El día 10 el stock estaba fuera: el saldo que hoy se ve es el repuesto el 20.
+      await assert.rejects(reparto("2026-08-10"), /anterior al último movimiento/);
+      const hecho = await reparto("2026-08-20");
+      await sacarYAnular("2026-08-21", "2026-08-21");
+      await m.anularPrecioEntrega(empresa, hecho.id, "2026-08-22", ctx);
+    });
+  });
 });

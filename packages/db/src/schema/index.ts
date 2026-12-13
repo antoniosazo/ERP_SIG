@@ -59,3 +59,4 @@ export * from "./activos-fijos-saldos";
 export * from "./activos-fijos-cierres";
 export * from "./activos-fijos-vidas-utiles-sii";
 export * from "./factores-correccion-monetaria";
+export * from "./ajustes-stock";

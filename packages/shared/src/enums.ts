@@ -269,6 +269,22 @@ export const METODO_VALORACION = ["Promedio", "FIFO"] as const;
 // stock_movimientos.tipo — Kardex de inventario (1 almacén implícito por empresa).
 export const STOCK_MOVIMIENTO_TIPO = ["entrada", "salida", "ajuste"] as const;
 
+// ajustes_stock.clase — Entrada y Salida de mercancías por ajuste (como OIGN / OIGE de SAP B1).
+export const AJUSTE_STOCK_CLASE = ["entrada", "salida"] as const;
+export type AjusteStockClase = (typeof AJUSTE_STOCK_CLASE)[number];
+
+/** Conceptos con que parte cada empresa; la cuenta de cada uno la define quien lleva la contabilidad. */
+export const CONCEPTOS_AJUSTE_INICIALES: readonly { clase: AjusteStockClase; nombre: string }[] = [
+  { clase: "entrada", nombre: "Inventario inicial" },
+  { clase: "entrada", nombre: "Sobrante en toma física" },
+  { clase: "entrada", nombre: "Otro" },
+  { clase: "salida", nombre: "Merma" },
+  { clase: "salida", nombre: "Faltante en toma física" },
+  { clase: "salida", nombre: "Consumo interno" },
+  { clase: "salida", nombre: "Muestra o donación" },
+  { clase: "salida", nombre: "Otro" },
+];
+
 // sii_credenciales.ambiente — certificación (maullín) vs producción (palena).
 export const SII_AMBIENTE = ["certificacion", "produccion"] as const;
 // sii_credenciales.metodo_auth — con qué se autentica contra el SII.

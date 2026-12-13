@@ -105,6 +105,9 @@ export const GRUPOS: Grupo[] = [
       { href: "/inventario/stock", label: "Existencias", icon: ListTreeIcon },
       { href: "/inventario/almacenes", label: "Almacenes", icon: LandmarkIcon },
       { href: "/inventario/traslados", label: "Traslados", icon: ListTreeIcon },
+      { href: "/inventario/entradas", label: "Entrada de mercancías", icon: ListTreeIcon },
+      { href: "/inventario/salidas", label: "Salida de mercancías", icon: ListTreeIcon },
+      { href: "/inventario/conceptos-ajuste", label: "Conceptos de ajuste", icon: TagsIcon },
     ],
   },
   {

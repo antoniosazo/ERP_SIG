@@ -1,13 +1,16 @@
-import { and, asc, desc, eq, getTableColumns, gt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
-import { almacenes, preciosEntrega, productoStock, productos, productosGrupos, stockMovimientos, trasladosStock } from "../schema";
+import { ajustesStock, almacenes, preciosEntrega, productoStock, productos, productosGrupos, stockMovimientos, trasladosStock } from "../schema";
 import { cantidadConSigno, resolverAlmacen } from "./almacenes";
 
 const redondear = (x: number, decimales = 4) => {
   const f = 10 ** decimales;
   return Math.round((x + Number.EPSILON) * f) / f;
 };
+
+/** Media unidad del sexto decimal, que es lo que guardan las cantidades. */
+const HOLGURA = 0.0000005;
 
 /** El costo promedio se guarda con más decimales que un monto (ver `costoPromedioColumn`). */
 const redondearPromedio = (x: number) => redondear(x, 10);
@@ -37,6 +40,12 @@ export const costoDeEntrada = (cantidad: number, costoUnitario: number) => redon
 
 type Exec = Pick<typeof db, "select"> | Tx;
 
+/**
+ * Hora en que se registra cada movimiento. `now()` es la del inicio de la transacción: una que esperó
+ * un bloqueo quedaría antes que la que pasó primero, y las líneas de un documento quedarían empatadas.
+ */
+const registradoAhora = sql`clock_timestamp()`;
+
 /** Los movimientos de un precio de entrega o traslado anulado se anulan entre sí: no cuentan. */
 export const movimientoVigente = sql`not exists (
   select 1 from ${preciosEntrega} where ${preciosEntrega.id} = ${stockMovimientos.origenId}
@@ -44,6 +53,15 @@ export const movimientoVigente = sql`not exists (
 ) and not exists (
   select 1 from ${trasladosStock} where ${trasladosStock.id} = ${stockMovimientos.origenId}
     and ${trasladosStock.estado} = 'anulado' and ${stockMovimientos.origenTabla} = 'traslados_stock'
+)`;
+
+/**
+ * Para preguntar si algo se movió después: un ajuste anulado tampoco estorba. No sirve para validar
+ * fechas, porque su reversa sí repone stock en la fecha en que se anuló.
+ */
+export const movimientoQueImpideAnular = sql`${movimientoVigente} and not exists (
+  select 1 from ${ajustesStock} where ${ajustesStock.id} = ${stockMovimientos.origenId}
+    and ${ajustesStock.estado} = 'anulado' and ${stockMovimientos.origenTabla} = 'ajustes_stock'
 )`;
 
 /**
@@ -71,6 +89,7 @@ export async function aplicarAjusteValorStock(
     .set({ costoPromedio: nuevoProm.toString(), updatedAt: new Date() })
     .where(eq(productoStock.id, saldo.id));
   await tx.insert(stockMovimientos).values({
+    createdAt: registradoAhora,
     empresaId,
     productoId,
     fecha: ajuste.fecha,
@@ -160,7 +179,8 @@ export async function aplicarEntradaStock(
       });
   }
 
-  await tx.insert(stockMovimientos).values({
+  const [mov] = await tx.insert(stockMovimientos).values({
+    createdAt: registradoAhora,
     empresaId,
     productoId,
     almacenId: entrada.almacenId,
@@ -175,9 +195,9 @@ export async function aplicarEntradaStock(
     origenId: entrada.origenId ?? null,
     asientoId: entrada.asientoId ?? null,
     glosa: entrada.glosa ?? null,
-  });
+  }).returning({ id: stockMovimientos.id });
 
-  return { costoTotal, saldoCantidad: nuevaQty, saldoCostoPromedio: nuevoProm };
+  return { costoTotal, saldoCantidad: nuevaQty, saldoCostoPromedio: nuevoProm, movimientoId: mov!.id };
 }
 
 /**
@@ -203,8 +223,8 @@ export async function aplicarReversaEntrada(
     .where(and(
       eq(stockMovimientos.empresaId, empresaId),
       eq(stockMovimientos.productoId, mov.productoId),
-      gt(stockMovimientos.createdAt, mov.createdAt),
-      movimientoVigente,
+      sql`${stockMovimientos.createdAt} > (select m.created_at from ${stockMovimientos} m where m.id = ${mov.id})`,
+      movimientoQueImpideAnular,
     ));
   if (posteriores.some((p) => p.origenId !== mov.origenId)) {
     throw new Error(
@@ -229,7 +249,7 @@ export async function aplicarReversaEntrada(
   const cant = Number(mov.cantidad);
   const costoTotal = Number(mov.costoTotal);
   const enAlmacen = mov.almacenId ? await stockEnAlmacen(tx, empresaId, mov.productoId, mov.almacenId) : qtyPrev;
-  if (!saldo || qtyPrev + 0.000001 < cant || enAlmacen + 0.000001 < cant) {
+  if (!saldo || qtyPrev + HOLGURA < cant || enAlmacen + HOLGURA < cant) {
     throw new Error(
       "No se puede anular la entrada porque parte de la mercadería ya no está disponible.",
     );
@@ -253,6 +273,7 @@ export async function aplicarReversaEntrada(
   }
 
   await tx.insert(stockMovimientos).values({
+    createdAt: registradoAhora,
     empresaId,
     productoId: mov.productoId,
     almacenId: mov.almacenId,
@@ -293,7 +314,7 @@ export async function aplicarSalidaStock(
   // El saldo de la empresa está bloqueado: nadie más mueve este producto mientras se suma.
   const enAlmacen = await stockEnAlmacen(tx, empresaId, productoId, salida.almacenId);
   const disponible = Math.min(qtyPrev, enAlmacen);
-  if (salida.cantidad > disponible + 0.000001) {
+  if (salida.cantidad > disponible + HOLGURA) {
     const [prod] = await tx.select({ codigo: productos.codigo }).from(productos).where(eq(productos.id, productoId));
     const [almacen] = await tx.select({ codigo: almacenes.codigo }).from(almacenes).where(eq(almacenes.id, salida.almacenId));
     throw new Error(
@@ -316,7 +337,8 @@ export async function aplicarSalidaStock(
       .values({ empresaId, productoId, cantidad: nuevaQty.toString(), costoPromedio: "0" });
   }
 
-  await tx.insert(stockMovimientos).values({
+  const [mov] = await tx.insert(stockMovimientos).values({
+    createdAt: registradoAhora,
     empresaId,
     productoId,
     almacenId: salida.almacenId,
@@ -331,9 +353,9 @@ export async function aplicarSalidaStock(
     origenId: salida.origenId ?? null,
     asientoId: salida.asientoId ?? null,
     glosa: salida.glosa ?? null,
-  });
+  }).returning({ id: stockMovimientos.id });
 
-  return { costoUnitario, costoTotal, saldoCantidad: nuevaQty };
+  return { costoUnitario, costoTotal, saldoCantidad: nuevaQty, movimientoId: mov!.id };
 }
 
 /**
@@ -380,6 +402,7 @@ export async function aplicarReversaSalida(
   }
 
   await tx.insert(stockMovimientos).values({
+    createdAt: registradoAhora,
     empresaId,
     productoId: mov.productoId,
     almacenId: mov.almacenId,
@@ -418,7 +441,7 @@ export async function aplicarTrasladoStock(
   const total = saldo ? Number(saldo.cantidad) : 0;
   const promedio = saldo ? Number(saldo.costoPromedio) : 0;
   const disponible = Math.min(total, await stockEnAlmacen(tx, empresaId, productoId, traslado.origenAlmacenId));
-  if (traslado.cantidad > disponible + 0.000001) {
+  if (traslado.cantidad > disponible + HOLGURA) {
     const [prod] = await tx.select({ codigo: productos.codigo }).from(productos).where(eq(productos.id, productoId));
     const [almacen] = await tx.select({ codigo: almacenes.codigo }).from(almacenes).where(eq(almacenes.id, traslado.origenAlmacenId));
     throw new Error(
@@ -426,6 +449,7 @@ export async function aplicarTrasladoStock(
     );
   }
   const movimiento = (almacenId: string, tipo: "entrada" | "salida") => ({
+    createdAt: registradoAhora,
     empresaId,
     productoId,
     almacenId,

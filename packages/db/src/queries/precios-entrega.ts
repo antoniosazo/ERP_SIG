@@ -30,7 +30,7 @@ import { exigirCarpetaAbierta } from "./importaciones";
 import { exigirSinConciliar } from "./conciliacion";
 import { periodoDe } from "./periodos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
-import { aplicarAjusteValorStock, movimientoVigente } from "./stock";
+import { aplicarAjusteValorStock, movimientoQueImpideAnular, movimientoVigente } from "./stock";
 
 type Exec = Pick<typeof db, "select"> | Tx;
 
@@ -406,7 +406,7 @@ export async function anularPrecioEntrega(empresaId: string, id: string, fechaRe
           // La comparación se hace en la base para no perder los microsegundos.
           gt(stockMovimientos.createdAt, sql`(select m.created_at from stock_movimientos m where m.id = ${a.id})`),
           or(sql`${stockMovimientos.origenId} is null`, ne(stockMovimientos.origenId, id)),
-          movimientoVigente,
+          movimientoQueImpideAnular,
         ))
         .limit(1);
       if (posteriores.length) {

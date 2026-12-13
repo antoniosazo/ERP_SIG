@@ -1,5 +1,6 @@
 import { pgEnum } from "drizzle-orm/pg-core";
 import {
+  AJUSTE_STOCK_CLASE,
   ACTIVO_FIJO_DOC_ESTADO,
   ACTIVO_FIJO_DOC_TIPO,
   ACTIVO_FIJO_ESTADO,
@@ -119,6 +120,7 @@ export const metodoValoracionEnum = pgEnum("metodo_valoracion", [...METODO_VALOR
 export const stockMovimientoTipoEnum = pgEnum("stock_movimiento_tipo", [
   ...STOCK_MOVIMIENTO_TIPO,
 ]);
+export const ajusteStockClaseEnum = pgEnum("ajuste_stock_clase", [...AJUSTE_STOCK_CLASE]);
 export const siiAmbienteEnum = pgEnum("sii_ambiente", [...SII_AMBIENTE]);
 export const siiMetodoAuthEnum = pgEnum("sii_metodo_auth", [...SII_METODO_AUTH]);
 export const tipoFacturadorEnum = pgEnum("tipo_facturador", [...TIPO_FACTURADOR]);

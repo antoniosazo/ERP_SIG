@@ -86,7 +86,7 @@ export default async function KardexPage({
                   <TableCell className="text-muted-foreground tabular-nums">{m.fecha}</TableCell>
                   <TableCell>
                     <Badge variant={m.tipo === "entrada" ? "secondary" : "outline"}>
-                      {m.origenTabla === "traslados_stock" ? "Traslado" : (TIPO_LABEL[m.tipo] ?? m.tipo)}
+                      {m.origenTabla === "traslados_stock" ? "Traslado" : m.origenTabla === "ajustes_stock" ? `${TIPO_LABEL[m.tipo] ?? m.tipo} por ajuste` : (TIPO_LABEL[m.tipo] ?? m.tipo)}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-muted-foreground">{m.glosa ?? "—"}</TableCell>
