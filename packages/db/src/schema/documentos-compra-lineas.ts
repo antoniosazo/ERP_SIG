@@ -1,6 +1,6 @@
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import { boolean, check, integer, numeric, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, numeric, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { idColumn, montoColumn, timestampsColumns } from "./columns.helpers";
 import { ivaRecuperableEnum } from "./enums";
 import { almacenes } from "./almacenes";
@@ -65,5 +65,6 @@ export const documentosCompraLineas = pgTable(
     check("documentos_compra_lineas_cantidad_positiva", sql`${t.cantidad} > 0`),
     check("documentos_compra_lineas_pendiente_no_negativo", sql`${t.cantidadPendiente} >= 0`),
     check("documentos_compra_lineas_pendiente_hasta_cantidad", sql`${t.cantidadPendiente} <= ${t.cantidad}`),
+    index("documentos_compra_lineas_base_idx").on(t.documentoBaseLineaId),
   ],
 );

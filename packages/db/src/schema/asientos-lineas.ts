@@ -1,4 +1,4 @@
-import { pgTable, text, uuid } from "drizzle-orm/pg-core";
+import { index, pgTable, text, uuid } from "drizzle-orm/pg-core";
 import { idColumn, montoColumn, timestampsColumns, tipoCambioColumn } from "./columns.helpers";
 import { asientosContables } from "./asientos-contables";
 import { centrosCosto } from "./centros-costo";
@@ -35,4 +35,8 @@ export const asientosLineas = pgTable("asientos_lineas", {
   montoHaberFuncional: montoColumn("monto_haber_funcional").notNull().default("0"),
   documentoReferenciaId: uuid("documento_referencia_id"),
   ...timestampsColumns,
-});
+}, (t) => [
+  index("asientos_lineas_asiento_idx").on(t.asientoId),
+  index("asientos_lineas_cuenta_idx").on(t.cuentaId),
+  index("asientos_lineas_tercero_idx").on(t.terceroId),
+]);

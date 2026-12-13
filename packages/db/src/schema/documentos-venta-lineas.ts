@@ -1,4 +1,4 @@
-import { boolean, date, integer, numeric, pgTable, text, uuid } from "drizzle-orm/pg-core";
+import { boolean, date, index, integer, numeric, pgTable, text, uuid } from "drizzle-orm/pg-core";
 import { idColumn, montoColumn, timestampsColumns } from "./columns.helpers";
 import { almacenes } from "./almacenes";
 import { categoriasContables } from "./categorias-contables";
@@ -44,4 +44,6 @@ export const documentosVentaLineas = pgTable("documentos_venta_lineas", {
   montoImpuesto: montoColumn("monto_impuesto").notNull().default("0"),
   fechaDiferimiento: date("fecha_diferimiento"),
   ...timestampsColumns,
-});
+}, (t) => [
+  index("documentos_venta_lineas_documento_idx").on(t.documentoVentaId, t.numeroLinea),
+]);

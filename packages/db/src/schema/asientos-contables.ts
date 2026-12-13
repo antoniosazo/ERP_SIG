@@ -57,5 +57,6 @@ export const asientosContables = pgTable(
       "asientos_contables_correlativo_si_no_borrador",
       sql`${t.estado} = 'borrador' or ${t.correlativo} is not null`,
     ),
+    index("asientos_contables_empresa_fecha_idx").on(t.empresaId, t.fecha),
   ],
 );

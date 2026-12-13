@@ -1,4 +1,4 @@
-import { check, date, integer, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { check, date, index, integer, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { idColumn, montoColumn, timestampsColumns, tipoCambioColumn } from "./columns.helpers";
 import { chequeEstadoEnum, chequeTipoEnum, metodoPagoTipoEnum, pagoEstadoEnum, pagoTipoEnum } from "./enums";
@@ -196,5 +196,8 @@ export const pagosDocumentos = pgTable(
       "pagos_documentos_un_documento",
       sql`(${t.documentoCompraId} is null) <> (${t.documentoVentaId} is null)`,
     ),
+    index("pagos_documentos_pago_idx").on(t.pagoId),
+    index("pagos_documentos_venta_idx").on(t.documentoVentaId),
+    index("pagos_documentos_compra_idx").on(t.documentoCompraId),
   ],
 );
