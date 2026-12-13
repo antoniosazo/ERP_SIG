@@ -13,7 +13,7 @@ export const FILAS_DETERMINACION: { contexto: DeterminacionContexto; rol: Determ
   { contexto: "compra", rol: "gr_ir", label: "Cuenta puente GR-IR", ayuda: "Transitorio de pasivo entre la recepción y la factura de compra." },
   { contexto: "compra", rol: "costos_importacion", label: "Costos de importación por distribuir", ayuda: "Activo donde se juntan derechos, flete, seguro y gastos de cada importación hasta repartirlos en el inventario." },
   { contexto: "compra", rol: "anticipo_proveedor", label: "Anticipos a proveedores", ayuda: "Activo donde queda lo anticipado hasta que llega la factura. Sin esta cuenta no se puede pedir un anticipo." },
-  { contexto: "compra", rol: "diferencia_cambio", label: "Diferencia de cambio", ayuda: "Ganancia o pérdida al facturar o pagar en moneda extranjera a una tasa distinta." },
+  { contexto: "compra", rol: "diferencia_cambio", label: "Diferencia de cambio", ayuda: "Ganancia o pérdida al facturar, pagar o cobrar en moneda extranjera a una tasa distinta (incluye los cobros de ventas)." },
   { contexto: "impuesto", rol: "iva_debito", label: "IVA débito fiscal", ayuda: "Fallback cuando el impuesto de venta no tiene cuenta asignada." },
   { contexto: "impuesto", rol: "iva_credito", label: "IVA crédito fiscal", ayuda: "Fallback cuando el impuesto de compra no tiene cuenta asignada." },
   { contexto: "general", rol: "resultado_ejercicio", label: "Resultado del ejercicio", ayuda: "Cuenta de Patrimonio donde el cierre de ejercicio traspasa la utilidad o pérdida del año." },

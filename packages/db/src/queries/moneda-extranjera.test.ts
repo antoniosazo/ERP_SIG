@@ -861,4 +861,104 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       assert.deepEqual([await costo(pieza), await costo(posterior)], [100, 100]);
     });
   });
+
+  test("cobros en dólares: la cuenta del cliente queda en cero y la diferencia va a cambio", async () => {
+    await m.conFirma(firma, async () => {
+      const porCobrar = await nuevaCuenta("C.1", { clase: "Activo", tipoCuenta: "Cliente", modoMoneda: "Cualquiera" });
+      const ingreso = await nuevaCuenta("C.2", { clase: "Ingresos", tipoCuenta: "Otra", modoMoneda: "Cualquiera" });
+      const banco = await nuevaCuenta("C.3", { clase: "Activo", tipoCuenta: "Otra", modoMoneda: "Cualquiera" });
+      const cliente = (await m.crearTercero(empresa, { rut: "78444444-8", razonSocial: "Cliente USD", tipoTercero: "Cliente" })).id;
+      await m.db.update(m.terceros).set({ cuentaContableAsociadaId: porCobrar }).where(eq(m.terceros.id, cliente));
+      const [metodo] = await m.db.insert(m.metodosPago).values({ empresaId: empresa, nombre: "Cobro USD", tipo: "Transferencia", sentido: "Recibido", cuentaContableId: banco }).returning();
+
+      let folio = 100;
+      const vender = async (precio: number, tipoCambio: number) =>
+        (await m.crearYGuardarDocumentoVenta(empresa, "Factura", guardarDocumentoVentaSchema.parse({
+          terceroId: cliente, tipoDocumentoId: tipoDoc["34"], folio: String(++folio), fechaEmision: "2026-05-02", fechaVencimiento: "2026-05-02", fechaContabilizacion: "2026-05-02",
+          monedaId: usd, tipoCambio, lineas: [{ cuentaIngresoId: ingreso, glosa: "Servicio", cantidad: 1, precioUnitario: precio, esExento: true }],
+        }), ctx, true)).docId;
+      const cobrar = (documentoId: string, monto: number, tipoCambio: number) =>
+        m.registrarPago(empresa, {
+          tipo: "Recibido", terceroId: cliente, fechaPago: "2026-05-10", fechaContabilizacion: "2026-05-10", tipoCambio,
+          medios: [{ metodoPagoId: metodo!.id, monto }], aplicaciones: [{ documentoId, monto }],
+        }, ctx);
+      /** Saldos debe − haber de una cuenta: en pesos y en la moneda de cada línea. */
+      const saldoDe = async (cuentaId: string) => {
+        const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.cuentaId, cuentaId));
+        const suma = (f: (l: (typeof lineas)[number]) => number) => Math.round(lineas.reduce((a, l) => a + f(l), 0) * 10000) / 10000;
+        return {
+          pesos: suma((l) => Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional)),
+          usd: suma((l) => (l.monedaOrigenId === usd ? Number(l.montoDebeOrigen) - Number(l.montoHaberOrigen) : 0)),
+        };
+      };
+      const cuadra = async (asientoId: string) => {
+        const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, asientoId));
+        assert.equal(Math.round(lineas.reduce((a, l) => a + Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional), 0) * 10000) + 0, 0);
+      };
+
+      // Cobro completo a una tasa mayor: ganancia (haber en diferencia de cambio).
+      const primera = await vender(1234.56, 943.27);
+      assert.deepEqual(await saldoDe(porCobrar), { pesos: 1164523.4112, usd: 1234.56 });
+      const cambioAntes = (await saldoDe(cta.cambio)).pesos;
+      const total = await cobrar(primera, 1234.56, 951.13);
+      await cuadra(total.pago.asientoId!);
+      assert.deepEqual(await saldoDe(porCobrar), { pesos: 0, usd: 0 });
+      assert.equal((await saldoDe(banco)).pesos, 1174227);
+      assert.equal(Math.round(((await saldoDe(cta.cambio)).pesos - cambioAntes) * 10000) / 10000, -9703.5888);
+
+      // Cobro parcial, nota de crédito y saldo final: sin restos.
+      const segunda = await vender(1000.01, 943.27);
+      await cuadra((await cobrar(segunda, 300.33, 930.11)).pago.asientoId!);
+      const nota = await m.crearNotaCreditoDesdeFactura(empresa, segunda, tipoDoc["61"]!, 200.02, ctx);
+      await m.db.update(m.documentosVenta).set({ folio: "9001" }).where(eq(m.documentosVenta.id, nota.id));
+      await m.contabilizarDocumentoVenta(nota.id, empresa, ctx);
+      const ficha = await m.cuentaCorrienteTercero(empresa, cliente, "2026-12-31");
+      assert.ok(Math.abs(ficha!.anticiposPorCobrar) < 0.5, "las facturas en dólares se suman por su valor en libros");
+      await assert.rejects(cobrar(segunda, 500, 960.5), /supera su saldo/);
+      const antesDelFinal = await saldoDe(porCobrar);
+      assert.equal(antesDelFinal.usd, 499.66);
+      const final = await cobrar(segunda, 499.66, 960.5);
+      await cuadra(final.pago.asientoId!);
+      assert.deepEqual(await saldoDe(porCobrar), { pesos: 0, usd: 0 });
+
+      // Anular lo reabre con el mismo valor en libros.
+      await m.anularPago(final.pago.id, empresa, "x", ctx);
+      assert.deepEqual(await saldoDe(porCobrar), antesDelFinal);
+      await cobrar(segunda, 499.66, 900);
+      assert.deepEqual(await saldoDe(porCobrar), { pesos: 0, usd: 0 });
+
+      // Medios que no cubren lo aplicado, ni por un centavo.
+      const tercera = await vender(10, 900.4);
+      await assert.rejects(
+        m.registrarPago(empresa, {
+          tipo: "Recibido", terceroId: cliente, fechaPago: "2026-05-10", fechaContabilizacion: "2026-05-10", tipoCambio: 950,
+          medios: [{ metodoPagoId: metodo!.id, monto: 9.99 }], aplicaciones: [{ documentoId: tercera, monto: 10 }],
+        }, ctx),
+      );
+
+      // Tampoco se aplica un centavo más que el saldo, y el centavo que queda sigue a la vista.
+      await assert.rejects(cobrar(tercera, 10.01, 950), /supera su saldo/);
+      const resto = await vender(0.03, 900.4);
+      await cobrar(resto, 0.02, 950);
+      assert.ok((await m.listarDocumentosAbiertos(empresa, "Recibido", cliente)).some((d) => d.id === resto));
+      await cobrar(resto, 0.01, 950);
+      assert.deepEqual(await saldoDe(porCobrar), { pesos: 9004, usd: 10 });
+
+      // Nueve cobros de un dólar y una nota de crédito que cierra el resto: ni un peso suelto,
+      // y la nota toma la tasa de su factura aunque se pida otra.
+      for (let i = 0; i < 9; i++) await cobrar(tercera, 1, 950);
+      const cierre = await m.crearNotaCreditoDesdeFactura(empresa, tercera, tipoDoc["61"]!, 1, ctx);
+      const [nc] = await m.db.select().from(m.documentosVenta).where(eq(m.documentosVenta.id, cierre.id));
+      const lineasNc = await m.db.select().from(m.documentosVentaLineas).where(eq(m.documentosVentaLineas.documentoVentaId, cierre.id));
+      await m.guardarDocumentoVenta(cierre.id, empresa, guardarDocumentoVentaSchema.parse({
+        terceroId: cliente, tipoDocumentoId: tipoDoc["61"], folio: "9002", documentoReferenciaId: tercera,
+        fechaEmision: nc!.fechaEmision, fechaVencimiento: nc!.fechaVencimiento, fechaContabilizacion: "2026-05-12",
+        monedaId: usd, tipoCambio: 1000, lineas: lineasNc.map((l) => ({ cuentaIngresoId: l.cuentaIngresoId, glosa: l.glosa, cantidad: Number(l.cantidad), precioUnitario: Number(l.precioUnitario), esExento: true })),
+      }), ctx);
+      await m.contabilizarDocumentoVenta(cierre.id, empresa, ctx);
+      const [guardada] = await m.db.select().from(m.documentosVenta).where(eq(m.documentosVenta.id, cierre.id));
+      assert.equal(Number(guardada!.tipoCambio), 900.4);
+      assert.deepEqual(await saldoDe(porCobrar), { pesos: 0, usd: 0 });
+    });
+  });
 });

@@ -221,7 +221,7 @@ export async function PagoDetallePage({
           <Dato etiqueta={`Fecha del ${meta.accion}`}>{pago.fechaPago}</Dato>
           <Dato etiqueta="Fecha de contabilización">{pago.fechaContabilizacion}</Dato>
           <Dato etiqueta="Total">{monedaExtranjera && `${monedaExtranjera} `}{fmt(total)}</Dato>
-          {monedaExtranjera && <Dato etiqueta="Tipo de cambio del pago">{fmt(Number(pago.tipoCambio))}</Dato>}
+          {monedaExtranjera && <Dato etiqueta={`Tipo de cambio del ${meta.accion}`}>{fmt(Number(pago.tipoCambio))}</Dato>}
           {tercero && <Dato etiqueta="Aplicado a documentos">{monedaExtranjera && `${monedaExtranjera} `}{fmt(aplicado)}</Dato>}
           {anticipo > 0.005 && <Dato etiqueta="Anticipo (sin documento)">{fmt(anticipo)}</Dato>}
           {pago.referencia && <Dato etiqueta="Referencia">{pago.referencia}</Dato>}

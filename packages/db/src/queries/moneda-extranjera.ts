@@ -11,7 +11,7 @@
 import { and, desc, eq, inArray, lte } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
-import { documentosCompra, empresas, monedas, pagos, pagosDocumentos, tiposCambio } from "../schema";
+import { asientosLineas, documentosCompra, documentosVenta, empresas, monedas, pagos, pagosDocumentos, planCuentas, tiposCambio } from "../schema";
 import { aplicacionesVigentes } from "./anticipos-compra";
 
 type Exec = Pick<typeof db, "select"> | Tx;
@@ -173,5 +173,49 @@ export async function valorLibroCompra(
       aplicados.reduce((a, p) => a + Number(p.monto ?? 0), 0) -
       anticipos.reduce((a, p) => a + Number(p.proveedor ?? 0), 0),
     decimales,
+  );
+}
+
+/**
+ * Lo mismo para una factura o nota de débito de venta. Parte de lo que su asiento dejó en la
+ * cuenta del cliente (las ventas se contabilizan con cuatro decimales, sin redondear a la
+ * moneda funcional), menos sus notas de crédito y los cobros vigentes: así la cuenta queda en cero.
+ */
+export async function valorLibroVenta(exec: Exec, empresaId: string, documentoId: string): Promise<number> {
+  const [doc] = await exec
+    .select({ asientoId: documentosVenta.asientoId })
+    .from(documentosVenta)
+    .where(and(eq(documentosVenta.id, documentoId), eq(documentosVenta.empresaId, empresaId)));
+  if (!doc?.asientoId) throw new Error("El documento no existe o no está contabilizado");
+  const notas = await exec
+    .select({ asientoId: documentosVenta.asientoId })
+    .from(documentosVenta)
+    .where(and(
+      eq(documentosVenta.empresaId, empresaId),
+      eq(documentosVenta.documentoReferenciaId, documentoId),
+      eq(documentosVenta.clase, "Nota de Crédito"),
+      eq(documentosVenta.estado, "contabilizado"),
+    ));
+  const lineas = await exec
+    .select({ debe: asientosLineas.montoDebeFuncional, haber: asientosLineas.montoHaberFuncional })
+    .from(asientosLineas)
+    .innerJoin(planCuentas, eq(planCuentas.id, asientosLineas.cuentaId))
+    .where(and(
+      inArray(asientosLineas.asientoId, [doc.asientoId, ...notas.map((n) => n.asientoId!)]),
+      eq(planCuentas.tipoCuenta, "Cliente"),
+    ));
+  const cobrado = await exec
+    .select({ monto: pagosDocumentos.montoAplicadoFuncional })
+    .from(pagosDocumentos)
+    .innerJoin(pagos, eq(pagos.id, pagosDocumentos.pagoId))
+    .where(and(
+      eq(pagos.empresaId, empresaId),
+      eq(pagos.estado, "contabilizado"),
+      eq(pagosDocumentos.documentoVentaId, documentoId),
+    ));
+  return redondearA(
+    lineas.reduce((a, l) => a + Number(l.debe) - Number(l.haber), 0) -
+      cobrado.reduce((a, p) => a + Number(p.monto ?? 0), 0),
+    4,
   );
 }

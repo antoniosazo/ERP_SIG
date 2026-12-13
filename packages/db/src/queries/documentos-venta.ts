@@ -4,7 +4,7 @@ import {
   type DocumentoVentaClase,
   type GuardarDocumentoVentaInput,
 } from "@erp/shared";
-import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql, ne } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import {
@@ -295,6 +295,25 @@ async function saldoNotaCreditoDeFactura(
     .filter((n) => n.id !== opts.excluirDocId)
     .reduce((a, n) => a + Number(n.montoTotal), 0);
   return Number(factura.montoTotal) - consumido;
+}
+
+/**
+ * Una nota de crédito rebaja la deuda al tipo de cambio con que la factura la registró; a otra
+ * tasa dejaría pesos en la cuenta del cliente que ningún cobro podría saldar. Null si no aplica.
+ */
+async function tipoCambioDeFactura(tx: Tx, empresaId: string, clase: string, facturaId: string | null | undefined) {
+  if (clase !== "Nota de Crédito" || !facturaId) return null;
+  // Solo en moneda extranjera: en pesos la tasa no es de fiar (no se exige que sea 1).
+  const [factura] = await tx
+    .select({ tc: documentosVenta.tipoCambio })
+    .from(documentosVenta)
+    .innerJoin(empresas, eq(empresas.id, documentosVenta.empresaId))
+    .where(and(
+      eq(documentosVenta.id, facturaId),
+      eq(documentosVenta.empresaId, empresaId),
+      ne(documentosVenta.monedaId, empresas.monedaFuncionalId),
+    ));
+  return factura ? Number(factura.tc) : null;
 }
 
 // ── Lecturas ─────────────────────────────────────────────────────────────────
@@ -655,7 +674,7 @@ async function guardarDocumentoVentaTx(
       fechaContabilizacion: input.fechaContabilizacion,
       numAtCard: input.numAtCard || null,
       monedaId: input.monedaId,
-      tipoCambio: input.tipoCambio.toString(),
+      tipoCambio: ((await tipoCambioDeFactura(tx, empresaId, antes.clase, input.documentoReferenciaId)) ?? input.tipoCambio).toString(),
       descuentoGlobalPct: (input.descuentoGlobalPct ?? 0).toString(),
       glosa: input.glosa || null,
       documentoReferenciaId: input.documentoReferenciaId ?? null,
@@ -765,6 +784,11 @@ async function construirAsientoVenta(
     errores.push(
       `El periodo ${periodo.anio}-${String(periodo.mes).padStart(2, "0")} está bloqueado.`,
     );
+  }
+
+  const tcFactura = await tipoCambioDeFactura(tx, empresaId, doc.clase, doc.documentoReferenciaId);
+  if (tcFactura != null && Math.abs(Number(doc.tipoCambio) - tcFactura) > 0.0000001) {
+    errores.push(`La nota de crédito usa el tipo de cambio de su factura (${tcFactura}): guárdala de nuevo.`);
   }
 
   if (doc.clase === "Nota de Crédito" && doc.documentoReferenciaId) {

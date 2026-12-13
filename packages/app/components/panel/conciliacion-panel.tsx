@@ -271,7 +271,7 @@ function Resumen({ datos }: { datos: DatosConciliacion }) {
   const r = datos.resumen;
   const filas: [string, number][] = [
     ["Saldo según libros", r.saldoLibros],
-    ["Ajuste por lo que está en libros y no en la cartola", -r.pendienteLibros],
+    ["Ajuste por lo que está en libros y no en la cartola", 0 - r.pendienteLibros],
     ["Ajuste por lo que está en la cartola y no en libros", r.pendienteCartola],
     ...(r.diferenciaApertura !== 0 ? ([["Ajuste por diferencia de apertura", -r.diferenciaApertura]] as [string, number][]) : []),
   ];

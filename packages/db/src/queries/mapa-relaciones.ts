@@ -17,6 +17,8 @@ import {
   pagos,
   pagosDocumentos,
   terceros,
+  empresas,
+  monedas,
 } from "../schema";
 
 /**
@@ -252,18 +254,21 @@ async function expandir(empresaId: string, f: Frontera): Promise<Arista[]> {
             compraId: pagosDocumentos.documentoCompraId,
             ventaId: pagosDocumentos.documentoVentaId,
             monto: sql<string>`sum(${pagosDocumentos.montoAplicado})`,
+            moneda: sql<string | null>`case when ${pagos.monedaId} <> ${empresas.monedaFuncionalId} then ${monedas.codigo} end`,
           })
           .from(pagosDocumentos)
           .innerJoin(pagos, and(eq(pagos.id, pagosDocumentos.pagoId), eq(pagos.empresaId, empresaId)))
+          .innerJoin(empresas, eq(empresas.id, pagos.empresaId))
+          .innerJoin(monedas, eq(monedas.id, pagos.monedaId))
           .where(condPagos)
-          .groupBy(pagosDocumentos.pagoId, pagosDocumentos.documentoCompraId, pagosDocumentos.documentoVentaId);
+          .groupBy(pagosDocumentos.pagoId, pagosDocumentos.documentoCompraId, pagosDocumentos.documentoVentaId, pagos.monedaId, empresas.monedaFuncionalId, monedas.codigo);
         for (const r of filas) {
           const doc: RefMapa | null = r.compraId
             ? { tabla: "documentos_compra", id: r.compraId }
             : r.ventaId
               ? { tabla: "documentos_venta", id: r.ventaId }
               : null;
-          if (doc) out.push(arista(doc, { tabla: "pagos", id: r.pagoId }, "pago", `$${pesos(r.monto)} aplicado`));
+          if (doc) out.push(arista(doc, { tabla: "pagos", id: r.pagoId }, "pago", `${r.moneda ? `${r.moneda} ` : "$"}${pesos(r.monto)} aplicado`));
         }
       })(),
     );

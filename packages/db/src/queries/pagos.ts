@@ -31,7 +31,7 @@ import { cargarMaestros } from "./asientos-manuales";
 import { resolverLineasAsiento } from "./asientos-manuales-reglas";
 import { obtenerAsientoCompraContabilizado } from "./documentos-compra";
 import { periodoDe } from "./periodos";
-import { contextoMoneda, redondearA, valorLibroCompra } from "./moneda-extranjera";
+import { contextoMoneda, redondearA, valorLibroCompra, valorLibroVenta } from "./moneda-extranjera";
 import { agravaDescubierto, descubiertoDeAnticipos, saldosAnticipos } from "./anticipos-compra";
 import { saldosDocumentos } from "./pagos-saldos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
@@ -39,6 +39,8 @@ import { sembrarSeriesPago, siguienteCodigo } from "./series";
 
 const redondear = (n: number) => Math.round(n * 100) / 100;
 const TOLERANCIA = 0.01;
+// En moneda extranjera la holgura es de medio centavo: un centavo ya son pesos en el mayor.
+const toleranciaSaldo = (monedaExtranjera: string | null) => (monedaExtranjera ? 0.005 : TOLERANCIA);
 
 /**
  * Mismas reglas que los documentos: compras se bloquea con "Bloqueado excepto ventas"; ventas no.
@@ -123,11 +125,10 @@ export async function listarDocumentosAbiertos(
         fechaVencimiento: d.fechaVencimiento,
         total: Number(d.montoTotal),
         saldo: saldos.get(d.id)?.saldo ?? 0,
-        // Aún no se pueden cobrar, pero hay que mostrar en qué moneda están.
         monedaExtranjera: extranjeras.get(d.monedaId) ?? null,
         tipoCambio: Number(d.tipoCambio),
       }))
-      .filter((d) => d.saldo > TOLERANCIA);
+      .filter((d) => d.saldo > toleranciaSaldo(d.monedaExtranjera));
   }
   const docs = await db
     .select()
@@ -156,7 +157,7 @@ export async function listarDocumentosAbiertos(
       monedaExtranjera: extranjeras.get(d.monedaId) ?? null,
       tipoCambio: Number(d.tipoCambio),
     }))
-    .filter((d) => d.saldo > TOLERANCIA);
+    .filter((d) => d.saldo > toleranciaSaldo(d.monedaExtranjera));
 }
 
 // ── Registrar (contabiliza al guardar) ──────────────────────────────────────
@@ -219,7 +220,7 @@ async function lineasDirectas(tx: Tx, empresaId: string, cuentas: NonNullable<Re
 async function exigirDocumentosPagables(
   tx: Tx,
   empresaId: string,
-  datos: { tabla: "venta" | "compra"; terceroId: string; monedaFuncionalId: string; aplicaciones: { documentoId: string; monto: number }[] },
+  datos: { tabla: "venta" | "compra"; terceroId: string; aplicaciones: { documentoId: string; monto: number }[] },
 ): Promise<string> {
   const esRecibido = datos.tabla === "venta";
   const docIds = datos.aplicaciones.map((a) => a.documentoId);
@@ -248,6 +249,8 @@ async function exigirDocumentosPagables(
         .from(documentosCompra)
         .where(and(eq(documentosCompra.empresaId, empresaId), inArray(documentosCompra.id, docIds)))
         .for("update");
+  const [empresa] = await tx.select({ monedaId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
+  const funcionalId = empresa!.monedaId;
   const docPorId = new Map(docs.map((d) => [d.id, d]));
   const saldos = await saldosDocumentos(tx, empresaId, datos.tabla, docIds);
   let monedaId: string | null = null;
@@ -259,15 +262,12 @@ async function exigirDocumentosPagables(
     if (d.estado !== "contabilizado") throw new Error(`El documento ${etiqueta} no está contabilizado`);
     const pagable = esRecibido ? TIPO_DOC_PAGABLE_VENTA.has(d.tipo) : TIPO_DOC_PAGABLE_COMPRA.has(d.tipo);
     if (!pagable) throw new Error(`El documento ${etiqueta} no admite pagos (solo facturas y notas de débito)`);
-    if (esRecibido && d.monedaId !== datos.monedaFuncionalId) {
-      throw new Error(`El documento ${etiqueta} está en moneda extranjera: los cobros en moneda extranjera aún no están habilitados`);
-    }
     if (monedaId && d.monedaId !== monedaId) {
       throw new Error("Un pago solo puede aplicarse a documentos de una misma moneda.");
     }
     monedaId = d.monedaId;
     const saldo = saldos.get(a.documentoId)?.saldo ?? 0;
-    if (a.monto > saldo + TOLERANCIA) {
+    if (a.monto > saldo + (d.monedaId === funcionalId ? TOLERANCIA : 0.005)) {
       throw new Error(`El monto aplicado al documento ${etiqueta} (${a.monto}) supera su saldo (${saldo})`);
     }
   }
@@ -402,7 +402,6 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
       monedaPagoId = await exigirDocumentosPagables(tx, empresaId, {
         tabla: tablaDoc,
         terceroId: input.terceroId!,
-        monedaFuncionalId: empresa.monedaFuncionalId!,
         aplicaciones: input.aplicaciones,
       });
     }
@@ -423,7 +422,11 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
       if (tc <= 0 || Math.abs(tc - 1) < 0.000001) {
         throw new Error(`Indica el tipo de cambio del ${moneda.codigo} en la fecha del pago.`);
       }
-      if (totalMedios - totalAplicado > 0.005) {
+      // Exactos: la cuenta del cliente o proveedor sale por el total de los medios.
+      if (totalAplicado - totalMedios > 0.001) {
+        throw new Error("Los medios de pago no cubren lo aplicado a los documentos.");
+      }
+      if (totalMedios - totalAplicado > 0.001) {
         throw new Error("Los anticipos en moneda extranjera aún no están habilitados: el pago debe ser igual a lo aplicado a documentos.");
       }
       if (mediosResueltos.some((m) => m.metodo.tipo === "Cheque")) {
@@ -446,25 +449,32 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
         const funcional = c.modo === "Funcional" || c.modo === "Local";
         if (funcional) soloFuncional.add(c.id);
         if (funcional && c.id === cuentaTercero) {
-          throw new Error(`La cuenta ${c.codigo} del proveedor solo admite la moneda funcional: asígnale al proveedor una cuenta por pagar con modo de moneda "Cualquiera".`);
+          throw new Error(`La cuenta ${c.codigo} del ${esRecibido ? "cliente" : "proveedor"} solo admite la moneda funcional: asígnale una cuenta por ${esRecibido ? "cobrar" : "pagar"} con modo de moneda "Cualquiera".`);
         }
         if (c.modo === "Extranjera fija" && c.fija !== monedaPagoId) {
           throw new Error(`La cuenta ${c.codigo} está fijada a otra moneda.`);
         }
       }
-      const saldos = await saldosDocumentos(tx, empresaId, "compra", docIds);
+      const saldos = await saldosDocumentos(tx, empresaId, tablaDoc, docIds);
+      const tablaTc = esRecibido ? documentosVenta : documentosCompra;
       for (const a of input.aplicaciones) {
-        const [doc] = await tx
-          .select({ tc: documentosCompra.tipoCambio })
-          .from(documentosCompra)
-          .where(eq(documentosCompra.id, a.documentoId));
+        const [doc] = await tx.select({ tc: tablaTc.tipoCambio }).from(tablaTc).where(eq(tablaTc.id, a.documentoId));
         // El último pago descarga exactamente lo que queda en libros, sin residuos.
         const saldaTodo = a.monto >= (saldos.get(a.documentoId)?.saldo ?? 0) - 0.005;
         funcionalPorDoc.set(
           a.documentoId,
           saldaTodo
-            ? await valorLibroCompra(tx, empresaId, a.documentoId, moneda.decimales)
-            : redondearA(a.monto * Number(doc!.tc), moneda.decimales),
+            ? esRecibido
+              ? await valorLibroVenta(tx, empresaId, a.documentoId)
+              : await valorLibroCompra(tx, empresaId, a.documentoId, moneda.decimales)
+            : // Las ventas están en libros con cuatro decimales: descargarlas igual evita pesos sueltos.
+              redondearA(a.monto * Number(doc!.tc), esRecibido ? 4 : moneda.decimales),
+        );
+      }
+      // Una nota de crédito antigua a otra tasa puede dejar los libros al revés.
+      if ([...funcionalPorDoc.values()].some((v) => v < 0)) {
+        throw new Error(
+          "El valor en libros de un documento no cuadra con su saldo: revisa sus notas de crédito (tipo de cambio) antes de registrarlo.",
         );
       }
       cuentaDiferenciaCambio = await resolverCuentaGeneral(tx, empresaId, "compra", "diferencia_cambio");
@@ -620,15 +630,16 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
         )
       : [
           esRecibido
-            ? linea(cuentaTercero!, 0, totalMedios, tercero!.id, glosa)
+            ? linea(cuentaTercero!, 0, totalMedios, tercero!.id, glosa, extranjera ? { debe: 0, haber: libros } : undefined)
             : linea(cuentaTercero!, totalMedios, 0, tercero!.id, glosa, extranjera ? { debe: libros, haber: 0 } : undefined),
         ];
     const lineasAsiento = esRecibido ? [...lineasMedios, ...contrapartida] : [...contrapartida, ...lineasMedios];
     if (extranjera) {
-      // Lo que se pagó de más o de menos en pesos respecto de los libros.
+      // Lo que se pagó o cobró de más o de menos en pesos respecto de los libros. Con cuatro
+      // decimales, porque los libros de una venta pueden traerlos.
       const diferencia = redondearA(
         lineasAsiento.reduce((a, l) => a + Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional), 0),
-        moneda.decimales,
+        4,
       );
       if (diferencia !== 0) {
         if (!cuentaDiferenciaCambio) {
@@ -833,7 +844,6 @@ export async function aplicarSaldoPago(
     const moneda = await exigirDocumentosPagables(tx, empresaId, {
       tabla: esRecibido ? "venta" : "compra",
       terceroId: pago.terceroId,
-      monedaFuncionalId: pago.monedaFuncionalId,
       aplicaciones: nuevas,
     });
     if (moneda !== pago.monedaFuncionalId) throw new Error("Por ahora solo se aplica a documentos en la moneda funcional.");

@@ -47,8 +47,6 @@ type MedioForm = {
 };
 
 const fmt = (n: number) => n.toLocaleString("es-CL");
-/** Los cobros en moneda extranjera todavía no existen; los pagos a proveedores sí. */
-const cobrable = (tipo: PagoTipo, d: { monedaExtranjera: string | null }) => tipo === "Efectuado" || !d.monedaExtranjera;
 const hoy = () => new Date().toISOString().slice(0, 10);
 const num = (s: string) => {
   const n = Number(s.replace(",", "."));
@@ -133,7 +131,7 @@ export function PagoForm({
         return;
       }
       setDocs(r.documentos);
-      const objetivo = r.documentos.find((d) => d.id === documentoInicialId && cobrable(tipo, d));
+      const objetivo = r.documentos.find((d) => d.id === documentoInicialId);
       if (objetivo) setSeleccion({ [objetivo.id]: String(objetivo.saldo) });
     });
   }, [documentoInicialId, empresaId, terceroInicialId, tipo]);
@@ -159,7 +157,11 @@ export function PagoForm({
   // Con un solo medio y sin edición manual, su monto es lo aplicado a documentos o a cuentas
   // (o lo que dice la cartola, si se viene de ahí).
   const montoAutomatico = medios.length === 1 && !medioManual;
-  const montoBase = desdeCartola?.monto ?? totalAsignado;
+  // La moneda del pago es la de los documentos seleccionados.
+  const marcados = directo ? [] : docs.filter((d) => d.id in seleccion);
+  const moneda = marcados[0]?.monedaExtranjera ?? null;
+  // La cartola viene en pesos: no sirve como monto de un cobro o pago en otra moneda.
+  const montoBase = (moneda ? undefined : desdeCartola?.monto) ?? totalAsignado;
   const montoDe = (m: MedioForm) => (montoAutomatico ? (montoBase ? String(montoBase) : "") : m.monto);
   const totalMedios = medios.reduce((a, m) => a + num(montoDe(m)), 0);
 
@@ -169,12 +171,10 @@ export function PagoForm({
   const descuadrado = directo
     ? Math.abs(faltante) > 0.005 || lineas.some((l) => !l.cuentaId || num(l.monto) <= 0)
     : faltante > 0.005;
-  // La moneda del pago es la de los documentos seleccionados.
-  const marcados = directo ? [] : docs.filter((d) => d.id in seleccion);
-  const moneda = marcados[0]?.monedaExtranjera ?? null;
   const monedasMezcladas = marcados.some((d) => d.monedaExtranjera !== moneda);
   const tc = num(tipoCambio);
-  const enPesos = moneda ? Math.round(totalMedios * tc) : 0;
+  // Cada medio se convierte por separado, como en el asiento.
+  const enPesos = moneda ? medios.reduce((a, m) => a + Math.round(num(montoDe(m)) * tc), 0) : 0;
   const enLibros = moneda
     ? marcados.reduce((a, d) => a + Math.round(num(seleccion[d.id] ?? "") * d.tipoCambio), 0)
     : 0;
@@ -360,15 +360,10 @@ export function PagoForm({
                       return (
                         <tr key={d.id} className="border-t">
                           <td className="px-3 py-2">
-                            <input type="checkbox" checked={marcado} disabled={!cobrable(tipo, d)} onChange={() => alternarDoc(d)} aria-label={`Seleccionar ${d.numeroInterno ?? d.folio}`} />
+                            <input type="checkbox" checked={marcado} onChange={() => alternarDoc(d)} aria-label={`Seleccionar ${d.numeroInterno ?? d.folio}`} />
                           </td>
                           <td className="px-3 py-2">
                               {d.tipo} <span className="font-mono text-muted-foreground">{d.numeroInterno}</span>
-                            {!cobrable(tipo, d) && (
-                              <span className="block text-xs text-muted-foreground">
-                                En {d.monedaExtranjera}: el cobro en moneda extranjera aún no está disponible
-                              </span>
-                            )}
                           </td>
                           <td className="px-3 py-2 font-mono">{d.folio ?? "—"}</td>
                           <td className="px-3 py-2">{d.fechaEmision}</td>
@@ -501,21 +496,21 @@ export function PagoForm({
       {moneda && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Pago en {moneda}</CardTitle>
+            <CardTitle className="text-base">{meta.accion === "cobro" ? "Cobro" : "Pago"} en {moneda}</CardTitle>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-2">
-              <Label htmlFor="tipoCambio">Tipo de cambio del pago (pesos por 1 {moneda})</Label>
+              <Label htmlFor="tipoCambio">Tipo de cambio del {meta.accion} (pesos por 1 {moneda})</Label>
               <Input id="tipoCambio" type="number" step="0.000001" min="0" value={tipoCambio} onChange={(e) => setTipoCambio(e.target.value)} />
             </div>
             {tc > 0 && (
               <div className="space-y-1 text-sm sm:col-span-2 lg:col-span-3">
-                <p>Salen del banco: <span className="tabular-nums">$ {fmt(enPesos)}</span></p>
+                <p>{meta.accion === "cobro" ? "Entran al banco" : "Salen del banco"}: <span className="tabular-nums">$ {fmt(enPesos)}</span></p>
                 <p>Registrado en libros: <span className="tabular-nums">$ {fmt(enLibros)}</span></p>
                 <p className="text-muted-foreground">
                   {enPesos === enLibros
                     ? "Sin diferencia de cambio."
-                    : `${enPesos > enLibros ? "Pérdida" : "Ganancia"} por diferencia de cambio: $ ${fmt(Math.abs(enPesos - enLibros))}`}
+                    : `${enPesos > enLibros === (meta.accion === "cobro") ? "Ganancia" : "Pérdida"} por diferencia de cambio: $ ${fmt(Math.abs(enPesos - enLibros))}`}
                 </p>
               </div>
             )}
