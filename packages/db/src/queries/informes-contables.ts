@@ -1,9 +1,9 @@
 import { and, eq, lte, gte, sql } from "drizzle-orm";
 import { db } from "../client";
 import { asientosContables, asientosLineas, planCuentas } from "../schema";
+import { decimalesDeEmpresa, redondearSaldo, sinRuido } from "./moneda-extranjera";
 import { listarPlanCuentasDeEmpresa } from "./plan-cuentas";
 
-const redondear = (n: number) => Math.round(n * 100) / 100;
 const CLASES_BALANCE = ["Activo", "Pasivo", "Patrimonio"];
 const CLASES_RESULTADO = ["Ingresos", "Costos y Gastos"];
 const porCodigo = (a: string, b: string) => a.localeCompare(b, "es", { numeric: true });
@@ -68,10 +68,10 @@ export async function balanceOchoColumnas(empresaId: string, hasta: string) {
     .groupBy(planCuentas.id, planCuentas.codigoCuenta, planCuentas.nombreCuenta, planCuentas.clase)
     .orderBy(planCuentas.codigoCuenta);
 
-  const filas: FilaBalance[] = [...rows].sort((a, b) => porCodigo(a.codigo, b.codigo)).map((r) => {
+  const calculadas: FilaBalance[] = [...rows].sort((a, b) => porCodigo(a.codigo, b.codigo)).map((r) => {
     const debe = Number(r.debe);
     const haber = Number(r.haber);
-    const neto = redondear(debe - haber);
+    const neto = sinRuido(debe - haber);
     const deudor = neto > 0 ? neto : 0;
     const acreedor = neto < 0 ? -neto : 0;
     const esBalance = CLASES_BALANCE.includes(r.clase);
@@ -81,8 +81,8 @@ export async function balanceOchoColumnas(empresaId: string, hasta: string) {
       codigo: r.codigo,
       nombre: r.nombre,
       clase: r.clase,
-      debe: redondear(debe),
-      haber: redondear(haber),
+      debe,
+      haber,
       deudor,
       acreedor,
       activo: esBalance ? deudor : 0,
@@ -92,28 +92,41 @@ export async function balanceOchoColumnas(empresaId: string, hasta: string) {
     };
   });
 
-  const totales = columnasVacias();
-  for (const f of filas) {
-    for (const k of Object.keys(totales) as (keyof TotalesBalance)[]) totales[k] = redondear(totales[k] + f[k]);
+  const exactos = columnasVacias();
+  const columnas = Object.keys(exactos) as (keyof TotalesBalance)[];
+  for (const f of calculadas) {
+    for (const k of columnas) exactos[k] = sinRuido(exactos[k] + f[k]);
   }
   // El resultado del ejercicio cuadra ambos bloques: una utilidad se suma a pérdida (resultados) y a pasivo (inventario).
-  const resultadoEjercicio = redondear(totales.ganancia - totales.perdida);
-  const conResultado = { ...totales };
-  if (resultadoEjercicio >= 0) {
-    conResultado.perdida = redondear(totales.perdida + resultadoEjercicio);
-    conResultado.pasivo = redondear(totales.pasivo + resultadoEjercicio);
+  const resultado = sinRuido(exactos.ganancia - exactos.perdida);
+  const sumados = { ...exactos };
+  if (resultado >= 0) {
+    sumados.perdida = sinRuido(exactos.perdida + resultado);
+    sumados.pasivo = sinRuido(exactos.pasivo + resultado);
   } else {
-    conResultado.ganancia = redondear(totales.ganancia - resultadoEjercicio);
-    conResultado.activo = redondear(totales.activo - resultadoEjercicio);
+    sumados.ganancia = sinRuido(exactos.ganancia - resultado);
+    sumados.activo = sinRuido(exactos.activo - resultado);
   }
 
   const cuadra = {
-    sumas: Math.abs(totales.debe - totales.haber) < 0.01,
-    saldos: Math.abs(totales.deudor - totales.acreedor) < 0.01,
-    inventario: Math.abs(conResultado.activo - conResultado.pasivo) < 0.01,
-    resultados: Math.abs(conResultado.perdida - conResultado.ganancia) < 0.01,
+    sumas: Math.abs(exactos.debe - exactos.haber) < 0.01,
+    saldos: Math.abs(exactos.deudor - exactos.acreedor) < 0.01,
+    inventario: Math.abs(sumados.activo - sumados.pasivo) < 0.01,
+    resultados: Math.abs(sumados.perdida - sumados.ganancia) < 0.01,
   };
-  return { filas, totales, resultadoEjercicio, conResultado, cuadra };
+  const { funcional: decimales } = await decimalesDeEmpresa(db, empresaId);
+  const redondo = <T extends TotalesBalance>(f: T): T => {
+    const salida = { ...f };
+    for (const k of columnas) (salida as TotalesBalance)[k] = redondearSaldo(f[k], decimales);
+    return salida;
+  };
+  return {
+    filas: calculadas.map(redondo),
+    totales: redondo(exactos),
+    resultadoEjercicio: redondearSaldo(resultado, decimales),
+    conResultado: redondo(sumados),
+    cuadra,
+  };
 }
 
 // ── Estado de resultados ────────────────────────────────────────────────────
@@ -160,6 +173,7 @@ export async function estadoResultados(empresaId: string, desde: string, hasta: 
     hijos.set(c.cuentaPadreId, [...(hijos.get(c.cuentaPadreId) ?? []), c]);
   }
 
+  const { funcional: decimales } = await decimalesDeEmpresa(db, empresaId);
   const construir = (clase: "Ingresos" | "Costos y Gastos") => {
     const signo = clase === "Ingresos" ? -1 : 1; // monto positivo del lado natural de la sección
     const filas: FilaResultado[] = [];
@@ -170,21 +184,20 @@ export async function estadoResultados(empresaId: string, desde: string, hasta: 
       const posicion = filas.length;
       filas.push({ cuentaId: c.id, codigo: c.codigoCuenta, nombre: c.nombreCuenta, nivel, esTitulo: hijas.length > 0, monto: 0 });
       for (const h of hijas) monto += visitar(h, nivel + 1);
-      monto = redondear(monto);
-      filas[posicion]!.monto = monto;
+      filas[posicion]!.monto = redondearSaldo(monto, decimales);
       return monto;
     };
     let total = 0;
     for (const raiz of (hijos.get(null) ?? []).filter((c) => c.clase === clase)) total += visitar(raiz, 0);
     // Solo lo que tiene movimiento (o cuelga de algo que lo tiene).
-    return { filas: filas.filter((f) => Math.abs(f.monto) > 0.004), total: redondear(total) };
+    return { filas: filas.filter((f) => f.monto !== 0), total: redondearSaldo(total, decimales), exacto: sinRuido(total) };
   };
 
   const ingresos = construir("Ingresos");
   const gastos = construir("Costos y Gastos");
   return {
-    ingresos,
-    gastos,
-    resultado: redondear(ingresos.total - gastos.total),
+    ingresos: { filas: ingresos.filas, total: ingresos.total },
+    gastos: { filas: gastos.filas, total: gastos.total },
+    resultado: redondearSaldo(ingresos.exacto - gastos.exacto, decimales),
   };
 }

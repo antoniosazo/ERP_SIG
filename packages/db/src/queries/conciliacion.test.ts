@@ -4,7 +4,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { RegistrarPagoInput } from "@erp/shared";
 import { config } from "dotenv";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import pg from "pg";
 import type { DatosConciliacion } from "./conciliacion";
 
@@ -282,10 +282,10 @@ describe("conciliación bancaria", { skip: !disponible && "sin Postgres local co
       // Entrada y salida dentro de un mismo asiento: no es una anulación.
       await m.guardarAsientoManual(empresa, {
         fecha: "2026-10-01", glosa: "Ida y vuelta", tipo: "traspaso", libro: "Ambos", contabilizar: true,
-        lineas: [{ cuentaId: cta.banco, debe: 500.5, haber: 0 }, { cuentaId: cta.banco, debe: 0, haber: 500.5 }],
+        lineas: [{ cuentaId: cta.banco, debe: 500, haber: 0 }, { cuentaId: cta.banco, debe: 0, haber: 500 }],
       }, null, ctx);
       const d = await ver("2026-10-31");
-      const propias = d.lineas.filter((l) => Math.abs(l.monto) === 500.5).map((l) => l.id);
+      const propias = d.lineas.filter((l) => Math.abs(l.monto) === 500).map((l) => l.id);
       assert.equal(propias.length, 2);
       assert.ok(!d.sugerencias.some((s) => s.lineaIds.some((id) => propias.includes(id))));
 
@@ -312,7 +312,7 @@ describe("conciliación bancaria", { skip: !disponible && "sin Postgres local co
 
       const asiento = await m.guardarAsientoManual(empresa, {
         fecha: "2026-11-03", glosa: "Ida y vuelta anulada", tipo: "traspaso", libro: "Ambos", contabilizar: true,
-        lineas: [{ cuentaId: cta.banco, debe: 700.5, haber: 0 }, { cuentaId: cta.banco, debe: 0, haber: 700.5 }],
+        lineas: [{ cuentaId: cta.banco, debe: 700, haber: 0 }, { cuentaId: cta.banco, debe: 0, haber: 700 }],
       }, null, ctx);
       await m.anularAsientoManual(empresa, asiento.id, { fecha: "2026-11-04", motivo: "x" }, ctx);
       const d = await ver("2026-11-30");
@@ -329,6 +329,59 @@ describe("conciliación bancaria", { skip: !disponible && "sin Postgres local co
       const grupo = d.conciliados.find((g) => g.movimientos.some((x) => x.id === mov));
       assert.deepEqual(grupo?.lineas.map((l) => l.monto), [4321]);
       cuadra(d);
+    });
+  });
+
+  const manual = (fecha: string, lineas: { cuentaId: string; debe: number; haber: number }[]) =>
+    m.guardarAsientoManual(empresa, { fecha, glosa: "Decimales", tipo: "traspaso", libro: "Ambos", contabilizar: true, lineas }, null, ctx);
+
+  test("un asiento manual en pesos no lleva centavos, salvo para dejar en cero una fracción antigua", async () => {
+    await m.conFirma(firma, async () => {
+      const dosLineas = (debe: string, haber: string, monto: number) => [{ cuentaId: debe, debe: monto, haber: 0 }, { cuentaId: haber, debe: 0, haber: monto }];
+      await assert.rejects(manual("2026-11-20", dosLineas(cta.cartera, cta.ingreso, 0.25)), /admite 0 decimales/);
+      // Como quedaba antes: 0,25 en una cuenta de balance.
+      const antiguo = await manual("2026-11-20", dosLineas(cta.cartera, cta.ingreso, 1));
+      await m.db.update(m.asientosLineas).set({ montoDebeFuncional: "0.25" }).where(and(eq(m.asientosLineas.asientoId, antiguo.id), eq(m.asientosLineas.cuentaId, cta.cartera)));
+      await m.db.update(m.asientosLineas).set({ montoHaberFuncional: "0.25" }).where(and(eq(m.asientosLineas.asientoId, antiguo.id), eq(m.asientosLineas.cuentaId, cta.ingreso)));
+      const saldo = async () => Number((await m.db.execute(sql`select coalesce(sum(monto_debe_funcional - monto_haber_funcional), 0) as s from asientos_lineas where cuenta_id = ${cta.cartera}`)).rows[0]!.s);
+      const antes = await saldo();
+      assert.equal(antes % 1, 0.25);
+      await assert.rejects(manual("2026-11-21", dosLineas(cta.gasto, cta.cartera, 0.25)), /admite 0 decimales/);
+      // El saldo no se puede descargar dos veces en el mismo asiento; repartido en dos líneas, sí.
+      const abono = (monto: number) => ({ cuentaId: cta.cartera, debe: 0, haber: monto });
+      await assert.rejects(manual("2026-11-21", [{ cuentaId: cta.gasto, debe: antes * 2, haber: 0 }, abono(antes), abono(antes)]), /admite 0 decimales/);
+      assert.equal((await m.saldosDelPlan(empresa, "2026-12-31")).descuadre, 0);
+      await manual("2026-11-21", [{ cuentaId: cta.gasto, debe: antes, haber: 0 }, abono(0.1), abono(Math.round((antes - 0.1) * 1e4) / 1e4)]);
+      assert.equal(await saldo(), 0);
+
+      // Una reversión programada de un asiento antiguo con fracción copia sus montos tal cual.
+      const viejo = await manual("2026-11-22", dosLineas(cta.gasto, cta.cartera, 500));
+      await m.db.update(m.asientosLineas).set({ montoDebeFuncional: "500.5" }).where(and(eq(m.asientosLineas.asientoId, viejo.id), eq(m.asientosLineas.cuentaId, cta.gasto)));
+      await m.db.update(m.asientosLineas).set({ montoHaberFuncional: "500.5" }).where(and(eq(m.asientosLineas.asientoId, viejo.id), eq(m.asientosLineas.cuentaId, cta.cartera)));
+      await m.db.update(m.asientosContables).set({ fechaReversa: "2026-11-23" }).where(eq(m.asientosContables.id, viejo.id));
+      const r = await m.ejecutarReversionesPendientes(empresa, "2026-11-30", ctx);
+      assert.deepEqual([r.hechas.length, r.errores], [1, []]);
+      assert.equal(await saldo(), 0);
+    });
+  });
+
+  test("el mayor y el balance entregan pesos sin decimales", async () => {
+    await m.conFirma(firma, async () => {
+      const b = await m.balanceOchoColumnas(empresa, "2026-12-31");
+      assert.ok(b.filas.every((f) => [f.debe, f.haber, f.deudor, f.acreedor].every(Number.isInteger)));
+      assert.equal(b.cuadra.sumas, true);
+      const mayor = await m.movimientosCuenta(empresa, cta.ingreso, "2026-01-01", "2026-12-31");
+      assert.ok([mayor!.totalDebe, mayor!.totalHaber, mayor!.saldoFinal].every(Number.isInteger));
+    });
+  });
+
+  test("la cartola manual usa los decimales de la cuenta y la importada acepta lo del banco", async () => {
+    await m.conFirma(firma, async () => {
+      await assert.rejects(enBanco(10.5, "2026-12-02"), /admite 0 decimales/);
+      await enBanco(10.55, "2026-12-02", { cuenta: usd });
+      const previa = await m.previsualizarCartola(empresa, banco, [{ fecha: "2026-12-03", descripcion: "Interés", monto: 0.25 }], 0, 0.25);
+      assert.deepEqual([previa.cuadra, previa.totalAbonos], [true, 0.25]);
+      assert.equal((await m.previsualizarCartola(empresa, banco, [{ fecha: "2026-12-03", descripcion: "x", monto: 100 }], 0, 100.008)).cuadra, false);
     });
   });
 });

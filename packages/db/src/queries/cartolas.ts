@@ -5,15 +5,15 @@ import { db } from "../client";
 import type { Tx } from "../client";
 import { cartolas, cartolasMovimientos, conciliacionesCartola, cuentasBancarias } from "../schema";
 import { periodoDe } from "./periodos";
+import { decimalesDe, exigirDecimales, holguraDe } from "./moneda-extranjera";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 
-const EPSILON = 0.01;
-
-const redondear = (n: number) => Math.round(n * 100) / 100;
+/** Suma exacta a los cuatro decimales que guarda la base. */
+const sumar = (montos: number[]) => montos.reduce((a, x) => a + Math.round(x * 10_000), 0) / 10_000;
 
 /** Huella para deduplicar un movimiento entre cartolas de una misma cuenta (sección 5.4). */
 export function calcularHuella(cuentaBancariaId: string, f: Pick<FilaCartolaMapeada, "fecha" | "monto" | "nroDocumento" | "descripcion">) {
-  const base = `${cuentaBancariaId}|${f.fecha}|${redondear(f.monto).toFixed(2)}|${f.nroDocumento ?? ""}|${f.descripcion}`;
+  const base = `${cuentaBancariaId}|${f.fecha}|${(Math.round(f.monto * 100) / 100).toFixed(2)}|${f.nroDocumento ?? ""}|${f.descripcion}`;
   return createHash("sha256").update(base).digest("hex");
 }
 
@@ -62,7 +62,8 @@ export async function previsualizarCartola(
   saldoInicial: number,
   saldoFinal: number,
 ): Promise<PreviaCartola> {
-  await validarCuentaBancaria(empresaId, cuentaBancariaId);
+  const cuenta = await validarCuentaBancaria(empresaId, cuentaBancariaId);
+  const holgura = await holguraDe(db, cuenta.monedaId);
 
   const huellas = filasEntrada.map((f) => calcularHuella(cuentaBancariaId, f));
   const existentes = huellas.length
@@ -81,11 +82,11 @@ export async function previsualizarCartola(
     filas.push({ ...f, huella, duplicada: huellasExistentes.has(huella), error });
   }
 
-  const totalAbonos = redondear(filas.filter((f) => f.monto > 0).reduce((s, f) => s + f.monto, 0));
-  const totalCargos = redondear(Math.abs(filas.filter((f) => f.monto < 0).reduce((s, f) => s + f.monto, 0)));
-  const saldoCalculado = redondear(saldoInicial + totalAbonos - totalCargos);
-  const diferenciaCuadratura = redondear(saldoCalculado - saldoFinal);
-  const cuadra = Math.abs(diferenciaCuadratura) <= EPSILON;
+  const totalAbonos = sumar(filas.filter((f) => f.monto > 0).map((f) => f.monto));
+  const totalCargos = sumar(filas.filter((f) => f.monto < 0).map((f) => -f.monto));
+  const saldoCalculado = sumar([saldoInicial, totalAbonos, -totalCargos]);
+  const diferenciaCuadratura = sumar([saldoCalculado, -saldoFinal]);
+  const cuadra = Math.abs(diferenciaCuadratura) <= holgura;
 
   const [anterior] = await db
     .select({ saldoFinal: cartolas.saldoFinal, fechaHasta: cartolas.fechaHasta })
@@ -94,7 +95,7 @@ export async function previsualizarCartola(
     .orderBy(desc(cartolas.fechaHasta))
     .limit(1);
   const advertenciaSaldoAnterior =
-    anterior && Math.abs(Number(anterior.saldoFinal) - saldoInicial) > EPSILON
+    anterior && Math.abs(Number(anterior.saldoFinal) - saldoInicial) > holgura
       ? `El saldo inicial no coincide con el saldo final de la última cartola importada (${anterior.fechaHasta}: ${anterior.saldoFinal}). Revisa si falta un período.`
       : null;
 
@@ -175,7 +176,7 @@ export async function confirmarImportacionCartola(
   const previa = await previsualizarCartola(empresaId, cuentaBancariaId, input.filas, input.saldoInicial, input.saldoFinal);
   if (!previa.cuadra) {
     throw new Error(
-      `La cartola no cuadra: saldo inicial + abonos − cargos (${(input.saldoInicial + previa.totalAbonos - previa.totalCargos).toFixed(2)}) no coincide con el saldo final declarado (${input.saldoFinal.toFixed(2)}).`,
+      `La cartola no cuadra: saldo inicial + abonos − cargos (${sumar([input.saldoInicial, previa.totalAbonos, -previa.totalCargos]).toLocaleString("es-CL", { maximumFractionDigits: 4 })}) no coincide con el saldo final declarado (${input.saldoFinal.toLocaleString("es-CL", { maximumFractionDigits: 4 })}).`,
     );
   }
   const filaConError = previa.filas.find((f) => f.error);
@@ -213,7 +214,9 @@ export async function agregarMovimientoManual(
   fila: FilaCartolaMapeada,
   ctx?: AuditoriaCtx,
 ) {
-  await validarCuentaBancaria(empresaId, cuentaBancariaId);
+  const cuenta = await validarCuentaBancaria(empresaId, cuentaBancariaId);
+  // Lo que se digita usa los decimales de la moneda; lo importado se acepta como lo informa el banco.
+  exigirDecimales(fila.monto, await decimalesDe(db, cuenta.monedaId), "Monto del movimiento");
   const error = await periodoBloqueadoParaFecha(empresaId, fila.fecha);
   if (error) throw new Error(error);
 

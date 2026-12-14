@@ -90,7 +90,7 @@ describe("asientos manuales: cabecera y cuadratura", () => {
     assert.equal(asientoManualSchema.safeParse({ ...base, fechaReversa: "2026-09-30" }).success, false);
     assert.equal(asientoManualSchema.safeParse({ ...base, fechaReversa: "2026-10-01" }).success, true);
   });
-  test("totales redondean a 2 decimales y toleran medio centavo", () => {
+  test("los totales suman sin error de coma flotante", () => {
     assert.deepEqual(totalesAsiento([{ debe: 0.1, haber: 0 }, { debe: 0.2, haber: 0 }, { debe: 0, haber: 0.3 }]), {
       debe: 0.3,
       haber: 0.3,
@@ -124,11 +124,11 @@ describe("regresiones de validación de Finanzas", () => {
     assert.equal(asientoManualSchema.safeParse({ ...base, fecha: "2024-02-29" }).success, true);
   });
   test("no contabiliza líneas que se convertirían en cero al redondear", () => {
-    const lineas = [linea({ cuentaId: id(1), debe: 0.001 }), linea({ cuentaId: id(2), haber: 0.001 })];
+    const lineas = [linea({ cuentaId: id(1), debe: 0.00001 }), linea({ cuentaId: id(2), haber: 0.00001 })];
     assert.equal(asientoManualSchema.safeParse({ ...base, lineas }).success, false);
   });
   test("rechaza precisión extra, negativos, infinitos y desbordamientos", () => {
-    for (const monto of [1.005, -1, Infinity, NaN, 1e15]) {
+    for (const monto of [1.00005, -1, Infinity, NaN, 1e15]) {
       assert.equal(asientoManualSchema.safeParse({ ...base, lineas: [linea({ cuentaId: id(1), debe: monto }), linea({ cuentaId: id(2), haber: monto })] }).success, false);
     }
     assert.equal(asientoManualSchema.safeParse({ ...base, lineas: [linea({ cuentaId: id(1), debe: 0.29 }), linea({ cuentaId: id(2), haber: 0.29 })] }).success, true);
@@ -163,8 +163,10 @@ describe("regresiones de validación de Finanzas", () => {
 });
 
 
-test("el detalle de automáticos conserva los cuatro decimales antes de sumar", () => {
+test("el detalle conserva los cuatro decimales y uno manual no se contabiliza con diferencia", () => {
   assert.deepEqual(totalesAsiento([{ debe: 0.004, haber: 0 }, { debe: 0.004, haber: 0.008 }]), {
-    debe: 0.01, haber: 0.01, diferencia: 0, cuadra: true,
+    debe: 0.008, haber: 0.008, diferencia: 0, cuadra: true,
   });
+  const lineas = [linea({ cuentaId: id(1), debe: 100.004 }), linea({ cuentaId: id(2), haber: 100 })];
+  assert.equal(asientoManualSchema.safeParse({ fecha: "2026-09-30", glosa: "x", lineas, contabilizar: true }).success, false);
 });

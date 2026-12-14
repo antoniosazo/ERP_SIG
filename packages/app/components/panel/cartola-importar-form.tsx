@@ -147,11 +147,11 @@ export function CartolaImportarForm({
         <div />
         <div className="space-y-2">
           <Label htmlFor="saldoInicial">Saldo inicial declarado</Label>
-          <MontoInput valor={saldoInicial} onValorChange={setSaldoInicial} />
+          <MontoInput valor={saldoInicial} onValorChange={setSaldoInicial} decimales={4} />
         </div>
         <div className="space-y-2">
           <Label htmlFor="saldoFinal">Saldo final declarado</Label>
-          <MontoInput valor={saldoFinal} onValorChange={setSaldoFinal} />
+          <MontoInput valor={saldoFinal} onValorChange={setSaldoFinal} decimales={4} />
         </div>
       </div>
 

@@ -3,7 +3,7 @@ import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { FiltroFechasCuentas } from "@/components/panel/filtro-fechas-cuentas";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { movimientosCuenta, type MovimientoMayor } from "@erp/db";
+import { movimientosCuenta } from "@erp/db";
 import { FilaEnlace } from "@/components/panel/fila-enlace";
 import { FlechaDetalle } from "@/components/panel/flecha-detalle";
 import { ETIQUETA_ORIGEN, rutaOrigen } from "@/lib/origen-asiento";
@@ -38,12 +38,7 @@ export default async function LibroMayorPage({
   const r = await movimientosCuenta(empresaId, cuentaId, desde, hasta);
   if (!r) notFound();
   const { cuenta } = r;
-  // Saldo acumulado línea a línea, calculado antes de dibujar la tabla.
-  const filas = r.movimientos.reduce<{ m: MovimientoMayor; acumulado: number }[]>((acc, m) => {
-    const previo = acc.length ? acc[acc.length - 1]!.acumulado : r.saldoInicial;
-    acc.push({ m, acumulado: Math.round((previo + m.debe - m.haber) * 100) / 100 });
-    return acc;
-  }, []);
+  const filas = r.movimientos.map((m) => ({ m, acumulado: m.acumulado }));
 
   return (
     <>

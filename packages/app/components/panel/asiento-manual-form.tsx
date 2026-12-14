@@ -31,7 +31,7 @@ export type AsientoInicial = {
 
 type LineaForm = AsientoInicial["lineas"][number] & { clave: number };
 
-const fmt = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigits: 2 });
+const fmt = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigits: 4 });
 const lineaVacia = (clave: number, debe = 0, haber = 0): LineaForm => ({
   clave,
   cuentaId: null,
@@ -85,6 +85,7 @@ export function AsientoManualForm({
 
   const cuentaPorId = new Map(cuentas.map((c) => [c.id, c]));
   const t = totalesAsiento(lineas);
+  const cuadra = t.cuadra && t.diferencia === 0;
   const base = `/panel/${empresaId}/contabilidad/asientos`;
 
   function actualizar(clave: number, cambio: Partial<LineaForm>) {
@@ -300,6 +301,7 @@ export function AsientoManualForm({
                     <td className="py-1.5 pr-2">
                       <MontoInput
                         className="h-8 text-right"
+                        decimales={4}
                         valor={l.debe}
                         onValorChange={(v) => actualizar(l.clave, { debe: v, ...(v ? { haber: 0 } : {}) })}
                       />
@@ -307,6 +309,7 @@ export function AsientoManualForm({
                     <td className="py-1.5 pr-2">
                       <MontoInput
                         className="h-8 text-right"
+                        decimales={4}
                         valor={l.haber}
                         onValorChange={(v) => actualizar(l.clave, { haber: v, ...(v ? { debe: 0 } : {}) })}
                       />
@@ -334,7 +337,7 @@ export function AsientoManualForm({
                 <td className="pr-4 text-right tabular-nums">{fmt(t.haber)}</td>
                 <td />
               </tr>
-              {!t.cuadra && (
+              {!cuadra && (
                 <tr>
                   <td colSpan={5} className="py-1 text-right text-destructive">
                     Diferencia
@@ -363,7 +366,7 @@ export function AsientoManualForm({
           <Button type="button" variant="outline" disabled={isPending || !glosa.trim()} onClick={() => guardar(false)}>
             Guardar borrador
           </Button>
-          <Button type="button" disabled={isPending || !glosa.trim() || !t.cuadra || t.debe <= 0} onClick={() => guardar(true)}>
+          <Button type="button" disabled={isPending || !glosa.trim() || !cuadra || t.debe <= 0} onClick={() => guardar(true)}>
             {isPending ? "Guardando…" : "Contabilizar"}
           </Button>
         </div>

@@ -76,7 +76,7 @@ export function CartolaMovimientoManual({ empresaId, cuentas }: { empresaId: str
               </div>
               <div className="space-y-2">
                 <Label>Monto (negativo = cargo)</Label>
-                <MontoInput valor={monto} onValorChange={setMonto} />
+                <MontoInput valor={monto} onValorChange={setMonto} decimales={4} />
               </div>
             </div>
             <div className="space-y-2">

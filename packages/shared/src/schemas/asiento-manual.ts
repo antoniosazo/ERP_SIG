@@ -13,11 +13,11 @@ export type AsientoManualTipo = (typeof ASIENTO_MANUAL_TIPO)[number];
 /** Tolerancia de cuadratura en moneda funcional (mismo criterio que pagos). */
 export const TOLERANCIA_CUADRATURA = 0.005;
 
-// Los manuales se registran en centavos: no aceptar cifras que luego se pierdan
-// al redondear ni montos fuera de la precisión segura de JavaScript.
+// La base guarda cuatro decimales: no aceptar cifras que luego se pierdan ni montos fuera de la
+// precisión segura de JavaScript. Los que admite cada moneda los exige el servidor al contabilizar.
 const monto = z.number().min(0, "Los montos no pueden ser negativos")
   .max(90_000_000_000_000, "El monto supera la precisión permitida")
-  .multipleOf(0.01, "Los montos admiten como máximo dos decimales");
+  .multipleOf(0.0001, "Los montos admiten como máximo cuatro decimales");
 
 
 export const TIPO_ASIENTO_LABEL: Record<string, string> = {
@@ -67,24 +67,25 @@ export const asientoLineaManualSchema = z
   });
 export type AsientoLineaManualInput = z.infer<typeof asientoLineaManualSchema>;
 
-/** Totales del asiento en moneda funcional, redondeados a 2 decimales. */
+/** Totales del asiento en moneda funcional, con los cuatro decimales que guarda la base. */
 export function totalesAsiento(lineas: readonly { debe: number; haber: number }[]) {
   if (lineas.some((l) => !Number.isFinite(l.debe) || !Number.isFinite(l.haber) || Math.abs(l.debe) >= 1e14 || Math.abs(l.haber) >= 1e14)) {
     return { debe: NaN, haber: NaN, diferencia: NaN, cuadra: false };
   }
-  // Los automáticos pueden traer los cuatro decimales almacenados en la base.
-  // Se suman antes de redondear el total; los manuales solo admiten dos.
+  // Se suman en enteros (diezmilésimas) para no arrastrar error de coma flotante.
   const sumar = (campo: "debe" | "haber") => lineas.reduce(
     (total, l) => total + BigInt(l[campo].toFixed(4).replace(".", "")), BigInt(0),
   );
-  const centavos = (total: bigint) => (total + (total < BigInt(0) ? -BigInt(50) : BigInt(50))) / BigInt(100);
-  const debeCentavos = Number(centavos(sumar("debe")));
-  const haberCentavos = Number(centavos(sumar("haber")));
+  const debe = sumar("debe");
+  const haber = sumar("haber");
+  const seguro = [debe, haber].every((x) => Number.isSafeInteger(Number(x / BigInt(100))));
+  const diferencia = Number(debe - haber) / 10_000;
   return {
-    debe: debeCentavos / 100,
-    haber: haberCentavos / 100,
-    diferencia: (debeCentavos - haberCentavos) / 100,
-    cuadra: Number.isSafeInteger(debeCentavos) && Number.isSafeInteger(haberCentavos) && debeCentavos === haberCentavos,
+    debe: Number(debe) / 10_000,
+    haber: Number(haber) / 10_000,
+    diferencia,
+    // Holgura para asientos automáticos antiguos; uno manual se contabiliza solo con diferencia cero.
+    cuadra: seguro && Math.abs(diferencia) < TOLERANCIA_CUADRATURA,
   };
 }
 
@@ -113,7 +114,7 @@ export const asientoManualSchema = z
       ctx.addIssue({ code: "custom", path: ["lineas"], message: "El total supera la precisión permitida" });
     }
     if (v.contabilizar) {
-      if (!t.cuadra) {
+      if (!t.cuadra || t.diferencia !== 0) {
         ctx.addIssue({
           code: "custom",
           path: ["lineas"],

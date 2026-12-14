@@ -27,6 +27,7 @@ import {
   type LineaResuelta,
 } from "./asientos-manuales-reglas";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
+import { RUIDO, cumpleDecimales, decimalesDeEmpresa, exigirDecimales } from "./moneda-extranjera";
 
 /** Origen de las reversas de asientos manuales (el original queda en `documentoOrigenId`). */
 import { referenciasDeAsiento } from "./asientos-referencias";
@@ -299,6 +300,48 @@ function filasLineas(asientoId: string, monedaId: string, lineas: LineaResuelta[
 // ── Guardar (crear / editar borrador, opcionalmente contabilizando) ─────────
 
 /**
+ * Cada monto usa los decimales de la moneda funcional. Una fracción solo se admite en las líneas
+ * que, sumadas, dejan en cero una cuenta que la arrastra de antes, y en una sola contrapartida
+ * de resultado.
+ */
+async function exigirDecimalesDeLineas(tx: Tx, empresaId: string, fecha: string, lineas: LineaResuelta[]) {
+  const { funcional: decimales } = await decimalesDeEmpresa(tx, empresaId);
+  const fraccionada = (l: LineaResuelta) => !cumpleDecimales(l.debe + l.haber, decimales);
+  if (!lineas.some(fraccionada)) return;
+  const rechazar = (l: LineaResuelta) => exigirDecimales(l.debe + l.haber, decimales, `Línea ${lineas.indexOf(l) + 1}`);
+  const sinCierre: LineaResuelta[] = [];
+  let cierres = 0;
+  const revisadas = new Set<string>();
+  for (const l of lineas.filter(fraccionada)) {
+    const clave = `${l.cuentaId}|${l.terceroId ?? ""}`;
+    if (revisadas.has(clave)) continue;
+    revisadas.add(clave);
+    // Todas las líneas de la misma cuenta cuentan juntas: el saldo se descarga una sola vez.
+    const grupo = lineas.filter((x) => x.cuentaId === l.cuentaId && x.terceroId === l.terceroId);
+    const neto = grupo.reduce((a, x) => a + x.debe - x.haber, 0);
+    const [fila] = await tx
+      .select({ saldo: sql<string>`coalesce(sum(${asientosLineas.montoDebeFuncional} - ${asientosLineas.montoHaberFuncional}), 0)` })
+      .from(asientosLineas)
+      .innerJoin(asientosContables, eq(asientosContables.id, asientosLineas.asientoId))
+      .where(and(
+        eq(asientosContables.empresaId, empresaId),
+        eq(asientosContables.estado, "contabilizado"),
+        lte(asientosContables.fecha, fecha),
+        eq(asientosLineas.cuentaId, l.cuentaId),
+        ...(l.terceroId ? [eq(asientosLineas.terceroId, l.terceroId)] : []),
+      ));
+    if (Math.abs(Number(fila!.saldo) + neto) <= RUIDO) cierres++;
+    else sinCierre.push(...grupo.filter(fraccionada));
+  }
+  if (!cierres) rechazar(lineas.find(fraccionada)!);
+  if (sinCierre.length > 1) rechazar(sinCierre[1]!);
+  if (sinCierre.length) {
+    const [cuenta] = await tx.select({ clase: planCuentas.clase }).from(planCuentas).where(eq(planCuentas.id, sinCierre[0]!.cuentaId));
+    if (cuenta?.clase !== "Ingresos" && cuenta?.clase !== "Costos y Gastos") rechazar(sinCierre[0]!);
+  }
+}
+
+/**
  * Crea un asiento manual o actualiza un borrador. Con `contabilizar` queda definitivo:
  * recibe correlativo y desde ahí es inmutable (se corrige anulándolo, como en SAP B1).
  */
@@ -322,9 +365,10 @@ export async function guardarAsientoManual(
     const maestros = await cargarMaestros(tx, empresaId, input);
     const lineas = resolverLineasAsiento(input.lineas, maestros, input.glosa);
     const totales = totalesAsiento(lineas);
-    if (input.contabilizar && !totales.cuadra) {
+    if (input.contabilizar && (!totales.cuadra || totales.diferencia !== 0)) {
       throw new Error(`El asiento no cuadra: debe ${totales.debe} vs. haber ${totales.haber}`);
     }
+    if (input.contabilizar) await exigirDecimalesDeLineas(tx, empresaId, input.fecha, lineas);
 
     let antes: typeof asientosContables.$inferSelect | undefined;
     if (asientoId) {

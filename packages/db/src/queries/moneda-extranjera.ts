@@ -28,6 +28,9 @@ export const redondearA = (x: number, decimales: number) => {
  */
 const DECIMALES_EN_BASE = 4;
 
+/** Para mostrar saldos: −0,5 y 0,5 redondean igual de lejos de cero. */
+export const redondearSaldo = (x: number, decimales: number) => Math.sign(x) * redondearA(Math.abs(x), decimales) || 0;
+
 /** Limpia el ruido de sumar en coma flotante sin perder nada de lo guardado. */
 export const sinRuido = (x: number) => redondearA(x, DECIMALES_EN_BASE);
 

@@ -2,13 +2,13 @@ import { and, asc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
 import { fechaConsultaCuentaSchema, rangoConsultaCuentaSchema } from "@erp/shared";
 import { db } from "../client";
 import { asientosContables, asientosLineas, pagos, planCuentas, terceros } from "../schema";
+import { decimalesDeEmpresa, redondearSaldo, sinRuido } from "./moneda-extranjera";
 import { listarPlanCuentasDeEmpresa } from "./plan-cuentas";
 
 /** Las cuentas de resultado acumulan el ejercicio (año); las de balance, desde el inicio. */
 const CLASES_RESULTADO = ["Ingresos", "Costos y Gastos"] as const;
 const esResultado = (clase: string) => (CLASES_RESULTADO as readonly string[]).includes(clase);
 const inicioDeAnio = (fecha: string) => `${fecha.slice(0, 4)}-01-01`;
-const redondear = (n: number) => Math.round(n * 100) / 100;
 
 type Plan = Awaited<ReturnType<typeof listarPlanCuentasDeEmpresa>>;
 
@@ -16,7 +16,8 @@ type Plan = Awaited<ReturnType<typeof listarPlanCuentasDeEmpresa>>;
  * Saldo como en SAP B1: debe − haber. Un saldo acreedor (pasivos, patrimonio, ingresos)
  * queda negativo, y la suma de todas las cuentas de un ejercicio cuadrado es cero.
  */
-const saldoDebeHaber = (debe: number, haber: number) => redondear(debe - haber);
+// Sin redondear: se redondea una sola vez, al entregar la cifra.
+const saldoDebeHaber = (debe: number, haber: number) => sinRuido(debe - haber);
 
 function descendientes(plan: Plan, cuentaId: string): string[] {
   const hijos = new Map<string, string[]>();
@@ -39,7 +40,7 @@ function descendientes(plan: Plan, cuentaId: string): string[] {
  * contabilizados. Las cuentas título acumulan a sus hijas. El resultado va en el signo
  * natural de cada cuenta (Deudora: debe − haber; Acreedora: haber − debe).
  */
-export async function saldosDelPlan(empresaId: string, hasta: string): Promise<Record<string, number>> {
+export async function saldosDelPlan(empresaId: string, hasta: string): Promise<{ saldos: Record<string, number>; descuadre: number }> {
   fechaConsultaCuentaSchema.parse(hasta);
   const plan = await listarPlanCuentasDeEmpresa(empresaId);
   const rows = await db
@@ -62,7 +63,9 @@ export async function saldosDelPlan(empresaId: string, hasta: string): Promise<R
     .groupBy(asientosLineas.cuentaId);
   const propio = new Map(rows.map((r) => [r.cuentaId, { debe: Number(r.debe), haber: Number(r.haber) }]));
 
+  const { funcional: decimales } = await decimalesDeEmpresa(db, empresaId);
   const salida: Record<string, number> = {};
+  let sumaRaices = 0;
   for (const c of plan) {
     let debe = 0;
     let haber = 0;
@@ -73,9 +76,11 @@ export async function saldosDelPlan(empresaId: string, hasta: string): Promise<R
         haber += p.haber;
       }
     }
-    salida[c.id] = saldoDebeHaber(debe, haber);
+    if (!c.cuentaPadreId) sumaRaices += debe - haber;
+    salida[c.id] = redondearSaldo(sinRuido(debe - haber), decimales);
   }
-  return salida;
+  // Con saldo = debe − haber, las cuentas raíz de un ejercicio cuadrado suman cero.
+  return { saldos: salida, descuadre: Math.abs(sumaRaices) < 0.01 ? 0 : sinRuido(sumaRaices) };
 }
 
 // ── Libro mayor de una cuenta ───────────────────────────────────────────────
@@ -175,16 +180,23 @@ export async function movimientosCuenta(empresaId: string, cuentaId: string, des
     haber: Number(r.haber),
     pagoTipo: r.origenTabla === "pagos" && r.origenId ? (tipoPago.get(r.origenId) ?? null) : null,
   }));
-  const totalDebe = redondear(movimientos.reduce((a, m) => a + m.debe, 0));
-  const totalHaber = redondear(movimientos.reduce((a, m) => a + m.haber, 0));
+  const totalDebe = sinRuido(movimientos.reduce((a, m) => a + m.debe, 0));
+  const totalHaber = sinRuido(movimientos.reduce((a, m) => a + m.haber, 0));
+  const { funcional: decimales } = await decimalesDeEmpresa(db, empresaId);
+  // El acumulado parte del saldo exacto y cada fila se redondea al entregarla.
+  let acumulado = saldoInicial;
+  const conAcumulado = movimientos.map((m) => {
+    acumulado = sinRuido(acumulado + m.debe - m.haber);
+    return { ...m, acumulado: redondearSaldo(acumulado, decimales) };
+  });
   return {
     cuenta,
     incluyeHijas: ids.length > 1,
-    saldoInicial,
-    movimientos,
-    totalDebe,
-    totalHaber,
-    saldoFinal: redondear(saldoInicial + saldoDebeHaber(totalDebe, totalHaber)),
+    saldoInicial: redondearSaldo(saldoInicial, decimales),
+    movimientos: conAcumulado,
+    totalDebe: redondearSaldo(totalDebe, decimales),
+    totalHaber: redondearSaldo(totalHaber, decimales),
+    saldoFinal: redondearSaldo(saldoInicial + totalDebe - totalHaber, decimales),
     reinicioAnual: resultado,
   };
 }

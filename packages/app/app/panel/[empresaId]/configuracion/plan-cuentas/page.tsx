@@ -29,15 +29,12 @@ export default async function PlanCuentasPage({
     <TypographyHeading title="Plan de cuentas" description="Corrige la fecha de corte para consultar los saldos." />
     <FiltroFechasCuentas hasta={hasta} error={error} />
   </>;
-  const [cuentas, conMovimientos, monedas, saldos] = await Promise.all([
+  const [cuentas, conMovimientos, monedas, { saldos, descuadre }] = await Promise.all([
     listarPlanCuentasDeEmpresa(empresaId),
     cuentasConMovimientos(empresaId),
     listarMonedasDeEmpresa(empresaId),
     saldosDelPlan(empresaId, hasta),
   ]);
-
-  // Con saldo = debe − haber, la suma de las cuentas raíz de un ejercicio cuadrado es cero.
-  const sumaRaices = Math.round(cuentas.filter((c) => !c.cuentaPadreId).reduce((a, c) => a + (saldos[c.id] ?? 0), 0) * 100) / 100;
 
   return (
     <>
@@ -45,9 +42,9 @@ export default async function PlanCuentasPage({
         title="Plan de cuentas"
         description="Árbol contable con el saldo de cada cuenta a la fecha de corte (debe − haber: los saldos acreedores aparecen en negativo). La flecha junto al saldo abre el detalle de movimientos."
       />
-      <p className={`text-xs ${sumaRaices === 0 ? "text-muted-foreground" : "text-destructive"}`}>
-        Cuadratura al {hasta}: suma de las cuentas raíz = {sumaRaices.toLocaleString("es-CL")}{" "}
-        {sumaRaices === 0 ? "✔ (debe = haber)" : "✘ el plan no cuadra"}
+      <p className={`text-xs ${descuadre === 0 ? "text-muted-foreground" : "text-destructive"}`}>
+        Cuadratura al {hasta}: suma de las cuentas raíz = {descuadre.toLocaleString("es-CL")}{" "}
+        {descuadre === 0 ? "✔ (debe = haber)" : "✘ el plan no cuadra"}
       </p>
       <PlanCuentasManager
         empresaId={empresaId}

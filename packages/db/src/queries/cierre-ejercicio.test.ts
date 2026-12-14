@@ -230,4 +230,35 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
       assert.equal(fin!.estado, "Dado de baja");
     });
   });
+
+  test("el cierre deja las cuentas en cero, con fracciones antiguas, y queda en moneda funcional", async () => {
+    await m.conFirma(firma, async () => {
+      if ((await m.estadoCierreEjercicio(empresa, 2026)).cierre?.estado !== "contabilizado") await cerrar();
+      const [empresaFila] = await m.db.select().from(m.empresas).where(eq(m.empresas.id, empresa));
+      const [usd] = await m.db.select().from(m.monedas).where(and(isNull(m.monedas.empresaId), eq(m.monedas.codigo, "USD")));
+      const plan = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.empresaId, empresa));
+      const imputable = (clase: string) => plan.find((c) => c.clase === clase && c.nivelImputable && c.activa)!.id;
+      const [asiento] = await m.db.insert(m.asientosContables)
+        .values({ empresaId: empresa, usuarioId: (ctx as { usuarioId: string }).usuarioId, correlativo: 900, fecha: "2027-03-02", glosa: "Venta en dólares", tipo: "manual", origen: "manual", estado: "contabilizado" } as never)
+        .returning();
+      const linea = (cuentaId: string, debe: string, haber: string) => ({ asientoId: asiento!.id, cuentaId, glosa: "Venta", montoDebeOrigen: debe === "0" ? "0" : "100.33", montoHaberOrigen: haber === "0" ? "0" : "100.33", monedaOrigenId: usd!.id, tipoCambioAplicado: "900.55", montoDebeFuncional: debe, montoHaberFuncional: haber });
+      // Y un ingreso con saldo al revés (devoluciones), que se cierra sin montos negativos.
+      const ingresos = plan.filter((c) => c.clase === "Ingresos" && c.nivelImputable && c.activa);
+      await m.db.insert(m.asientosLineas).values([
+        linea(imputable("Activo"), "90352.1815", "0"), linea(imputable("Ingresos"), "0", "90352.1815"),
+        linea(ingresos[1]!.id, "500", "0"), linea(imputable("Activo"), "0", "500"),
+      ]);
+      await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, 2027)));
+      const cierre = await m.cerrarEjercicio(empresa, { anio: 2027, cuentaResultadoId: resultado }, ctx);
+      const [fila] = await m.db.select().from(m.cierresEjercicio).where(eq(m.cierresEjercicio.id, cierre.cierre.id));
+      const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, fila!.asientoId!));
+      assert.ok(lineas.every((l) => l.monedaOrigenId === empresaFila!.monedaFuncionalId));
+      assert.ok(lineas.every((l) => Number(l.montoDebeFuncional) >= 0 && Number(l.montoHaberFuncional) >= 0));
+      assert.equal(Number(lineas.find((l) => l.cuentaId === ingresos[1]!.id)!.montoHaberFuncional), 500);
+      const saldoIngresos = await m.db.execute(sql`select coalesce(sum(l.monto_haber_funcional - l.monto_debe_funcional), 0) as total
+        from asientos_lineas l join asientos_contables a on a.id = l.asiento_id
+        where a.empresa_id = ${empresa} and l.cuenta_id = ${imputable("Ingresos")} and a.fecha between '2027-01-01' and '2027-12-31'`);
+      assert.equal(Number(saldoIngresos.rows[0]!.total), 0);
+    });
+  });
 });

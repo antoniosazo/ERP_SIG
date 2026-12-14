@@ -3,16 +3,16 @@ import type { CerrarEjercicioInput } from "@erp/shared";
 import { and, desc, eq, gt, gte, lte, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
-import { asientosContables, asientosLineas, cierresEjercicio, periodosContables, planCuentas } from "../schema";
+import { asientosContables, asientosLineas, cierresEjercicio, empresas, periodosContables, planCuentas } from "../schema";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { obtenerAsientoCompraContabilizado } from "./documentos-compra";
 import { bloquearOperaciones } from "./bloqueos";
+import { RUIDO, sinRuido } from "./moneda-extranjera";
 import { exigirSinConciliar } from "./conciliacion";
 import { listarPeriodos } from "./periodos";
 import { listarPlanCuentasDeEmpresa } from "./plan-cuentas";
 
-const redondear = (n: number) => Math.round(n * 100) / 100;
 const CLASES_RESULTADO = ["Ingresos", "Costos y Gastos"] as const;
 
 export type LineaCierre = {
@@ -107,14 +107,15 @@ export async function estadoCierreEjercicio(empresaId: string, anio: number, exe
     const c = porId.get(r.cuentaId);
     if (!c) continue;
     const clase = c.clase as "Ingresos" | "Costos y Gastos";
-    const saldo = redondear(clase === "Ingresos" ? Number(r.haber) - Number(r.debe) : Number(r.debe) - Number(r.haber));
-    if (Math.abs(saldo) < 0.005) continue;
+    // El cierre deja la cuenta en cero con todo lo que guarda, incluidas las fracciones antiguas.
+    const saldo = sinRuido(clase === "Ingresos" ? Number(r.haber) - Number(r.debe) : Number(r.debe) - Number(r.haber));
+    if (Math.abs(saldo) < RUIDO) continue;
     lineas.push({ cuentaId: c.id, codigo: c.codigoCuenta, nombre: c.nombreCuenta, clase, saldo });
   }
   lineas.sort((a, b) => a.codigo.localeCompare(b.codigo, "es", { numeric: true }));
 
-  const totalIngresos = redondear(lineas.filter((l) => l.clase === "Ingresos").reduce((a, l) => a + l.saldo, 0));
-  const totalGastos = redondear(lineas.filter((l) => l.clase === "Costos y Gastos").reduce((a, l) => a + l.saldo, 0));
+  const totalIngresos = sinRuido(lineas.filter((l) => l.clase === "Ingresos").reduce((a, l) => a + l.saldo, 0));
+  const totalGastos = sinRuido(lineas.filter((l) => l.clase === "Costos y Gastos").reduce((a, l) => a + l.saldo, 0));
 
   return {
     anio,
@@ -133,7 +134,7 @@ export async function estadoCierreEjercicio(empresaId: string, anio: number, exe
     lineas,
     totalIngresos,
     totalGastos,
-    resultado: redondear(totalIngresos - totalGastos),
+    resultado: sinRuido(totalIngresos - totalGastos),
   };
 }
 
@@ -175,28 +176,28 @@ export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioI
       .returning();
     if (!asiento) throw new Error("No se pudo crear el asiento de cierre");
 
-    // Ingreso (crédito) se lleva a 0 debitándolo; Gasto (débito) se lleva a 0 acreditándolo.
-    const lineasAsiento = estado.lineas.map((l) => ({
-      asientoId: asiento.id,
-      cuentaId: l.cuentaId,
-      terceroId: null,
-      glosa: `Cierre ${input.anio} — ${l.nombre}`,
-      montoDebeOrigen: (l.clase === "Ingresos" ? l.saldo : 0).toString(),
-      montoHaberOrigen: (l.clase === "Costos y Gastos" ? l.saldo : 0).toString(),
-      monedaOrigenId: null as never,
-      tipoCambioAplicado: "1",
-      montoDebeFuncional: (l.clase === "Ingresos" ? l.saldo : 0).toString(),
-      montoHaberFuncional: (l.clase === "Costos y Gastos" ? l.saldo : 0).toString(),
-      documentoReferenciaId: asiento.id,
-    }));
-    // Moneda funcional real de las líneas de contrapartida (todas comparten la misma cuenta,
-    // se toma de cualquier línea de asiento contabilizada existente en esas cuentas).
-    const [monedaRow] = await tx
-      .select({ id: asientosLineas.monedaOrigenId })
-      .from(asientosLineas)
-      .where(sql`${asientosLineas.cuentaId} = ${estado.lineas[0]!.cuentaId}`)
-      .limit(1);
-    const monedaFuncionalId = monedaRow!.id;
+    // Ingreso (crédito) se lleva a 0 debitándolo; Gasto (débito), acreditándolo. Una cuenta con el
+    // saldo al revés (p. ej. devoluciones en ingresos) va por el otro lado, nunca en negativo.
+    const lineasAsiento = estado.lineas.map((l) => {
+      const alDebe = (l.clase === "Ingresos") === l.saldo > 0;
+      const monto = Math.abs(l.saldo).toString();
+      return {
+        asientoId: asiento.id,
+        cuentaId: l.cuentaId,
+        terceroId: null,
+        glosa: `Cierre ${input.anio} — ${l.nombre}`,
+        montoDebeOrigen: alDebe ? monto : "0",
+        montoHaberOrigen: alDebe ? "0" : monto,
+        monedaOrigenId: null as never,
+        tipoCambioAplicado: "1",
+        montoDebeFuncional: alDebe ? monto : "0",
+        montoHaberFuncional: alDebe ? "0" : monto,
+        documentoReferenciaId: asiento.id,
+      };
+    });
+    // Los saldos de resultado se cierran en la moneda funcional, aunque vengan de documentos en otra.
+    const [empresa] = await tx.select({ funcionalId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
+    const monedaFuncionalId = empresa!.funcionalId!;
     for (const l of lineasAsiento) l.monedaOrigenId = monedaFuncionalId as never;
 
     const resultado = estado.resultado;
@@ -213,6 +214,8 @@ export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioI
       montoHaberFuncional: (resultado >= 0 ? resultado : 0).toString(),
       documentoReferenciaId: asiento.id,
     });
+    const descuadre = sinRuido(lineasAsiento.reduce((a, l) => a + Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional), 0));
+    if (descuadre !== 0) throw new Error(`El asiento de cierre no cuadra (diferencia ${descuadre}).`);
     await tx.insert(asientosLineas).values(lineasAsiento);
     await registrarAuditoriaCreacionAsiento(tx, empresaId, asiento.id, ctx);
 
