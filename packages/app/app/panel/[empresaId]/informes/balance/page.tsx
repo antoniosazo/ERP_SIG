@@ -39,7 +39,7 @@ export default async function BalancePage({
     <>
       <TypographyHeading
         title={completo ? "Balance de 8 columnas" : "Balance de comprobación"}
-        description={`Cuentas con movimiento al ${hasta}: sumas, saldos${completo ? ", inventario y resultados" : ""}. Solo asientos contabilizados, en moneda funcional. Las cuentas de resultado acumulan el ejercicio, antes de su asiento de cierre.`}
+        description={`Cuentas con movimiento al ${hasta}: sumas, saldos${completo ? ", inventario y resultados" : ""}. Solo asientos contabilizados, en moneda funcional. Las cuentas de resultado acumulan el ejercicio, antes de su asiento de cierre. Lo que quede sin cerrar de años anteriores va en una línea aparte.`}
       />
 
       <form method="get" className="flex flex-wrap items-end gap-3">
@@ -116,12 +116,14 @@ export default async function BalancePage({
             </TableHeader>
             <TableBody>
               {b.filas.map((f) => (
-                <TableRow key={f.cuentaId}>
+                <TableRow key={f.cuentaId ?? "resultados-anteriores"}>
                   <TableCell>
-                    <FlechaDetalle
-                      href={`/panel/${empresaId}/configuracion/plan-cuentas/${f.cuentaId}?hasta=${hasta}`}
-                      title={`Libro mayor de ${f.codigo}`}
-                    />
+                    {f.cuentaId && (
+                      <FlechaDetalle
+                        href={`/panel/${empresaId}/configuracion/plan-cuentas/${f.cuentaId}?hasta=${hasta}`}
+                        title={`Libro mayor de ${f.codigo}`}
+                      />
+                    )}
                   </TableCell>
                   <TableCell className="font-mono text-muted-foreground">{f.codigo}</TableCell>
                   <TableCell>{f.nombre}</TableCell>

@@ -117,8 +117,15 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
         // La cuenta de resultado acumulado recién aparece movida al año siguiente.
         const de = (b: typeof alCierre) => b.filas.find((f) => f.cuentaId === resultado);
         assert.equal(de(alCierre), undefined);
-        const despues = de(await m.balanceOchoColumnas(empresa, "2027-01-01"));
+        const anioSiguiente = await m.balanceOchoColumnas(empresa, "2027-01-01");
+        const despues = de(anioSiguiente);
         assert.equal(despues ? despues.deudor - despues.acreedor : 0, cerrado ? 100 : 0);
+        // Sin cerrar 2026, su pérdida aparece en una línea propia y el balance igual cuadra.
+        assert.deepEqual(Object.values(anioSiguiente.cuadra), [true, true, true, true]);
+        assert.equal(anioSiguiente.resultadoEjercicio, 0);
+        const anteriores = anioSiguiente.filas.find((f) => f.cuentaId === null);
+        assert.deepEqual(anteriores && [anteriores.deudor, anteriores.activo, anteriores.perdida], cerrado ? undefined : [100, 100, 0]);
+        assert.ok(alCierre.filas.every((f) => f.cuentaId !== null));
       };
 
       await cerrar();
@@ -128,6 +135,22 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
       await cerrar();
       await revisar(true);
       await reabrir();
+
+      // Dos años después la pérdida de 2026 sigue ahí; y un gasto del 1 de enero es del año nuevo.
+      const anteriores = async (hasta: string) => {
+        const b = await m.balanceOchoColumnas(empresa, hasta);
+        assert.deepEqual(Object.values(b.cuadra), [true, true, true, true]);
+        return { arrastre: b.filas.find((f) => f.cuentaId === null)?.deudor, delAnio: b.resultadoEjercicio };
+      };
+      assert.deepEqual(await anteriores("2028-06-30"), { arrastre: 100, delAnio: 0 });
+      const [gasto] = await m.db.select().from(m.asientosContables).where(and(eq(m.asientosContables.empresaId, empresa), eq(m.asientosContables.glosa, "Gasto")));
+      const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, gasto!.id));
+      const nuevo = await asentar("2027-01-01");
+      await m.db.insert(m.asientosLineas).values(lineas.map(({ id: _i, ...l }) => ({ ...l, asientoId: nuevo.id })));
+      assert.deepEqual(await anteriores("2027-01-01"), { arrastre: 100, delAnio: -100 });
+      assert.deepEqual(await anteriores("2028-06-30"), { arrastre: 200, delAnio: 0 });
+      await m.db.delete(m.asientosLineas).where(eq(m.asientosLineas.asientoId, nuevo.id));
+      await m.db.delete(m.asientosContables).where(eq(m.asientosContables.id, nuevo.id));
     });
   });
 

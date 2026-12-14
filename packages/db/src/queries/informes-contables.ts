@@ -2,7 +2,7 @@ import { and, eq, lt, lte, gte, or, sql } from "drizzle-orm";
 import { db } from "../client";
 import { asientosContables, asientosLineas, planCuentas } from "../schema";
 import { noEsCierre } from "./cierre-ejercicio";
-import { decimalesDeEmpresa, redondearSaldo, sinRuido } from "./moneda-extranjera";
+import { RUIDO, decimalesDeEmpresa, redondearSaldo, sinRuido } from "./moneda-extranjera";
 import { listarPlanCuentasDeEmpresa } from "./plan-cuentas";
 
 const CLASES_BALANCE = ["Activo", "Pasivo", "Patrimonio"];
@@ -13,7 +13,8 @@ const inicioDeAnio = (fecha: string) => `${fecha.slice(0, 4)}-01-01`;
 // ── Balance de 8 columnas ───────────────────────────────────────────────────
 
 export type FilaBalance = {
-  cuentaId: string;
+  /** `null` en la línea calculada de resultados anteriores, que no es una cuenta del plan. */
+  cuentaId: string | null;
   codigo: string;
   nombre: string;
   clase: string;
@@ -45,17 +46,23 @@ const columnasVacias = (): TotalesBalance => ({
  * balance acumulan desde el inicio; las de resultado, el ejercicio (año). Solo asientos
  * contabilizados y moneda funcional. Las cuentas de orden solo figuran en sumas y saldos.
  * El cierre del año de `hasta` no se considera (muestra el resultado antes de cerrar); los de
- * años anteriores sí, para que ese resultado quede en el patrimonio.
+ * años anteriores sí, para que ese resultado quede en el patrimonio. El resultado de años
+ * anteriores que no se han cerrado va en una línea aparte, para que el balance cuadre.
  */
 export async function balanceOchoColumnas(empresaId: string, hasta: string) {
+  // Lo anterior a este año en las cuentas de resultado no va en la cuenta: se suma aparte.
+  const anterior = sql`(${planCuentas.clase} in ('Ingresos', 'Costos y Gastos') and ${asientosContables.fecha} < ${inicioDeAnio(hasta)})`;
+  // Una sola consulta: un cierre confirmado a la mitad no puede quedar contado a medias.
   const rows = await db
     .select({
       cuentaId: planCuentas.id,
       codigo: planCuentas.codigoCuenta,
       nombre: planCuentas.nombreCuenta,
       clase: planCuentas.clase,
-      debe: sql<string>`coalesce(sum(${asientosLineas.montoDebeFuncional}), 0)`,
-      haber: sql<string>`coalesce(sum(${asientosLineas.montoHaberFuncional}), 0)`,
+      debe: sql<string>`coalesce(sum(${asientosLineas.montoDebeFuncional}) filter (where not ${anterior}), 0)`,
+      haber: sql<string>`coalesce(sum(${asientosLineas.montoHaberFuncional}) filter (where not ${anterior}), 0)`,
+      lineas: sql<number>`(count(*) filter (where not ${anterior}))::int`,
+      netoAnterior: sql<string>`coalesce(sum(${asientosLineas.montoDebeFuncional} - ${asientosLineas.montoHaberFuncional}) filter (where ${anterior}), 0)`,
     })
     .from(asientosLineas)
     .innerJoin(asientosContables, eq(asientosContables.id, asientosLineas.asientoId))
@@ -65,14 +72,29 @@ export async function balanceOchoColumnas(empresaId: string, hasta: string) {
         eq(asientosContables.empresaId, empresaId),
         eq(asientosContables.estado, "contabilizado"),
         lte(asientosContables.fecha, hasta),
-        sql`(${planCuentas.clase} not in ('Ingresos', 'Costos y Gastos') or ${asientosContables.fecha} >= ${inicioDeAnio(hasta)})`,
+        // Los cierres de años anteriores entran: así un año cerrado suma cero en lo anterior.
         or(noEsCierre, lt(asientosContables.fecha, inicioDeAnio(hasta))),
       ),
     )
     .groupBy(planCuentas.id, planCuentas.codigoCuenta, planCuentas.nombreCuenta, planCuentas.clase)
     .orderBy(planCuentas.codigoCuenta);
 
-  const calculadas: FilaBalance[] = [...rows].sort((a, b) => porCodigo(a.codigo, b.codigo)).map((r) => {
+  const sinCerrar = rows.reduce((total, r) => sinRuido(total + Number(r.netoAnterior)), 0);
+  const filas: { cuentaId: string | null; codigo: string; nombre: string; clase: string; debe: string | number; haber: string | number }[] = rows
+    .filter((r) => r.lineas > 0)
+    .sort((a, b) => porCodigo(a.codigo, b.codigo));
+  if (Math.abs(sinCerrar) >= RUIDO) {
+    filas.push({
+      cuentaId: null,
+      codigo: "",
+      nombre: "Resultado de ejercicios anteriores sin cerrar",
+      clase: "Patrimonio",
+      debe: Math.max(sinCerrar, 0),
+      haber: Math.max(-sinCerrar, 0),
+    });
+  }
+
+  const calculadas: FilaBalance[] = filas.map((r) => {
     const debe = Number(r.debe);
     const haber = Number(r.haber);
     const neto = sinRuido(debe - haber);
