@@ -91,3 +91,12 @@ test("el inventario conserva el código como texto y no redondea lo que sobra", 
   const r = leerArchivoCarga("inventario", llenar("inventario", { A2: texto("00012"), C2: texto("01"), D2: numero(1.0000001), E2: texto("1.234,56789") }));
   assert.deepEqual(r.filas[0]!.valores, { codigo: "00012", nombre: "", almacen: "01", cantidad: "1.0000001", costoUnitario: "1234.56789" });
 });
+
+test("el balance lee los dos saldos, el código con puntos y la moneda", () => {
+  const r = leerArchivoCarga("balance", llenar("balance", {
+    A2: texto("1.01.01.001"), C2: texto("1.234.567"), E2: texto("76.000.000-0"), F2: texto("01"), G2: texto("1.000,50"),
+    A3: texto("2.01.01.001"), D3: numero(1234567),
+  }));
+  assert.deepEqual(r.filas[0]!.valores, { codigo: "1.01.01.001", nombre: "", saldoDeudor: "1234567", saldoAcreedor: "", rut: "76.000.000-0", centroCosto: "01", saldoMoneda: "1000.5" });
+  assert.equal(r.filas[1]!.valores.saldoAcreedor, "1234567");
+});

@@ -23,6 +23,7 @@ export * from "./queries/productos";
 export * from "./queries/carga-inicial";
 export * from "./queries/carga-saldos";
 export * from "./queries/carga-inventario";
+export * from "./queries/carga-balance";
 export * from "./queries/productos-grupos";
 export * from "./queries/impuestos";
 export * from "./queries/series";

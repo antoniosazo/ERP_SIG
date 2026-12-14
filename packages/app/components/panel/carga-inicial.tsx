@@ -3,12 +3,14 @@
 import { Fragment, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { MAX_BYTES_CARGA, type AperturaCarga, type TipoCarga } from "@erp/shared";
+import type { CuadraturaApertura } from "@erp/db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SelectorBuscable, type OpcionBuscable } from "@/components/panel/selector-buscable";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
+  cargaBalanceAction,
   cargaCuentasAction,
   cargaInventarioAction,
   cargaPorCobrarAction,
@@ -25,9 +27,14 @@ const MAESTROS = {
   porCobrar: { titulo: "Facturas por cobrar", detalle: "Una fila por documento pendiente, con lo que falta por cobrar. Los clientes tienen que estar cargados.", accion: cargaPorCobrarAction },
   porPagar: { titulo: "Facturas por pagar", detalle: "Una fila por documento pendiente, con lo que falta por pagar. Los proveedores tienen que estar cargados.", accion: cargaPorPagarAction },
   inventario: { titulo: "Inventario inicial", detalle: "Una fila por producto y almacén, con la cantidad y el costo. Los productos tienen que estar cargados.", accion: cargaInventarioAction },
+  balance: { titulo: "Balance de apertura", detalle: "Los saldos de todas las cuentas. Lo que ya entró con facturas e inventario se compara, no se suma de nuevo: cárgalo al final.", accion: cargaBalanceAction },
 } as const;
 
-const usaApertura = (t: TipoCarga) => t === "porCobrar" || t === "porPagar" || t === "inventario";
+const usaApertura = (t: TipoCarga) => t === "porCobrar" || t === "porPagar" || t === "inventario" || t === "balance";
+
+const pesos = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigits: 4 });
+/** Un saldo con su lado: deudor o acreedor. */
+const conLado = (n: number) => (n ? `${pesos(Math.abs(n))} ${n > 0 ? "deudor" : "acreedor"}` : "0");
 
 type Resultado = Extract<RespuestaCarga, { resultado: unknown }>["resultado"];
 
@@ -163,6 +170,53 @@ function Maestro({ empresaId, maestro, paso, apertura }: { empresaId: string; ma
               sistema anterior.
             </p>
           )}
+          {!!resultado.cuadre?.length && (
+            <div className="space-y-1">
+              <p className="text-sm font-medium">Lo que ya entró con sus documentos</p>
+              <div className="max-h-64 overflow-auto rounded-xl ring-1 ring-foreground/10">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Cuenta</TableHead>
+                      <TableHead className="text-right">Según el balance</TableHead>
+                      <TableHead className="text-right">Cargado</TableHead>
+                      <TableHead className="text-right">Diferencia</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {resultado.cuadre.map((c) => (
+                      <TableRow key={c.cuenta}>
+                        <TableCell className="whitespace-normal">
+                          {c.cuenta} {c.nombre}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">{conLado(c.balance)}</TableCell>
+                        <TableCell className="text-right tabular-nums">{conLado(c.cargado)}</TableCell>
+                        <TableCell className={`text-right tabular-nums ${Math.abs(c.balance - c.cargado) >= 1 ? "font-medium text-destructive" : ""}`}>
+                          {pesos(c.balance - c.cargado)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <p className="text-xs text-muted-foreground">Se compara el total de cada cuenta: no se revisa el detalle por socio ni por moneda.</p>
+            </div>
+          )}
+          {resultado.puente !== undefined && resultado.errores.length === 0 && (
+            <p className="text-sm">
+              La cuenta puente {resultado.grabado ? "quedó" : "quedaría"} en <strong className="tabular-nums">{conLado(resultado.puente)}</strong>
+              {Math.abs(resultado.puente) >= 1
+                ? ". Debería ser cero."
+                : resultado.cuadre?.some((c) => Math.abs(c.balance - c.cargado) >= 1)
+                  ? ", pero hay cuentas que no coinciden con lo cargado."
+                  : ": la apertura cuadra."}
+            </p>
+          )}
+          {resultado.avisos?.map((a) => (
+            <p key={a} className="text-sm text-amber-600">
+              {a}
+            </p>
+          ))}
           {resultado.ignoradas.length > 0 && <p className="text-sm text-amber-600">Columnas que no se usan: {resultado.ignoradas.join(", ")}.</p>}
           <Avisos titulo="Corrige estas filas y vuelve a subir el archivo" avisos={resultado.errores} className="text-destructive" />
           <Avisos titulo="Se omiten" avisos={resultado.omitidas} className="text-muted-foreground" />
@@ -183,12 +237,14 @@ export function CargaInicial({
   cuentasApertura,
   cuentaApertura,
   fechaApertura,
+  cuadratura,
 }: {
   empresaId: string;
   maestros: readonly TipoCarga[];
   cuentasApertura: OpcionBuscable[];
   cuentaApertura: string;
   fechaApertura: string;
+  cuadratura: CuadraturaApertura | null;
 }) {
   const [fecha, setFecha] = useState(fechaApertura);
   const [cuentaId, setCuentaId] = useState(cuentaApertura);
@@ -203,7 +259,7 @@ export function CargaInicial({
               <div>
                 <h2 className="font-medium">Apertura</h2>
                 <p className="text-sm text-muted-foreground">
-                  Los saldos y el inventario se contabilizan en esta fecha contra una cuenta puente, que al terminar la apertura debe quedar en cero.
+                  Los saldos, el inventario y el balance se contabilizan en esta fecha contra una cuenta puente, que al terminar la apertura debe quedar en cero.
                 </p>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -227,6 +283,24 @@ export function CargaInicial({
           <Maestro empresaId={empresaId} maestro={m} paso={i + 1} apertura={usaApertura(m) ? { fechaApertura: fecha, cuentaAperturaId: cuentaId } : undefined} />
         </Fragment>
       ))}
+      {cuadratura && (
+        <section className="space-y-2 rounded-xl border p-4">
+          <h2 className="font-medium">Cuadratura de la apertura</h2>
+          <p className="text-sm text-muted-foreground">Cuenta puente {cuadratura.cuenta}. Cuando todo está cargado, su saldo es cero.</p>
+          <dl className="max-w-md space-y-1 text-sm">
+            {cuadratura.partes.map((p) => (
+              <div key={p.origen} className="flex justify-between gap-4">
+                <dt>{p.origen}</dt>
+                <dd className="tabular-nums">{conLado(p.saldo)}</dd>
+              </div>
+            ))}
+            <div className="flex justify-between gap-4 border-t pt-1 font-medium">
+              <dt>{Math.abs(cuadratura.saldo) < 1 ? "Cuadrada" : "Por cuadrar"}</dt>
+              <dd className={`tabular-nums ${Math.abs(cuadratura.saldo) < 1 ? "" : "text-destructive"}`}>{conLado(cuadratura.saldo)}</dd>
+            </div>
+          </dl>
+        </section>
+      )}
     </div>
   );
 }

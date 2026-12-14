@@ -22,7 +22,7 @@ import { bloquearEmpresa, cantidadConSigno } from "./almacenes";
 import type { AuditoriaCtx } from "./auditoria";
 import { bloquearOperaciones } from "./bloqueos";
 import { revisar, unaVez } from "./carga-inicial";
-import { exigirCuentaPuente, fijarCuentaPuente, type ResultadoSaldos } from "./carga-saldos";
+import { exigirCuentaPuente, exigirFechaUnica, fijarCuentaPuente, type ResultadoSaldos } from "./carga-saldos";
 import { costoDeEntrada, movimientoQueImpideAnular } from "./stock";
 
 /** Las líneas de cada documento, igual que el tope de una entrada registrada a mano. */
@@ -68,6 +68,13 @@ async function preparar(tx: Tx, empresaId: string, filas: FilaCarga[], apertura:
   const principal = bodegas.find((a) => a.esPrincipal);
   const cuentas = await cuentasDeExistencias(tx, empresaId, articulos.filter((p) => p.esInventario).map((p) => p.id));
 
+  // Cuentas que el balance de apertura vigente ya contabilizó: cargar inventario en ellas lo duplicaría.
+  const enBalance = new Set(
+    ((await tx.execute(sql`select distinct l.cuenta_id as cuenta from asientos_lineas l join asientos_contables a on a.id = l.asiento_id
+      where a.empresa_id = ${empresaId} and a.origen = 'apertura' and a.documento_origen_tabla is null and a.estado = 'contabilizado'
+        and not exists (select 1 from asientos_contables r where r.documento_origen_tabla = 'asientos_contables' and r.documento_origen_id = a.id)`)).rows as { cuenta: string }[])
+      .map((f) => f.cuenta),
+  );
   const llave = (productoId: string, almacenId: string) => `${productoId}|${almacenId}`;
   // Lo que hay hoy en cada almacén: las anulaciones y los traslados ya netean en la suma.
   const conStock = new Set(
@@ -131,6 +138,10 @@ async function preparar(tx: Tx, empresaId: string, filas: FilaCarga[], apertura:
     if (!producto) throw new Error(`No existe el producto «${codigo}»: cárgalo primero en Productos y servicios`);
     if (!producto.esInventario) throw new Error(`El producto ${producto.codigo} no lleva inventario`);
     if (producto.estado !== "Activo") throw new Error(`El producto ${producto.codigo} está inactivo`);
+    const existencias = cuentas.get(producto.id);
+    if (existencias && "id" in existencias && enBalance.has(existencias.id)) {
+      throw new Error(`El balance de apertura ya registró saldo en la cuenta de Existencias de ${producto.codigo}: anula ese asiento, carga el inventario y vuelve a cargar el balance`);
+    }
     const bodega = v("almacen") ? porCodigoEscrito(bodegas, v("almacen"), "almacén") : principal;
     if (!bodega) throw new Error(v("almacen") ? `No existe el almacén «${v("almacen")}»` : "La empresa no tiene un almacén principal");
     if (bodega.estado !== "Activo") throw new Error(`El almacén ${bodega.codigo} está inactivo`);
@@ -197,6 +208,7 @@ export async function cargarInventario(
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`carga:${empresaId.toLowerCase()}`}, 0))`);
     if (confirmar) await bloquearEmpresa(tx, empresaId);
     await exigirPeriodo(tx, empresaId, opciones.fechaApertura);
+    await exigirFechaUnica(tx, empresaId, opciones.fechaApertura);
     await exigirCuentaPuente(tx, empresaId, opciones.cuentaAperturaId, puedeCambiarPuente);
     const plan = await preparar(tx, empresaId, datos, opciones);
     const grabado = confirmar && plan.revision.errores.length === 0 && plan.nuevas.length > 0;

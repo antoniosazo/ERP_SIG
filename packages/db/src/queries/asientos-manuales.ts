@@ -35,7 +35,7 @@ const TABLA_REVERSA = "asientos_contables";
 const etiquetaAsiento = (a: { correlativo: number | null; fecha: string }) =>
   a.correlativo ? `Asiento N° ${a.correlativo} (${a.fecha.slice(0, 4)})` : "Borrador de asiento";
 
-async function validarPeriodo(tx: Tx, empresaId: string, fecha: string) {
+export async function validarPeriodo(tx: Tx, empresaId: string, fecha: string) {
   fechaConsultaCuentaSchema.parse(fecha);
   const [per] = await tx.select().from(periodosContables).where(and(
     eq(periodosContables.empresaId, empresaId),
@@ -432,6 +432,8 @@ async function revertirAsiento(
   if (a.documentoOrigenTabla) throw new Error("Este asiento lo generó otro módulo: se anula desde su documento origen");
   if (a.estado !== "contabilizado") throw new Error("Solo se revierten asientos contabilizados");
   if (fecha < a.fecha) throw new Error("La reversa no puede tener fecha anterior al asiento original");
+  // Con otra fecha, al volver a cargarlo los saldos quedarían dobles entre una fecha y la otra.
+  if (a.origen === "apertura" && fecha !== a.fecha) throw new Error("El balance de apertura se anula con su misma fecha");
   const [yaRevertido] = await tx
     .select({ correlativo: asientosContables.correlativo })
     .from(asientosContables)

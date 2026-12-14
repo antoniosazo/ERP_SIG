@@ -9,9 +9,9 @@ const FILAS_LEIDAS = 5000;
 const SI = ["si", "s", "x", "1", "verdadero", "true"];
 const NO = ["no", "n", "0", "falso", "false"];
 /** Columnas donde Excel no puede haber convertido el texto en número: «1.10» quedaría como 1.1. */
-const CODIGOS = ["codigo", "cuentaContable", "grupo", "folio", "tipoDocumento", "almacen"];
+const CODIGOS = ["codigo", "cuentaContable", "grupo", "folio", "tipoDocumento", "almacen", "centroCosto"];
 /** Columnas cuyo exceso de decimales debe rechazar la base, en vez de redondearse al leer. */
-const EXACTAS = ["tipoCambio", "saldo", "cantidad", "costoUnitario"];
+const EXACTAS = ["tipoCambio", "saldo", "cantidad", "costoUnitario", "saldoDeudor", "saldoAcreedor", "saldoMoneda"];
 
 /** Todas las filas admitidas llevan formato Texto: así Excel no come los ceros de un código. */
 export function plantillaCarga(maestro: TipoCarga, listas: ListaAyuda[] = []): Uint8Array {

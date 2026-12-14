@@ -11,7 +11,7 @@ export type MaestroCarga = (typeof MAESTROS_CARGA)[number];
 /** Facturas pendientes al empezar a usar el sistema. */
 export const SALDOS_CARGA = ["porCobrar", "porPagar"] as const;
 export type SaldoCarga = (typeof SALDOS_CARGA)[number];
-export type TipoCarga = MaestroCarga | SaldoCarga | "inventario";
+export type TipoCarga = MaestroCarga | SaldoCarga | "inventario" | "balance";
 
 export const MAX_FILAS_CARGA = 2000;
 /** El cuerpo de una Server Action admite 1 MB y el archivo viaja en base64 (un tercio más). */
@@ -47,6 +47,15 @@ export const COLUMNAS_CARGA: Record<TipoCarga, readonly ColumnaCarga[]> = {
     { clave: "almacen", titulo: "Almacén", tipo: "texto", ayuda: "Código del almacén. Vacío: el principal" },
     { clave: "cantidad", titulo: "Cantidad", tipo: "numero", obligatoria: true, ayuda: "Lo que hay en la fecha de apertura. Coma decimal, hasta 6 decimales" },
     { clave: "costoUnitario", titulo: "Costo unitario", tipo: "numero", obligatoria: true, ayuda: "Neto, sin IVA, en la moneda de la empresa. Hasta 4 decimales" },
+  ],
+  balance: [
+    { clave: "codigo", titulo: "Código de cuenta", tipo: "texto", obligatoria: true, ayuda: "El del plan de cuentas de la empresa" },
+    { clave: "nombre", titulo: "Nombre", tipo: "texto", ayuda: "Solo para guiarte al llenar: no se usa" },
+    { clave: "saldoDeudor", titulo: "Saldo deudor", tipo: "numero", obligatoria: true, ayuda: "Llena este o el acreedor, a la fecha de apertura" },
+    { clave: "saldoAcreedor", titulo: "Saldo acreedor", tipo: "numero", obligatoria: true, ayuda: "Sin signo negativo" },
+    { clave: "rut", titulo: "RUT", tipo: "texto", ayuda: "Solo si la cuenta exige socio (una fila por socio)" },
+    { clave: "centroCosto", titulo: "Centro de costo", tipo: "texto", ayuda: "Código. Solo si la cuenta lo exige" },
+    { clave: "saldoMoneda", titulo: "Saldo en moneda", tipo: "numero", ayuda: "Solo cuentas en moneda extranjera: el saldo en esa moneda" },
   ],
   porCobrar: columnasDeSaldos("33 (factura), 34 (exenta), 46, 56 (nota de débito)"),
   porPagar: columnasDeSaldos("33, 34, 46, 56 (nota de débito), HON, EXT, EXT-ND"),

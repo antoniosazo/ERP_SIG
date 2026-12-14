@@ -43,6 +43,9 @@ import { reservarCodigos, sembrarSeriesCompra, sembrarSeriesVenta } from "./seri
 
 export type ResultadoSaldos = ResultadoCarga & { totales: { moneda: string; monto: number }[] };
 
+/** Así se reconoce la línea de la cuenta puente en el asiento del balance de apertura. */
+export const GLOSA_PUENTE = "Cuenta puente de apertura";
+
 export async function exigirCuentaPuente(tx: Tx, empresaId: string, cuentaId: string, puedeCambiarPuente: boolean) {
   const [cuenta] = await tx.select().from(planCuentas).where(and(eq(planCuentas.id, cuentaId), eq(planCuentas.empresaId, empresaId)));
   if (!cuenta) throw new Error("La cuenta puente de apertura no existe en esta empresa");
@@ -59,6 +62,9 @@ export async function exigirCuentaPuente(tx: Tx, empresaId: string, cuentaId: st
         -- En el inventario, la contrapartida de sus líneas.
         or exists (select 1 from ajustes_stock s join ajustes_stock_lineas sl on sl.ajuste_id = s.id
           where s.asiento_id = a.id and s.estado <> 'anulado' and sl.cuenta_id = l.cuenta_id)
+        -- En el balance de apertura, la línea marcada como cuenta puente.
+        or (a.documento_origen_tabla is null and l.glosa = ${GLOSA_PUENTE}
+          and not exists (select 1 from asientos_contables r where r.documento_origen_tabla = 'asientos_contables' and r.documento_origen_id = a.id))
       )
     limit 1`)).rows as { codigo: string }[];
   if (usada) throw new Error(`Ya hay saldos o inventario cargados contra la cuenta ${usada.codigo}: usa la misma cuenta puente`);
@@ -66,6 +72,21 @@ export async function exigirCuentaPuente(tx: Tx, empresaId: string, cuentaId: st
   if (actual && actual !== cuentaId && !puedeCambiarPuente) {
     throw new Error("La cuenta puente ya está definida en Determinación de cuentas: usa esa o pide que la cambien");
   }
+}
+
+/** La apertura tiene una sola fecha: con dos, la cuenta puente y las comparaciones no calzan al corte. */
+export async function exigirFechaUnica(tx: Tx, empresaId: string, fecha: string) {
+  const [otra] = (await tx.execute(sql`select to_char(a.fecha, 'DD-MM-YYYY') as fecha from asientos_contables a
+    where a.empresa_id = ${empresaId} and a.origen = 'apertura' and a.estado = 'contabilizado' and a.fecha <> ${fecha}
+      and (
+        (a.documento_origen_tabla = 'documentos_venta' and not exists (select 1 from documentos_venta d where d.asiento_id = a.id and d.estado = 'anulado'))
+        or (a.documento_origen_tabla = 'documentos_compra' and not exists (select 1 from documentos_compra d where d.asiento_id = a.id and d.estado = 'anulado'))
+        or (a.documento_origen_tabla = 'ajustes_stock' and not exists (select 1 from ajustes_stock s where s.asiento_id = a.id and s.estado = 'anulado'))
+        or (a.documento_origen_tabla is null
+          and not exists (select 1 from asientos_contables r where r.documento_origen_tabla = 'asientos_contables' and r.documento_origen_id = a.id))
+      )
+    limit 1`)).rows as { fecha: string }[];
+  if (otra) throw new Error(`La apertura ya tiene cargas con fecha ${otra.fecha}: usa esa fecha, o anúlalas para cambiarla`);
 }
 
 /** Guarda la cuenta puente sin pisar la que otra persona haya fijado mientras se cargaba. */
@@ -327,6 +348,7 @@ export async function cargarSaldos(
     if (confirmar) await bloquearOperaciones(tx, empresaId);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`carga:${empresaId.toLowerCase()}`}, 0))`);
     await exigirPeriodoAbierto(tx, empresaId, opciones.fechaApertura);
+    await exigirFechaUnica(tx, empresaId, opciones.fechaApertura);
     await exigirCuentaPuente(tx, empresaId, opciones.cuentaAperturaId, puedeCambiarPuente);
     const plan = await preparar(tx, empresaId, tipo, datos, opciones);
     const grabado = confirmar && plan.revision.errores.length === 0 && plan.nuevas.length > 0;
