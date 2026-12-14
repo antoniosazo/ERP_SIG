@@ -43,23 +43,42 @@ import { reservarCodigos, sembrarSeriesCompra, sembrarSeriesVenta } from "./seri
 
 export type ResultadoSaldos = ResultadoCarga & { totales: { moneda: string; monto: number }[] };
 
-async function exigirCuentaPuente(tx: Tx, empresaId: string, cuentaId: string, puedeCambiarPuente: boolean) {
+export async function exigirCuentaPuente(tx: Tx, empresaId: string, cuentaId: string, puedeCambiarPuente: boolean) {
   const [cuenta] = await tx.select().from(planCuentas).where(and(eq(planCuentas.id, cuentaId), eq(planCuentas.empresaId, empresaId)));
   if (!cuenta) throw new Error("La cuenta puente de apertura no existe en esta empresa");
   if (!cuentaSirveDePuente(cuenta)) throw new Error(`La cuenta ${cuenta.codigoCuenta} no sirve de puente: ${REQUISITOS_PUENTE}`);
   // Se miran los saldos ya cargados, no la regla: cambiarla o borrarla no permite partir la cuadratura.
   const [usada] = (await tx.execute(sql`select c.codigo_cuenta as codigo from asientos_lineas l
     join asientos_contables a on a.id = l.asiento_id join plan_cuentas c on c.id = l.cuenta_id
-    where a.empresa_id = ${empresaId} and a.origen = 'apertura' and a.estado = 'contabilizado'
-      and a.documento_origen_tabla in ('documentos_venta', 'documentos_compra')
-      and l.tercero_id is null and l.cuenta_id <> ${cuentaId}
-      and not exists (select 1 from documentos_venta d where d.asiento_id = a.id and d.estado = 'anulado')
-      and not exists (select 1 from documentos_compra d where d.asiento_id = a.id and d.estado = 'anulado')
+    where a.empresa_id = ${empresaId} and a.origen = 'apertura' and a.estado = 'contabilizado' and l.cuenta_id <> ${cuentaId}
+      and (
+        -- En los saldos, la cuenta puente es la línea sin socio.
+        (a.documento_origen_tabla in ('documentos_venta', 'documentos_compra') and l.tercero_id is null
+          and not exists (select 1 from documentos_venta d where d.asiento_id = a.id and d.estado = 'anulado')
+          and not exists (select 1 from documentos_compra d where d.asiento_id = a.id and d.estado = 'anulado'))
+        -- En el inventario, la contrapartida de sus líneas.
+        or exists (select 1 from ajustes_stock s join ajustes_stock_lineas sl on sl.ajuste_id = s.id
+          where s.asiento_id = a.id and s.estado <> 'anulado' and sl.cuenta_id = l.cuenta_id)
+      )
     limit 1`)).rows as { codigo: string }[];
-  if (usada) throw new Error(`Ya hay saldos cargados contra la cuenta ${usada.codigo}: usa la misma cuenta puente`);
+  if (usada) throw new Error(`Ya hay saldos o inventario cargados contra la cuenta ${usada.codigo}: usa la misma cuenta puente`);
   const actual = await resolverCuentaGeneral(tx, empresaId, "general", "apertura");
   if (actual && actual !== cuentaId && !puedeCambiarPuente) {
     throw new Error("La cuenta puente ya está definida en Determinación de cuentas: usa esa o pide que la cambien");
+  }
+}
+
+/** Guarda la cuenta puente sin pisar la que otra persona haya fijado mientras se cargaba. */
+export async function fijarCuentaPuente(tx: Tx, empresaId: string, cuentaId: string, puedeCambiarPuente: boolean) {
+  const nueva = tx.insert(reglasDeterminacionCuenta).values({ empresaId, contexto: "general", rol: "apertura", cuentaId });
+  const destino = [reglasDeterminacionCuenta.empresaId, reglasDeterminacionCuenta.contexto, reglasDeterminacionCuenta.rol];
+  if (puedeCambiarPuente) {
+    await nueva.onConflictDoUpdate({ target: destino, set: { cuentaId, updatedAt: new Date() } });
+    return;
+  }
+  await nueva.onConflictDoNothing({ target: destino });
+  if ((await resolverCuentaGeneral(tx, empresaId, "general", "apertura")) !== cuentaId) {
+    throw new Error("La cuenta puente cambió mientras cargabas: vuelve a revisar el archivo");
   }
 }
 
@@ -166,6 +185,8 @@ async function preparar(tx: Tx, empresaId: string, tipo: SaldoCarga, filas: Fila
     const tipoCambio = Number(v("tipoCambio") || (extranjera ? 0 : 1));
     if (extranjera && !(tipoCambio > 0)) throw new Error("Tipo de cambio: indícalo para un documento en moneda extranjera");
     if (!extranjera && tipoCambio !== 1) throw new Error("Tipo de cambio: déjalo vacío en la moneda de la empresa");
+    // La base guarda la tasa con seis decimales: con más, el asiento no calzaría con el documento.
+    if (redondearA(tipoCambio, 6) !== tipoCambio) throw new Error("Tipo de cambio: admite hasta 6 decimales");
 
     const monto = Number(v("saldo") || 0);
     if (!(monto > 0)) throw new Error("Saldo pendiente: debe ser mayor que cero (los saldos a favor no van en esta carga)");
@@ -287,13 +308,6 @@ async function grabar(
     ...documentos.map((d) => ({ empresaId, ctx, tabla, registroId: d.id, etiqueta: `${d.numeroInterno} · ${d.clase} folio ${d.folio}`, accion: "crear" as const, despues: d })),
     ...asientos.map((a) => ({ empresaId, ctx, tabla: "asientos_contables", registroId: a.id!, etiqueta: `Asiento N° ${a.correlativo}`, accion: "crear" as const, despues: a })),
   ]);
-  await tx
-    .insert(reglasDeterminacionCuenta)
-    .values({ empresaId, contexto: "general", rol: "apertura", cuentaId: apertura.cuentaAperturaId })
-    .onConflictDoUpdate({
-      target: [reglasDeterminacionCuenta.empresaId, reglasDeterminacionCuenta.contexto, reglasDeterminacionCuenta.rol],
-      set: { cuentaId: apertura.cuentaAperturaId, updatedAt: new Date() },
-    });
 }
 
 /** Revisa las facturas pendientes y, con `confirmar` y sin errores, las graba todas juntas. */
@@ -316,7 +330,10 @@ export async function cargarSaldos(
     await exigirCuentaPuente(tx, empresaId, opciones.cuentaAperturaId, puedeCambiarPuente);
     const plan = await preparar(tx, empresaId, tipo, datos, opciones);
     const grabado = confirmar && plan.revision.errores.length === 0 && plan.nuevas.length > 0;
-    if (grabado) await grabar(tx, empresaId, tipo, opciones, plan, ctx);
+    if (grabado) {
+      await grabar(tx, empresaId, tipo, opciones, plan, ctx);
+      await fijarCuentaPuente(tx, empresaId, opciones.cuentaAperturaId, puedeCambiarPuente);
+    }
     return { total: datos.length, ...plan.revision, nuevas: plan.nuevas.length, totales: plan.totales, grabado };
   });
 }

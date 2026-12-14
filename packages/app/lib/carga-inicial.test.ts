@@ -85,3 +85,9 @@ test("no inventa miles ni redondea la tasa", () => {
   assert.equal(leer(numero(10.00001), numero(1)).saldo, "10.00001");
   assert.equal(leer(texto("12.345"), numero(1)).saldo, "12345");
 });
+
+test("el inventario conserva el código como texto y no redondea lo que sobra", () => {
+  assert.throws(() => leerArchivoCarga("inventario", plantillaCarga("inventario")), /no tiene filas/);
+  const r = leerArchivoCarga("inventario", llenar("inventario", { A2: texto("00012"), C2: texto("01"), D2: numero(1.0000001), E2: texto("1.234,56789") }));
+  assert.deepEqual(r.filas[0]!.valores, { codigo: "00012", nombre: "", almacen: "01", cantidad: "1.0000001", costoUnitario: "1234.56789" });
+});

@@ -163,6 +163,8 @@ describe("saldos iniciales por cobrar y por pagar", { skip: !disponible && "sin 
       assert.deepEqual([repetida.nuevas, repetida.omitidas.length], [0, 1]);
       const uf = await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "150", saldo: "1.2345", moneda: "UF", tipoCambio: "40000" })), false);
       assert.match(uf.errores[0]!.mensaje, /admite 2 decimales/);
+      const tasa = await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "150", saldo: "1", moneda: "USD", tipoCambio: "900.1234567" })), false);
+      assert.match(tasa.errores[0]!.mensaje, /hasta 6 decimales/);
       await m.db.update(m.terceros).set({ bloqueado: true }).where(eq(m.terceros.rut, CLIENTE));
       assert.match((await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "151", saldo: "10" })), false)).errores[0]!.mensaje, /bloqueado/);
       await m.db.update(m.terceros).set({ bloqueado: false }).where(eq(m.terceros.rut, CLIENTE));

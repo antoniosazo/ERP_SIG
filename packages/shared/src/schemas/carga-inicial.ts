@@ -11,7 +11,7 @@ export type MaestroCarga = (typeof MAESTROS_CARGA)[number];
 /** Facturas pendientes al empezar a usar el sistema. */
 export const SALDOS_CARGA = ["porCobrar", "porPagar"] as const;
 export type SaldoCarga = (typeof SALDOS_CARGA)[number];
-export type TipoCarga = MaestroCarga | SaldoCarga;
+export type TipoCarga = MaestroCarga | SaldoCarga | "inventario";
 
 export const MAX_FILAS_CARGA = 2000;
 /** El cuerpo de una Server Action admite 1 MB y el archivo viaja en base64 (un tercio más). */
@@ -41,6 +41,13 @@ const columnasDeSaldos = (tipos: string): readonly ColumnaCarga[] => [
 ];
 
 export const COLUMNAS_CARGA: Record<TipoCarga, readonly ColumnaCarga[]> = {
+  inventario: [
+    { clave: "codigo", titulo: "Código del producto", tipo: "texto", obligatoria: true, ayuda: "De un producto de inventario ya cargado" },
+    { clave: "nombre", titulo: "Nombre", tipo: "texto", ayuda: "Solo para guiarte al llenar: no se usa" },
+    { clave: "almacen", titulo: "Almacén", tipo: "texto", ayuda: "Código del almacén. Vacío: el principal" },
+    { clave: "cantidad", titulo: "Cantidad", tipo: "numero", obligatoria: true, ayuda: "Lo que hay en la fecha de apertura. Coma decimal, hasta 6 decimales" },
+    { clave: "costoUnitario", titulo: "Costo unitario", tipo: "numero", obligatoria: true, ayuda: "Neto, sin IVA, en la moneda de la empresa. Hasta 4 decimales" },
+  ],
   porCobrar: columnasDeSaldos("33 (factura), 34 (exenta), 46, 56 (nota de débito)"),
   porPagar: columnasDeSaldos("33, 34, 46, 56 (nota de débito), HON, EXT, EXT-ND"),
   cuentas: [

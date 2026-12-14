@@ -165,171 +165,189 @@ async function exigirCuentasDeLineas(tx: Tx, empresaId: string, lineas: AjusteSt
   }
 }
 
-/** Cuenta de existencias de cada producto: la de su grupo o, si no tiene, la general. */
-async function cuentasDeInventario(tx: Tx, empresaId: string, productoIds: string[]) {
+/** Cuenta de existencias de cada producto (la de su grupo o la general), o por qué no se puede usar. */
+export async function cuentasDeExistencias(tx: Tx, empresaId: string, productoIds: string[]) {
   const filas = await tx
     .select({ id: productos.id, codigo: productos.codigo, cuenta: productosGrupos.cuentaInventarioDefaultId })
     .from(productos)
     .innerJoin(productosGrupos, eq(productosGrupos.id, productos.grupoId))
     .where(inArray(productos.id, productoIds));
   const general = await resolverCuentaGeneral(tx, empresaId, "compra", "inventario");
-  const mapa = new Map<string, string>();
-  for (const f of filas) {
-    const cuenta = f.cuenta ?? general;
-    if (!cuenta) throw new Error(`El artículo ${f.codigo}: falta la cuenta de Existencias (grupo de artículos o Determinación de cuentas).`);
-    mapa.set(f.id, cuenta);
-  }
   // La cuenta del grupo o de la determinación no viene validada: aquí se contabiliza en ella.
-  const ids = [...new Set(mapa.values())];
-  const validas = ids.length
-    ? await tx.select({ id: planCuentas.id }).from(planCuentas).where(and(eq(planCuentas.empresaId, empresaId), eq(planCuentas.activa, true), eq(planCuentas.nivelImputable, true), inArray(planCuentas.id, ids)))
-    : [];
-  for (const f of filas) {
-    if (!validas.some((v) => v.id === mapa.get(f.id))) {
-      throw new Error(`El artículo ${f.codigo}: su cuenta de Existencias está inactiva, no es imputable o no es de esta empresa.`);
-    }
+  const ids = [...new Set(filas.map((f) => f.cuenta ?? general).filter((x): x is string => !!x))];
+  const validas = new Set(
+    ids.length
+      ? (await tx.select({ id: planCuentas.id }).from(planCuentas).where(and(eq(planCuentas.empresaId, empresaId), eq(planCuentas.activa, true), eq(planCuentas.nivelImputable, true), inArray(planCuentas.id, ids)))).map((c) => c.id)
+      : [],
+  );
+  return new Map<string, { id: string } | { error: string }>(
+    filas.map((f) => {
+      const cuenta = f.cuenta ?? general;
+      if (!cuenta) return [f.id, { error: `El artículo ${f.codigo}: falta la cuenta de Existencias (grupo de artículos o Determinación de cuentas).` }];
+      if (!validas.has(cuenta)) return [f.id, { error: `El artículo ${f.codigo}: su cuenta de Existencias está inactiva, no es imputable o no es de esta empresa.` }];
+      return [f.id, { id: cuenta }];
+    }),
+  );
+}
+
+async function cuentasDeInventario(tx: Tx, empresaId: string, productoIds: string[]) {
+  const mapa = new Map<string, string>();
+  for (const [id, cuenta] of await cuentasDeExistencias(tx, empresaId, productoIds)) {
+    if ("error" in cuenta) throw new Error(cuenta.error);
+    mapa.set(id, cuenta.id);
   }
   return mapa;
 }
 
 export async function crearAjusteStock(empresaId: string, entrada: AjusteStockInput, ctx: AuditoriaCtx) {
   const input = ajusteStockSchema.parse(entrada);
-  const { clase } = input;
   return db.transaction(async (tx) => {
     await bloquearOperaciones(tx, empresaId);
     // Serializa la numeración y los cambios de almacenes de la empresa.
     await bloquearEmpresa(tx, empresaId);
-    await exigirPeriodo(tx, empresaId, input.fecha);
-
-    const [concepto] = await tx
-      .select()
-      .from(conceptosAjusteStock)
-      .where(and(eq(conceptosAjusteStock.id, input.conceptoId), eq(conceptosAjusteStock.empresaId, empresaId)));
-    if (!concepto || concepto.clase !== clase) throw new Error("El concepto no existe para este tipo de documento.");
-    if (!concepto.activo) throw new Error(`El concepto ${concepto.nombre} está inactivo.`);
-
-    const ids = [...new Set(input.lineas.map((l) => l.productoId))].sort();
-    const validos = await tx
-      .select({ id: productos.id })
-      .from(productos)
-      .where(and(eq(productos.empresaId, empresaId), eq(productos.esInventario, true), eq(productos.estado, "Activo"), inArray(productos.id, ids)));
-    if (validos.length !== ids.length) throw new Error("Solo se ajustan productos de inventario activos de esta empresa.");
-    await exigirFechaAlDia(tx, empresaId, ids, input.fecha);
-    await exigirCuentasDeLineas(tx, empresaId, input.lineas);
-    const inventario = await cuentasDeInventario(tx, empresaId, ids);
-    if (input.lineas.some((l) => inventario.get(l.productoId) === l.cuentaId)) {
-      throw new Error("La cuenta de una línea no puede ser la de Existencias del producto: el inventario no cambiaría en la contabilidad.");
-    }
-    const lineas = [];
-    for (const l of input.lineas) lineas.push({ ...l, almacen: await resolverAlmacen(tx, empresaId, l.almacenId) });
-
-    const anio = input.fecha.slice(0, 4);
-    const prefijo = `${PREFIJO[clase]}-${anio}-`;
-    const existentes = await tx.select({ codigo: ajustesStock.codigo }).from(ajustesStock).where(eq(ajustesStock.empresaId, empresaId));
-    const ultimo = existentes.filter((a) => a.codigo.startsWith(prefijo)).reduce((a, x) => Math.max(a, Number(x.codigo.slice(prefijo.length)) || 0), 0);
-    const codigo = `${prefijo}${String(ultimo + 1).padStart(3, "0")}`;
-    const glosa = `${NOMBRE[clase]} ${codigo} — ${concepto.nombre}${input.glosa ? `: ${input.glosa}` : ""}`;
-
-    const [ajuste] = await tx
-      .insert(ajustesStock)
-      .values({ empresaId, clase, codigo, fecha: input.fecha, conceptoId: concepto.id, glosa: input.glosa || null, montoTotal: "0", usuarioCreacionId: ctx.usuarioId })
-      .returning();
-    const [asiento] = await tx
-      .insert(asientosContables)
-      .values({
-        empresaId,
-        usuarioId: ctx.usuarioId,
-        correlativo: await siguienteCorrelativoAsiento(tx, empresaId, Number(anio)),
-        fecha: input.fecha,
-        glosa,
-        tipo: "ajuste",
-        origen: "ajuste de inventario",
-        estado: "contabilizado",
-        documentoOrigenId: ajuste!.id,
-        documentoOrigenTabla: "ajustes_stock",
-      })
-      .returning();
-
-    // Mismo orden de productos siempre, para que dos documentos no se bloqueen entre sí.
-    const orden = lineas.map((l, i) => ({ l, i })).sort((a, b) => a.l.productoId.localeCompare(b.l.productoId) || a.i - b.i);
-    const guardadas: (typeof ajustesStockLineas.$inferInsert)[] = [];
-    for (const { l, i } of orden) {
-      const origen = { fecha: input.fecha, origenTabla: "ajustes_stock", origenId: ajuste!.id, asientoId: asiento!.id, glosa };
-      let costoUnitario: number;
-      let costoTotal: number;
-      let movimientoId: string;
-      if (clase === "entrada") {
-        costoUnitario = l.costoUnitario!;
-        costoTotal = costoDeEntrada(l.cantidad, costoUnitario);
-        ({ movimientoId } = await aplicarEntradaStock(tx, empresaId, l.productoId, { cantidad: l.cantidad, costoUnitario, almacenId: l.almacen.id, ...origen }));
-      } else {
-        const r = await aplicarSalidaStock(tx, empresaId, l.productoId, { cantidad: l.cantidad, almacenId: l.almacen.id, ...origen });
-        ({ costoUnitario, costoTotal, movimientoId } = r);
-      }
-      if (clase === "entrada" && costoTotal <= 0) throw new Error("Una línea no alcanza a valer $0,0001: revisa la cantidad y el costo.");
-      guardadas.push({
-        ajusteId: ajuste!.id,
-        numeroLinea: i,
-        productoId: l.productoId,
-        almacenId: l.almacen.id,
-        cantidad: l.cantidad.toString(),
-        costoUnitario: costoUnitario.toString(),
-        costoTotal: costoTotal.toString(),
-        cuentaId: l.cuentaId,
-        centroCostoId: l.centroCostoId ?? null,
-        movimientoId,
-      });
-    }
-    guardadas.sort((a, b) => a.numeroLinea - b.numeroLinea);
-    await tx.insert(ajustesStockLineas).values(guardadas);
-
-    // Inventario por cuenta de existencias; la contrapartida por cuenta y centro de costo.
-    const existencias = new Map<string, number>();
-    const contrapartidas = new Map<string, { cuentaId: string; centroCostoId: string | null; monto: number }>();
-    for (const g of guardadas) {
-      const monto = Number(g.costoTotal);
-      const cuentaInv = inventario.get(g.productoId)!;
-      existencias.set(cuentaInv, redondear((existencias.get(cuentaInv) ?? 0) + monto));
-      const clave = `${g.cuentaId}|${g.centroCostoId ?? ""}`;
-      const c = contrapartidas.get(clave) ?? { cuentaId: g.cuentaId, centroCostoId: g.centroCostoId ?? null, monto: 0 };
-      c.monto = redondear(c.monto + monto);
-      contrapartidas.set(clave, c);
-    }
-    const total = redondear([...existencias.values()].reduce((a, x) => a + x, 0));
-    const [empresa] = await tx.select({ moneda: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
-    const linea = (cuentaId: string, centroCostoId: string | null, monto: number, alDebe: boolean) => ({
-      asientoId: asiento!.id,
-      cuentaId,
-      centroCostoId,
-      glosa,
-      montoDebeOrigen: (alDebe ? monto : 0).toString(),
-      montoHaberOrigen: (alDebe ? 0 : monto).toString(),
-      monedaOrigenId: empresa!.moneda,
-      tipoCambioAplicado: "1",
-      montoDebeFuncional: (alDebe ? monto : 0).toString(),
-      montoHaberFuncional: (alDebe ? 0 : monto).toString(),
-    });
-    const entra = clase === "entrada";
-    if (total > 0) {
-      await tx.insert(asientosLineas).values([
-        ...[...existencias].filter(([, monto]) => monto > 0).map(([cuentaId, monto]) => linea(cuentaId, null, monto, entra)),
-        ...[...contrapartidas.values()].filter((c) => c.monto > 0).map((c) => linea(c.cuentaId, c.centroCostoId, c.monto, !entra)),
-      ]);
-      await registrarAuditoriaCreacionAsiento(tx, empresaId, asiento!.id, ctx);
-    } else {
-      // Salida de mercadería sin costo: se mueve el stock, pero no hay nada que contabilizar.
-      await tx.update(stockMovimientos).set({ asientoId: null }).where(eq(stockMovimientos.asientoId, asiento!.id));
-      await tx.delete(asientosContables).where(eq(asientosContables.id, asiento!.id));
-    }
-
-    const [final] = await tx
-      .update(ajustesStock)
-      .set({ montoTotal: total.toString(), asientoId: total > 0 ? asiento!.id : null })
-      .where(eq(ajustesStock.id, ajuste!.id))
-      .returning();
-    await registrarAuditoria(tx, { empresaId, ctx, tabla: "ajustes_stock", registroId: ajuste!.id, etiqueta: codigo, accion: "crear", despues: final });
-    return final!;
+    return registrarAjusteTx(tx, empresaId, input, ctx, "ajuste de inventario");
   });
+}
+
+/** Graba y contabiliza un documento ya validado. Quien llama toma antes los bloqueos de la empresa. */
+export async function registrarAjusteTx(tx: Tx, empresaId: string, input: AjusteStockInput, ctx: AuditoriaCtx, origenAsiento: "ajuste de inventario" | "apertura") {
+  const { clase } = input;
+  await exigirPeriodo(tx, empresaId, input.fecha);
+
+  const [concepto] = await tx
+    .select()
+    .from(conceptosAjusteStock)
+    .where(and(eq(conceptosAjusteStock.id, input.conceptoId), eq(conceptosAjusteStock.empresaId, empresaId)));
+  if (!concepto || concepto.clase !== clase) throw new Error("El concepto no existe para este tipo de documento.");
+  if (!concepto.activo) throw new Error(`El concepto ${concepto.nombre} está inactivo.`);
+
+  const ids = [...new Set(input.lineas.map((l) => l.productoId))].sort();
+  const validos = await tx
+    .select({ id: productos.id })
+    .from(productos)
+    .where(and(eq(productos.empresaId, empresaId), eq(productos.esInventario, true), eq(productos.estado, "Activo"), inArray(productos.id, ids)));
+  if (validos.length !== ids.length) throw new Error("Solo se ajustan productos de inventario activos de esta empresa.");
+  await exigirFechaAlDia(tx, empresaId, ids, input.fecha);
+  await exigirCuentasDeLineas(tx, empresaId, input.lineas);
+  const inventario = await cuentasDeInventario(tx, empresaId, ids);
+  if (input.lineas.some((l) => inventario.get(l.productoId) === l.cuentaId)) {
+    throw new Error("La cuenta de una línea no puede ser la de Existencias del producto: el inventario no cambiaría en la contabilidad.");
+  }
+  const lineas = [];
+  const resueltos = new Map<string, Awaited<ReturnType<typeof resolverAlmacen>>>();
+  for (const l of input.lineas) {
+    const clave = l.almacenId ?? "";
+    const almacen = resueltos.get(clave) ?? (await resolverAlmacen(tx, empresaId, l.almacenId));
+    resueltos.set(clave, almacen);
+    lineas.push({ ...l, almacen });
+  }
+
+  const anio = input.fecha.slice(0, 4);
+  const prefijo = `${PREFIJO[clase]}-${anio}-`;
+  const existentes = await tx.select({ codigo: ajustesStock.codigo }).from(ajustesStock).where(eq(ajustesStock.empresaId, empresaId));
+  const ultimo = existentes.filter((a) => a.codigo.startsWith(prefijo)).reduce((a, x) => Math.max(a, Number(x.codigo.slice(prefijo.length)) || 0), 0);
+  const codigo = `${prefijo}${String(ultimo + 1).padStart(3, "0")}`;
+  const glosa = `${NOMBRE[clase]} ${codigo} — ${concepto.nombre}${input.glosa ? `: ${input.glosa}` : ""}`;
+
+  const [ajuste] = await tx
+    .insert(ajustesStock)
+    .values({ empresaId, clase, codigo, fecha: input.fecha, conceptoId: concepto.id, glosa: input.glosa || null, montoTotal: "0", usuarioCreacionId: ctx.usuarioId })
+    .returning();
+  const [asiento] = await tx
+    .insert(asientosContables)
+    .values({
+      empresaId,
+      usuarioId: ctx.usuarioId,
+      correlativo: await siguienteCorrelativoAsiento(tx, empresaId, Number(anio)),
+      fecha: input.fecha,
+      glosa,
+      tipo: "ajuste",
+      origen: origenAsiento,
+      estado: "contabilizado",
+      documentoOrigenId: ajuste!.id,
+      documentoOrigenTabla: "ajustes_stock",
+    })
+    .returning();
+
+  // Mismo orden de productos siempre, para que dos documentos no se bloqueen entre sí.
+  const orden = lineas.map((l, i) => ({ l, i })).sort((a, b) => a.l.productoId.localeCompare(b.l.productoId) || a.i - b.i);
+  const guardadas: (typeof ajustesStockLineas.$inferInsert)[] = [];
+  for (const { l, i } of orden) {
+    const origen = { fecha: input.fecha, origenTabla: "ajustes_stock", origenId: ajuste!.id, asientoId: asiento!.id, glosa };
+    let costoUnitario: number;
+    let costoTotal: number;
+    let movimientoId: string;
+    if (clase === "entrada") {
+      costoUnitario = l.costoUnitario!;
+      costoTotal = costoDeEntrada(l.cantidad, costoUnitario);
+      ({ movimientoId } = await aplicarEntradaStock(tx, empresaId, l.productoId, { cantidad: l.cantidad, costoUnitario, almacenId: l.almacen.id, ...origen }));
+    } else {
+      const r = await aplicarSalidaStock(tx, empresaId, l.productoId, { cantidad: l.cantidad, almacenId: l.almacen.id, ...origen });
+      ({ costoUnitario, costoTotal, movimientoId } = r);
+    }
+    if (clase === "entrada" && costoTotal <= 0) throw new Error("Una línea no alcanza a valer $0,0001: revisa la cantidad y el costo.");
+    guardadas.push({
+      ajusteId: ajuste!.id,
+      numeroLinea: i,
+      productoId: l.productoId,
+      almacenId: l.almacen.id,
+      cantidad: l.cantidad.toString(),
+      costoUnitario: costoUnitario.toString(),
+      costoTotal: costoTotal.toString(),
+      cuentaId: l.cuentaId,
+      centroCostoId: l.centroCostoId ?? null,
+      movimientoId,
+    });
+  }
+  guardadas.sort((a, b) => a.numeroLinea - b.numeroLinea);
+  await tx.insert(ajustesStockLineas).values(guardadas);
+
+  // Inventario por cuenta de existencias; la contrapartida por cuenta y centro de costo.
+  const existencias = new Map<string, number>();
+  const contrapartidas = new Map<string, { cuentaId: string; centroCostoId: string | null; monto: number }>();
+  for (const g of guardadas) {
+    const monto = Number(g.costoTotal);
+    const cuentaInv = inventario.get(g.productoId)!;
+    existencias.set(cuentaInv, redondear((existencias.get(cuentaInv) ?? 0) + monto));
+    const clave = `${g.cuentaId}|${g.centroCostoId ?? ""}`;
+    const c = contrapartidas.get(clave) ?? { cuentaId: g.cuentaId, centroCostoId: g.centroCostoId ?? null, monto: 0 };
+    c.monto = redondear(c.monto + monto);
+    contrapartidas.set(clave, c);
+  }
+  const total = redondear([...existencias.values()].reduce((a, x) => a + x, 0));
+  const [empresa] = await tx.select({ moneda: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
+  const linea = (cuentaId: string, centroCostoId: string | null, monto: number, alDebe: boolean) => ({
+    asientoId: asiento!.id,
+    cuentaId,
+    centroCostoId,
+    glosa,
+    montoDebeOrigen: (alDebe ? monto : 0).toString(),
+    montoHaberOrigen: (alDebe ? 0 : monto).toString(),
+    monedaOrigenId: empresa!.moneda,
+    tipoCambioAplicado: "1",
+    montoDebeFuncional: (alDebe ? monto : 0).toString(),
+    montoHaberFuncional: (alDebe ? 0 : monto).toString(),
+  });
+  const entra = clase === "entrada";
+  if (total > 0) {
+    await tx.insert(asientosLineas).values([
+      ...[...existencias].filter(([, monto]) => monto > 0).map(([cuentaId, monto]) => linea(cuentaId, null, monto, entra)),
+      ...[...contrapartidas.values()].filter((c) => c.monto > 0).map((c) => linea(c.cuentaId, c.centroCostoId, c.monto, !entra)),
+    ]);
+    await registrarAuditoriaCreacionAsiento(tx, empresaId, asiento!.id, ctx);
+  } else {
+    // Salida de mercadería sin costo: se mueve el stock, pero no hay nada que contabilizar.
+    await tx.update(stockMovimientos).set({ asientoId: null }).where(eq(stockMovimientos.asientoId, asiento!.id));
+    await tx.delete(asientosContables).where(eq(asientosContables.id, asiento!.id));
+  }
+
+  const [final] = await tx
+    .update(ajustesStock)
+    .set({ montoTotal: total.toString(), asientoId: total > 0 ? asiento!.id : null })
+    .where(eq(ajustesStock.id, ajuste!.id))
+    .returning();
+  await registrarAuditoria(tx, { empresaId, ctx, tabla: "ajustes_stock", registroId: ajuste!.id, etiqueta: codigo, accion: "crear", despues: final });
+  return final!;
 }
 
 /**
@@ -419,9 +437,10 @@ export async function listarProductosParaAjuste(empresaId: string) {
 /** Documentos de una clase con sus líneas, más recientes primero. */
 export async function listarAjustesStock(empresaId: string, clase: AjusteStockClase) {
   const cabeceras = await db
-    .select({ ajuste: ajustesStock, concepto: conceptosAjusteStock.nombre })
+    .select({ ajuste: ajustesStock, concepto: conceptosAjusteStock.nombre, origen: asientosContables.origen })
     .from(ajustesStock)
     .innerJoin(conceptosAjusteStock, eq(conceptosAjusteStock.id, ajustesStock.conceptoId))
+    .leftJoin(asientosContables, eq(asientosContables.id, ajustesStock.asientoId))
     .where(and(eq(ajustesStock.empresaId, empresaId), eq(ajustesStock.clase, clase)))
     .orderBy(desc(ajustesStock.fecha), desc(ajustesStock.codigo));
   if (!cabeceras.length) return [];
@@ -444,5 +463,5 @@ export async function listarAjustesStock(empresaId: string, clase: AjusteStockCl
     .innerJoin(planCuentas, eq(planCuentas.id, ajustesStockLineas.cuentaId))
     .where(inArray(ajustesStockLineas.ajusteId, cabeceras.map((c) => c.ajuste.id)))
     .orderBy(asc(ajustesStockLineas.numeroLinea));
-  return cabeceras.map((c) => ({ ...c.ajuste, concepto: c.concepto, lineas: lineas.filter((l) => l.ajusteId === c.ajuste.id) }));
+  return cabeceras.map((c) => ({ ...c.ajuste, concepto: c.concepto, esApertura: c.origen === "apertura", lineas: lineas.filter((l) => l.ajusteId === c.ajuste.id) }));
 }

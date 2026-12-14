@@ -48,6 +48,7 @@ export const PERMISO_DE_ACCION: Record<string, Permiso> = {
   cargaProductosAction: "inventario.productos.editar",
   cargaPorCobrarAction: "ventas.documentos.crear",
   cargaPorPagarAction: "compras.documentos.crear",
+  cargaInventarioAction: "inventario.entradas.crear",
 
   // Contabilidad
   guardarAsientoManualAction: "contabilidad.asientos.crear",

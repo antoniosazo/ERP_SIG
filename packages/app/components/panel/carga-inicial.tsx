@@ -10,6 +10,7 @@ import { SelectorBuscable, type OpcionBuscable } from "@/components/panel/select
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   cargaCuentasAction,
+  cargaInventarioAction,
   cargaPorCobrarAction,
   cargaPorPagarAction,
   cargaProductosAction,
@@ -23,9 +24,10 @@ const MAESTROS = {
   productos: { titulo: "Productos y servicios", detalle: "Los grupos de productos tienen que existir antes.", accion: cargaProductosAction },
   porCobrar: { titulo: "Facturas por cobrar", detalle: "Una fila por documento pendiente, con lo que falta por cobrar. Los clientes tienen que estar cargados.", accion: cargaPorCobrarAction },
   porPagar: { titulo: "Facturas por pagar", detalle: "Una fila por documento pendiente, con lo que falta por pagar. Los proveedores tienen que estar cargados.", accion: cargaPorPagarAction },
+  inventario: { titulo: "Inventario inicial", detalle: "Una fila por producto y almacén, con la cantidad y el costo. Los productos tienen que estar cargados.", accion: cargaInventarioAction },
 } as const;
 
-const esSaldo = (t: TipoCarga) => t === "porCobrar" || t === "porPagar";
+const usaApertura = (t: TipoCarga) => t === "porCobrar" || t === "porPagar" || t === "inventario";
 
 type Resultado = Extract<RespuestaCarga, { resultado: unknown }>["resultado"];
 
@@ -157,7 +159,7 @@ function Maestro({ empresaId, maestro, paso, apertura }: { empresaId: string; ma
           {!!resultado.totales?.length && (
             <p className="text-sm">
               {resultado.grabado ? "Total cargado" : "Total a cargar"}:{" "}
-              <strong className="tabular-nums">{resultado.totales.map((t) => `${t.moneda} ${t.monto.toLocaleString("es-CL")}`).join(" · ")}</strong>. Compáralo con el
+              <strong className="tabular-nums">{resultado.totales.map((t) => `${t.moneda} ${t.monto.toLocaleString("es-CL", { maximumFractionDigits: 4 })}`).join(" · ")}</strong>. Compáralo con el
               sistema anterior.
             </p>
           )}
@@ -191,7 +193,7 @@ export function CargaInicial({
   const [fecha, setFecha] = useState(fechaApertura);
   const [cuentaId, setCuentaId] = useState(cuentaApertura);
   if (!maestros.length) return <p className="text-sm text-muted-foreground">No tienes permiso para cargar datos en esta empresa.</p>;
-  const primerSaldo = maestros.findIndex(esSaldo);
+  const primerSaldo = maestros.findIndex(usaApertura);
   return (
     <div className="space-y-4">
       {maestros.map((m, i) => (
@@ -201,7 +203,7 @@ export function CargaInicial({
               <div>
                 <h2 className="font-medium">Apertura</h2>
                 <p className="text-sm text-muted-foreground">
-                  Los saldos se contabilizan en esta fecha contra una cuenta puente, que al terminar la apertura debe quedar en cero.
+                  Los saldos y el inventario se contabilizan en esta fecha contra una cuenta puente, que al terminar la apertura debe quedar en cero.
                 </p>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -222,7 +224,7 @@ export function CargaInicial({
               </div>
             </section>
           )}
-          <Maestro empresaId={empresaId} maestro={m} paso={i + 1} apertura={esSaldo(m) ? { fechaApertura: fecha, cuentaAperturaId: cuentaId } : undefined} />
+          <Maestro empresaId={empresaId} maestro={m} paso={i + 1} apertura={usaApertura(m) ? { fechaApertura: fecha, cuentaAperturaId: cuentaId } : undefined} />
         </Fragment>
       ))}
     </div>

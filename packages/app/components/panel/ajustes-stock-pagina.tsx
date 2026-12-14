@@ -112,7 +112,7 @@ export async function AjustesStockPagina({ empresaId, clase }: { empresaId: stri
                     {d.motivoAnulacion && <div className="text-xs text-muted-foreground">{d.motivoAnulacion}</div>}
                   </TableCell>
                   <TableCell className="text-right">
-                    {puedeAnular && d.estado !== "anulado" && <AnularAjuste empresaId={empresaId} clase={clase} id={d.id} codigo={d.codigo} hoy={hoy} />}
+                    {puedeAnular && d.estado !== "anulado" && <AnularAjuste empresaId={empresaId} clase={clase} id={d.id} codigo={d.codigo} hoy={d.esApertura ? d.fecha : hoy} />}
                   </TableCell>
                 </TableRow>
               ))}

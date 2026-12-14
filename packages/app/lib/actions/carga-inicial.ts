@@ -1,8 +1,11 @@
 "use server";
 
 import {
+  cargarInventario,
   cargarMaestro,
   cargarSaldos,
+  listarAlmacenes,
+  listarProductosParaAjuste,
   listarGruposTercero,
   listarMonedasDeEmpresa,
   listarTerceros,
@@ -23,6 +26,7 @@ export type RespuestaCarga =
   | { ok: false; error: string };
 
 const esSaldo = (tipo: TipoCarga): tipo is SaldoCarga => tipo === "porCobrar" || tipo === "porPagar";
+const usaApertura = (tipo: TipoCarga): tipo is SaldoCarga | "inventario" => esSaldo(tipo) || tipo === "inventario";
 
 /** Lo que ya existe, en columnas separadas para poder copiar cada valor tal cual. */
 async function listas(empresaId: string, maestro: TipoCarga): Promise<ListaAyuda[]> {
@@ -32,6 +36,16 @@ async function listas(empresaId: string, maestro: TipoCarga): Promise<ListaAyuda
       { titulo: "RUT", valores: socios.map((t) => t.rut) },
       { titulo: "Socio", valores: socios.map((t) => t.razonSocial) },
       { titulo: "Monedas", valores: (await listarMonedasDeEmpresa(empresaId)).map((m) => m.codigo) },
+    ];
+  }
+  if (maestro === "inventario") {
+    const articulos = await listarProductosParaAjuste(empresaId);
+    const bodegas = await listarAlmacenes(empresaId);
+    return [
+      { titulo: "Código del producto", valores: articulos.map((p) => p.codigo) },
+      { titulo: "Nombre", valores: articulos.map((p) => p.nombre) },
+      { titulo: "Almacén", valores: bodegas.map((a) => a.codigo) },
+      { titulo: "Nombre del almacén", valores: bodegas.map((a) => a.nombre) },
     ];
   }
   if (maestro === "productos") return [{ titulo: "Grupos de productos", valores: (await listarProductosGrupos(empresaId)).map((g) => g.nombre) }];
@@ -74,12 +88,16 @@ async function atender(maestro: TipoCarga, empresaId: string, peticion: Peticion
     // Con una sola celda ilegible no se graba nada, igual que con cualquier otro error.
     const grabar = peticion.accion === "grabar" && archivo.errores.length === 0;
     let r: ResultadoCarga & { totales?: { moneda: string; monto: number }[] } = { total: 0, nuevas: 0, omitidas: [], errores: [], grabado: false };
-    if (archivo.filas.length && esSaldo(maestro)) {
+    if (archivo.filas.length && usaApertura(maestro)) {
       const apertura = aperturaSchema.safeParse(peticion.apertura);
       if (!apertura.success) return { ok: false, error: apertura.error.issues[0]?.message ?? "Datos de apertura inválidos" };
       const puedeCambiarPuente = await requirePermiso(empresaId, "contabilidad.determinacion.editar").then(() => true, () => false);
-      r = await cargarSaldos(empresaId, maestro, archivo.filas, apertura.data, grabar, auditCtx(session), puedeCambiarPuente);
-    } else if (archivo.filas.length && !esSaldo(maestro)) {
+      const ctx = auditCtx(session);
+      r =
+        maestro === "inventario"
+          ? await cargarInventario(empresaId, archivo.filas, apertura.data, grabar, ctx, puedeCambiarPuente)
+          : await cargarSaldos(empresaId, maestro, archivo.filas, apertura.data, grabar, ctx, puedeCambiarPuente);
+    } else if (archivo.filas.length && !usaApertura(maestro)) {
       r = await cargarMaestro(empresaId, maestro, archivo.filas, grabar, auditCtx(session));
     }
     if (r.grabado) revalidatePath(`/panel/${empresaId}`, "layout");
@@ -113,4 +131,9 @@ export async function cargaPorCobrarAction(empresaId: string, peticion: Peticion
 export async function cargaPorPagarAction(empresaId: string, peticion: PeticionCarga): Promise<RespuestaCarga> {
   const session = await requirePermiso(empresaId, "compras.documentos.crear");
   return atender("porPagar", empresaId, peticion, session);
+}
+
+export async function cargaInventarioAction(empresaId: string, peticion: PeticionCarga): Promise<RespuestaCarga> {
+  const session = await requirePermiso(empresaId, "inventario.entradas.crear");
+  return atender("inventario", empresaId, peticion, session);
 }

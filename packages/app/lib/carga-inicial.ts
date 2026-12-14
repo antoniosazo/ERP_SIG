@@ -9,7 +9,9 @@ const FILAS_LEIDAS = 5000;
 const SI = ["si", "s", "x", "1", "verdadero", "true"];
 const NO = ["no", "n", "0", "falso", "false"];
 /** Columnas donde Excel no puede haber convertido el texto en número: «1.10» quedaría como 1.1. */
-const CODIGOS = ["codigo", "cuentaContable", "grupo", "folio", "tipoDocumento"];
+const CODIGOS = ["codigo", "cuentaContable", "grupo", "folio", "tipoDocumento", "almacen"];
+/** Columnas cuyo exceso de decimales debe rechazar la base, en vez de redondearse al leer. */
+const EXACTAS = ["tipoCambio", "saldo", "cantidad", "costoUnitario"];
 
 /** Todas las filas admitidas llevan formato Texto: así Excel no come los ceros de un código. */
 export function plantillaCarga(maestro: TipoCarga, listas: ListaAyuda[] = []): Uint8Array {
@@ -50,8 +52,8 @@ function numero(texto: string): string {
 /** Los montos se guardan con 4 decimales y hasta 14 cifras enteras; las tasas, con 6. */
 function monto(valor: number, clave: string): string {
   if (!Number.isFinite(valor) || Math.abs(valor) >= 1e14) throw new Error("el número es demasiado grande");
-  // El saldo conserva 6 para que la base rechace lo que sobra en vez de redondearlo sin avisar.
-  const factor = clave === "tipoCambio" || clave === "saldo" ? 1e6 : 1e4;
+  // Las exactas conservan 8, para que se vea lo que sobra y se rechace.
+  const factor = EXACTAS.includes(clave) ? 1e8 : 1e4;
   return String(Math.round(valor * factor) / factor);
 }
 
