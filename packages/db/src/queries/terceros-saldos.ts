@@ -138,7 +138,7 @@ export async function cuentaCorrienteTercero(empresaId: string, terceroId: strin
   );
   const docsPorCobrar = redondear(porCobrarEnPesos.reduce((a, v) => a + v, 0));
   const enPesos = await Promise.all(
-    abiertosCompra.map((d) => (d.monedaExtranjera ? valorLibroCompra(db, empresaId, d.id, 0) : d.saldo)),
+    abiertosCompra.map((d) => (d.monedaExtranjera ? valorLibroCompra(db, empresaId, d.id) : d.saldo)),
   );
   const docsPorPagar = redondear(enPesos.reduce((a, v) => a + v, 0));
 

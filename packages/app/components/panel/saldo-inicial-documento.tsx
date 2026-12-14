@@ -94,7 +94,7 @@ export async function SaldoInicialDocumento({
           <EnlaceDetalle href={`/panel/${empresaId}/contabilidad/asientos/${documento.asientoReversaId}`}>Ver asiento de reversa</EnlaceDetalle>
         )}
         {verMapa && <MapaRelacionesDialog empresaId={empresaId} tabla={venta ? "documentos_venta" : "documentos_compra"} id={documento.id} />}
-        {puedePagar && saldo > 0.005 && (
+        {puedePagar && saldo > 0.00001 && (
           <Button asChild>
             <Link href={`${rutaPagos}/nuevo?terceroId=${documento.terceroId}&documentoId=${documento.id}`}>{venta ? "Registrar cobro" : "Registrar pago"}</Link>
           </Button>

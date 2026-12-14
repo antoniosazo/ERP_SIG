@@ -23,8 +23,9 @@ import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "
 import { obtenerAsientoCompraContabilizado } from "./documentos-compra";
 import { periodoDe } from "./periodos";
 import { sembrarSeriesPago, siguienteCodigo } from "./series";
+import { RUIDO, decimalesDeEmpresa, exigirDecimales, redondearA, sinRuido } from "./moneda-extranjera";
+import { cuentasDeControl } from "./cuentas-control";
 
-const redondear = (n: number) => Math.round(n * 100) / 100;
 
 /** Depósitos y protestos son movimientos de cobranza: solo los bloquea un período "Bloqueado". */
 async function validarPeriodo(empresaId: string, fecha: string, exec?: Parameters<typeof periodoDe>[2]) {
@@ -173,7 +174,7 @@ export async function registrarDeposito(empresaId: string, input: RegistrarDepos
       }
     }
 
-    const total = redondear(selec.reduce((a, c) => a + Number(c.monto), 0));
+    const total = sinRuido(selec.reduce((a, c) => a + Number(c.monto), 0));
     await sembrarSeriesPago(tx, empresaId);
     const numeroInterno = await siguienteCodigo(tx, empresaId, "pago", "deposito");
     const [dep] = await tx
@@ -229,7 +230,7 @@ export async function registrarDeposito(empresaId: string, input: RegistrarDepos
     });
     await tx.insert(asientosLineas).values([
       linea(cb.cuentaContableId, total, 0, glosa),
-      ...[...porCuenta.entries()].map(([cuentaId, monto]) => linea(cuentaId, 0, redondear(monto), "Cheques en cartera")),
+      ...[...porCuenta.entries()].map(([cuentaId, monto]) => linea(cuentaId, 0, sinRuido(monto), "Cheques en cartera")),
     ]);
     await registrarAuditoriaCreacionAsiento(tx, empresaId, asiento.id, ctx);
 
@@ -366,14 +367,27 @@ export async function anularDeposito(depositoId: string, empresaId: string, moti
 
 // ── Protesto: el banco devuelve el cheque y la deuda del cliente se reabre ──
 
-/** Reparte `monto` según los pesos dados, a dos decimales y sumando exacto. */
-function repartir(monto: number, pesos: number[]) {
-  const total = pesos.reduce((a, p) => a + p, 0);
-  let restante = monto;
-  return pesos.map((p, i) => {
-    const parte = i === pesos.length - 1 ? redondear(restante) : redondear((monto * p) / total);
-    restante -= parte;
+/**
+ * Reparte `monto` en proporción a los pesos, con los decimales de la moneda. Redondea el acumulado
+ * y no cada parte: así suma exacto y ninguna parte entera supera su peso.
+ */
+function repartir(monto: number, pesos: number[], decimales: number) {
+  const total = sinRuido(pesos.reduce((a, p) => a + p, 0));
+  if (Math.abs(monto - total) <= RUIDO) return pesos;
+  let acumulado = 0;
+  let antes = 0;
+  const partes = pesos.map((peso, i) => {
+    acumulado = sinRuido(acumulado + peso);
+    const hasta = i === pesos.length - 1 ? monto : Math.min(monto, redondearA((monto * acumulado) / total, decimales));
+    const parte = Math.min(peso, Math.max(0, sinRuido(hasta - antes)));
+    antes = sinRuido(antes + parte);
     return parte;
+  });
+  // Con saldos antiguos fraccionados el tope puede dejar algo sin repartir: va donde quede espacio.
+  return partes.map((parte, i) => {
+    const mas = Math.max(0, Math.min(sinRuido(pesos[i]! - parte), sinRuido(monto - antes)));
+    antes = sinRuido(antes + mas);
+    return sinRuido(parte + mas);
   });
 }
 
@@ -417,7 +431,9 @@ export async function protestarCheque(
     if (!lineasCliente.length) throw new Error("No se encontró la cuenta del cliente en el asiento del cobro");
 
     const monto = Number(cheque.monto);
-    const gastos = redondear(input.gastosProtesto ?? 0);
+    const { funcional: decimales } = await decimalesDeEmpresa(tx, empresaId);
+    const gastos = input.gastosProtesto ?? 0;
+    exigirDecimales(gastos, decimales, "Gastos de protesto");
     if (gastos > 0) {
       if (!input.cuentaGastoId) throw new Error("Indica la cuenta de gasto para los gastos de protesto");
       const [cg] = await tx
@@ -460,46 +476,83 @@ export async function protestarCheque(
       montoHaberFuncional: haber.toString(),
       documentoReferenciaId: cheque.id,
     });
+    // ── Qué se reabre: la parte del pago que representan los cheques protestados hasta aquí,
+    // menos lo que ya reabrieron los anteriores. Ningún documento vuelve más de lo que se le aplicó.
+    const apl = await tx.select().from(pagosDocumentos).where(eq(pagosDocumentos.pagoId, pago.id));
+    const porDocumento = new Map<string, number>();
+    for (const a of apl) {
+      const id = (a.documentoVentaId ?? a.documentoCompraId)!;
+      porDocumento.set(id, sinRuido((porDocumento.get(id) ?? 0) + Number(a.montoAplicado)));
+    }
+    const vigentes = [...porDocumento].filter(([, v]) => v > RUIDO);
+    const resta = sinRuido(vigentes.reduce((a, [, v]) => a + v, 0));
+    const aplicado = sinRuido(apl.filter((a) => !a.chequeId).reduce((a, x) => a + Number(x.montoAplicado), 0));
+    const protestados = await tx
+      .select({ monto: cheques.monto })
+      .from(cheques)
+      .where(and(eq(cheques.pagoId, pago.id), eq(cheques.estado, "protestado")));
+    const acumulado = sinRuido(protestados.reduce((a, c) => a + Number(c.monto), monto));
+    const totalPago = Number(pago.montoTotal);
+    let objetivo = 0;
+    if (totalPago > 0 && resta > 0) {
+      const hasta = Math.abs(acumulado - totalPago) <= RUIDO ? aplicado : redondearA((aplicado * acumulado) / totalPago, decimales);
+      objetivo = Math.max(0, Math.min(resta, monto, sinRuido(hasta - (aplicado - resta))));
+    }
+    const reversas = repartir(objetivo, vigentes.map(([, v]) => v), decimales);
+
+    // Cada documento se carga en su cuenta. Lo que era saldo a cuenta, en las cuentas donde todavía
+    // sobra: lo abonado por el cobro, menos lo que sigue aplicado y lo ya cargado como sobrante.
+    const cuentasDoc = await cuentasDeControl(tx, "venta", [...porDocumento.keys()]);
+    const libre = new Map<string, number>();
+    const mover = (cuentaId: string, valor: number) => libre.set(cuentaId, sinRuido((libre.get(cuentaId) ?? 0) + valor));
+    for (const l of lineasCliente) mover(l.cuentaId, Number(l.haber));
+    const anteriores = await tx
+      .select({ cuentaId: asientosLineas.cuentaId, debe: asientosLineas.montoDebeFuncional })
+      .from(asientosLineas)
+      .innerJoin(cheques, eq(cheques.asientoProtestoId, asientosLineas.asientoId))
+      .where(and(eq(cheques.pagoId, pago.id), eq(cheques.estado, "protestado"), eq(asientosLineas.terceroId, cheque.terceroId)));
+    for (const l of anteriores) mover(l.cuentaId, -Number(l.debe));
+    for (const [id, valor] of porDocumento) {
+      const cuentaId = cuentasDoc.get(id)?.[0];
+      if (cuentaId) mover(cuentaId, -valor);
+    }
+    const cargos = new Map<string, number>();
+    const cargar = (cuentaId: string, valor: number) => cargos.set(cuentaId, sinRuido((cargos.get(cuentaId) ?? 0) + valor));
+    vigentes.forEach(([id], i) => {
+      if (reversas[i]! > RUIDO) cargar(cuentasDoc.get(id)?.[0] ?? lineasCliente[0]!.cuentaId, reversas[i]!);
+    });
+    let aCuenta = sinRuido(monto - reversas.reduce((a, r) => a + r, 0));
+    const porSobrante = [...libre].sort((a, b) => b[1] - a[1]);
+    for (const [cuentaId, cabe] of porSobrante) {
+      const parte = Math.min(aCuenta, Math.max(0, cabe));
+      if (parte > RUIDO) cargar(cuentaId, parte);
+      aCuenta = sinRuido(aCuenta - parte);
+    }
+    if (aCuenta > RUIDO) cargar(porSobrante[0]![0], aCuenta);
+
+    if (Math.abs([...cargos.values()].reduce((a, x) => a + x, 0) - monto) > RUIDO) {
+      throw new Error("No se pudo repartir el protesto entre las cuentas del cliente.");
+    }
     await tx.insert(asientosLineas).values([
-      // En la misma proporción en que se reabren los documentos; la última absorbe el redondeo.
-      ...repartir(monto, lineasCliente.map((l) => Number(l.haber))).map((parte, i) =>
-        linea(lineasCliente[i]!.cuentaId, parte, 0, cheque.terceroId, glosa),
-      ),
+      ...[...cargos].map(([cuentaId, valor]) => linea(cuentaId, valor, 0, cheque.terceroId, glosa)),
       ...(gastos > 0 ? [linea(input.cuentaGastoId!, gastos, 0, null, `Gastos de protesto cheque N° ${cheque.numero}`)] : []),
-      linea(cb.cuentaContableId, 0, redondear(monto + gastos), null, glosa),
+      linea(cb.cuentaContableId, 0, sinRuido(monto + gastos), null, glosa),
     ]);
     await registrarAuditoriaCreacionAsiento(tx, empresaId, asiento.id, { ...ctx, motivo: input.motivo });
 
-    // ── Reabre la deuda: reversa proporcional de lo aplicado por este pago ──
-    let reabiertos: { documentoId: string; monto: number }[] = [];
-    const apl = await tx
-      .select()
-      .from(pagosDocumentos)
-      .where(and(eq(pagosDocumentos.pagoId, pago.id)));
-    const positivas = apl.filter((a) => !a.chequeId && Number(a.montoAplicado) > 0);
-    const totalPago = Number(pago.montoTotal);
-    if (positivas.length && totalPago > 0) {
-      const factor = monto / totalPago;
-      const reversas = positivas.map((a) => redondear(Number(a.montoAplicado) * factor));
-      const objetivo = redondear(positivas.reduce((s, a) => s + Number(a.montoAplicado), 0) * factor);
-      const dif = redondear(objetivo - reversas.reduce((s, r) => s + r, 0));
-      if (reversas.length) reversas[reversas.length - 1] = redondear(reversas[reversas.length - 1]! + dif);
-      const filas = positivas
-        .map((a, i) => ({ a, r: reversas[i]! }))
-        .filter((x) => x.r > 0.004)
-        .map((x) => ({
-          pagoId: pago.id,
-          documentoCompraId: x.a.documentoCompraId,
-          documentoVentaId: x.a.documentoVentaId,
-          montoAplicado: (-x.r).toString(),
-          chequeId: cheque.id,
-        }));
-      if (filas.length) await tx.insert(pagosDocumentos).values(filas);
-      reabiertos = filas.map((f) => ({
-        documentoId: (f.documentoVentaId ?? f.documentoCompraId) as string,
-        monto: -Number(f.montoAplicado),
+    // ── Reabre la deuda ──
+    const filas = vigentes
+      .map(([id], i) => ({ id, r: reversas[i]! }))
+      .filter((x) => x.r > RUIDO)
+      .map((x) => ({
+        pagoId: pago.id,
+        documentoCompraId: null,
+        documentoVentaId: x.id,
+        montoAplicado: (-x.r).toString(),
+        chequeId: cheque.id,
       }));
-    }
+    if (filas.length) await tx.insert(pagosDocumentos).values(filas);
+    const reabiertos = filas.map((f) => ({ documentoId: f.documentoVentaId, monto: -Number(f.montoAplicado) }));
 
     const [act] = await tx
       .update(cheques)

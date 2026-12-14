@@ -6,10 +6,10 @@ import { and, asc, eq, inArray, lte, ne, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import { compraAnticiposAplicaciones, documentosCompra, pagos, pagosDocumentos } from "../schema";
+import { RUIDO, sinRuido } from "./moneda-extranjera";
 
 type Exec = Pick<typeof db, "select"> | Tx;
 
-const redondear = (n: number) => Math.round(n * 100) / 100;
 
 /** Aplicaciones vigentes (de facturas contabilizadas), por factura o por anticipo. */
 export async function aplicacionesVigentes(
@@ -61,9 +61,9 @@ export async function saldosAnticipos(
     .where(and(eq(pagos.empresaId, empresaId), eq(pagos.estado, "contabilizado"), inArray(pagosDocumentos.documentoCompraId, ids), ...(pagadoHasta ? [lte(pagos.fechaContabilizacion, pagadoHasta)] : [])));
   const aplicaciones = await aplicacionesVigentes(exec, empresaId, "anticipoId", ids, excluirFacturaId);
   for (const d of docs) {
-    const pagado = redondear(pagosAplicados.filter((p) => p.id === d.id).reduce((a, p) => a + Number(p.monto), 0));
-    const aplicado = redondear(aplicaciones.filter((p) => p.anticipoId === d.id).reduce((a, p) => a + Number(p.monto), 0));
-    out.set(d.id, { total: Number(d.total), pagado, aplicado, disponible: redondear(pagado - aplicado) });
+    const pagado = sinRuido(pagosAplicados.filter((p) => p.id === d.id).reduce((a, p) => a + Number(p.monto), 0));
+    const aplicado = sinRuido(aplicaciones.filter((p) => p.anticipoId === d.id).reduce((a, p) => a + Number(p.monto), 0));
+    out.set(d.id, { total: Number(d.total), pagado, aplicado, disponible: sinRuido(pagado - aplicado) });
   }
   return out;
 }
@@ -91,7 +91,7 @@ export async function listarAnticiposDisponibles(
   const saldos = await saldosAnticipos(db, empresaId, docs.map((d) => d.id), excluirFacturaId);
   return docs
     .map((d) => ({ ...d, disponible: saldos.get(d.id)?.disponible ?? 0 }))
-    .filter((d) => d.disponible > 0.005);
+    .filter((d) => d.disponible > RUIDO);
 }
 
 /** Anticipos descontados (o por descontar) en una factura, para mostrarlos en su ficha. */
@@ -166,7 +166,7 @@ export async function descubiertoDeAnticipos(exec: Exec, empresaId: string, anti
       const aplicado = suma(suyas.filter((x) => x.fecha <= fecha));
       // Un anticipo posterior a la factura no la respalda en nada.
       const pagado = a.fecha > fecha ? 0 : suma(pagados.filter((p) => p.anticipoId === a.id && p.pagoId !== sinPagoId && p.fecha <= fecha));
-      descubierto.set(`${a.id}|${facturaId}`, Math.max(0, redondear(aplicado - pagado)));
+      descubierto.set(`${a.id}|${facturaId}`, Math.max(0, sinRuido(aplicado - pagado)));
     }
   }
   return descubierto;
@@ -174,4 +174,4 @@ export async function descubiertoDeAnticipos(exec: Exec, empresaId: string, anti
 
 /** El cambio deja sin respaldo a alguna factura, o a una que ya lo tenía incompleto le falta más. */
 export const agravaDescubierto = (antes: Map<string, number>, despues: Map<string, number>) =>
-  [...despues].some(([clave, monto]) => monto > (antes.get(clave) ?? 0) + 0.005);
+  [...despues].some(([clave, monto]) => monto > (antes.get(clave) ?? 0) + RUIDO);

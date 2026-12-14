@@ -170,6 +170,87 @@ describe("aplicar saldo a cuenta", { skip: !disponible && "sin Postgres local co
     });
   });
 
+  test("protestar un cheque por parte del cobro reabre lo mismo que carga al cliente", async () => {
+    await m.conFirma(firma, async () => {
+      const probar = async (cheques: number[], transferencia: number) => {
+        const facturas: string[] = [];
+        for (let i = 0; i < 4; i++) facturas.push(await facturar(1));
+        const pago = await cobrar(4, {
+          medios: [
+            ...cheques.map((monto, i) => ({ metodoPagoId: metodo.cheque, monto, chequeNumero: `p${facturas[0]}-${i}` })),
+            ...(transferencia ? [{ metodoPagoId: metodo.banco, monto: transferencia }] : []),
+          ],
+          aplicaciones: facturas.map((documentoId) => ({ documentoId, monto: 1 })),
+        });
+        const filas = await m.db.select().from(m.cheques).where(eq(m.cheques.pagoId, pago.id));
+        await m.registrarDeposito(empresa, { cuentaBancariaId: banco, fecha: "2026-04-12", fechaContabilizacion: "2026-04-12", chequeIds: filas.map((c) => c.id) }, ctx);
+        for (const c of filas) await m.protestarCheque(c.id, empresa, { fecha: "2026-04-13", motivo: "Sin fondos", gastosProtesto: 0 }, ctx);
+        const cargos = await m.db.execute(sql`select coalesce(sum(l.monto_debe_funcional), 0) as total from asientos_lineas l
+          join cheques c on c.asiento_protesto_id = l.asiento_id where c.pago_id = ${pago.id} and l.cuenta_id = ${cta.clientes}`);
+        const saldos: number[] = [];
+        for (const f of facturas) saldos.push(await saldoDe(f));
+        return { cargado: Number(cargos.rows[0]!.total), saldos };
+      };
+      const parte = await probar([2], 2);
+      assert.equal(parte.cargado, 2);
+      assert.equal(parte.saldos.reduce((a, x) => a + x, 0), 2);
+      assert.ok(parte.saldos.every((x) => x >= 0 && x <= 1));
+      const todo = await probar([1, 3], 0);
+      assert.equal(todo.cargado, 4);
+      assert.deepEqual(todo.saldos, [1, 1, 1, 1]);
+    });
+  });
+
+  /** Deposita y protesta todos los cheques del cobro; devuelve lo cargado a cada cuenta del cliente. */
+  const protestarTodo = async (pagoId: string) => {
+    const filas = await m.db.select().from(m.cheques).where(eq(m.cheques.pagoId, pagoId));
+    await m.registrarDeposito(empresa, { cuentaBancariaId: banco, fecha: "2026-04-12", fechaContabilizacion: "2026-04-12", chequeIds: filas.map((c) => c.id) }, ctx);
+    for (const c of filas) await m.protestarCheque(c.id, empresa, { fecha: "2026-04-13", motivo: "Sin fondos", gastosProtesto: 0 }, ctx);
+    const cargos = await m.db.execute(sql`select l.cuenta_id as cuenta, sum(l.monto_debe_funcional) as total from asientos_lineas l
+      join cheques c on c.asiento_protesto_id = l.asiento_id and l.tercero_id = c.tercero_id where c.pago_id = ${pagoId} group by l.cuenta_id`);
+    return new Map(cargos.rows.map((r) => [r.cuenta as string, Number(r.total)]));
+  };
+
+  test("protestar un cobro completo reabre también las fracciones antiguas", async () => {
+    await m.conFirma(firma, async () => {
+      const facturas: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        const id = await facturar(1);
+        // Como quedaban antes: un saldo con fracciones de peso.
+        await m.db.update(m.documentosVenta).set({ montoTotal: "0.5" }).where(eq(m.documentosVenta.id, id));
+        facturas.push(id);
+      }
+      const pago = await cobrar(2, {
+        medios: ["f1", "f2"].map((chequeNumero) => ({ metodoPagoId: metodo.cheque, monto: 1, chequeNumero })),
+        aplicaciones: facturas.map((documentoId) => ({ documentoId, monto: 0.5 })),
+      });
+      const cargos = await protestarTodo(pago.id);
+      assert.equal(cargos.get(cta.clientes), 2);
+      for (const f of facturas) assert.equal(await saldoDe(f), 0.5);
+    });
+  });
+
+  test("protestar devuelve a cada cuenta del cliente lo que el cobro le abonó", async () => {
+    await m.conFirma(firma, async () => {
+      const [modelo] = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.id, cta.clientes));
+      const { id: _id, createdAt: _c, updatedAt: _u, ...resto } = modelo!;
+      const otraCuenta = (await m.db.insert(m.planCuentas).values({ ...resto, codigoCuenta: "C.8", nombreCuenta: "C.8" }).returning())[0]!.id;
+      const usar = (cuentaId: string) => m.db.update(m.terceros).set({ cuentaContableAsociadaId: cuentaId }).where(eq(m.terceros.id, cliente));
+      const deA = await facturar(100);
+      await usar(otraCuenta);
+      const [deB1, deB2] = [await facturar(120), await facturar(50)];
+      const pago = await cobrar(300, {
+        medios: ["a1", "a2"].map((chequeNumero) => ({ metodoPagoId: metodo.cheque, monto: 150, chequeNumero })),
+        aplicaciones: [{ documentoId: deA, monto: 100 }, { documentoId: deB1, monto: 120 }],
+      });
+      await m.quitarAplicacionPago(empresa, pago.id, deA, ctx);
+      await aplicar(pago.id, deB2, 50);
+      const cargos = await protestarTodo(pago.id);
+      assert.deepEqual([cargos.get(cta.clientes), cargos.get(otraCuenta)], [100, 200]);
+      await usar(cta.clientes);
+    });
+  });
+
   test("dos aplicaciones al mismo documento se ven juntas; una cuenta distinta se rechaza", async () => {
     await m.conFirma(firma, async () => {
       const anticipo = await cobrar(900);

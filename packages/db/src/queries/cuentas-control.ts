@@ -12,7 +12,7 @@ import { asientosLineas, documentosCompra, documentosVenta, planCuentas } from "
  * cuenta importan: otras líneas (costos, anticipos) también llevan al tercero.
  */
 export async function cuentasDeControl(
-  exec: Pick<typeof db, "selectDistinct"> | Tx,
+  exec: Pick<typeof db, "select" | "selectDistinct"> | Tx,
   tabla: "venta" | "compra",
   documentoIds: string[],
 ): Promise<Map<string, string[]>> {

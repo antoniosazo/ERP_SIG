@@ -22,7 +22,7 @@ describe("saldos iniciales por cobrar y por pagar", { skip: !disponible && "sin 
   let firma: string;
   let empresa: string;
   let metodo: string;
-  const cta = {} as Record<"banco" | "clientes" | "proveedores" | "puente" | "otraPuente" | "cambio", string>;
+  const cta = {} as Record<"banco" | "clientes" | "proveedores" | "puente" | "otraPuente" | "cambio" | "ingreso", string>;
 
   before(async () => {
     m = await import("../index");
@@ -49,6 +49,7 @@ describe("saldos iniciales por cobrar y por pagar", { skip: !disponible && "sin 
       cta.puente = await nueva("P.4", { clase: "Patrimonio" });
       cta.otraPuente = await nueva("P.5", { clase: "Patrimonio" });
       cta.cambio = await nueva("P.6", { clase: "Costos y Gastos" });
+      cta.ingreso = await nueva("P.7", { clase: "Ingresos" });
       await m.guardarReglaDeterminacion(empresa, { contexto: "venta", rol: "cuenta_por_cobrar", cuentaId: cta.clientes });
       await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "cuenta_por_pagar", cuentaId: cta.proveedores });
       await m.guardarReglaDeterminacion(empresa, { contexto: "venta", rol: "diferencia_cambio", cuentaId: cta.cambio });
@@ -161,8 +162,8 @@ describe("saldos iniciales por cobrar y por pagar", { skip: !disponible && "sin 
     await m.conFirma(firma, async () => {
       const repetida = await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "000100", saldo: "10" })), false);
       assert.deepEqual([repetida.nuevas, repetida.omitidas.length], [0, 1]);
-      const uf = await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "150", saldo: "1.2345", moneda: "UF", tipoCambio: "40000" })), false);
-      assert.match(uf.errores[0]!.mensaje, /admite 2 decimales/);
+      const uf = await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "150", saldo: "1.23456", moneda: "UF", tipoCambio: "40000" })), false);
+      assert.match(uf.errores[0]!.mensaje, /admite 4 decimales/);
       const tasa = await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "150", saldo: "1", moneda: "USD", tipoCambio: "900.1234567" })), false);
       assert.match(tasa.errores[0]!.mensaje, /hasta 6 decimales/);
       await m.db.update(m.terceros).set({ bloqueado: true }).where(eq(m.terceros.rut, CLIENTE));
@@ -227,6 +228,244 @@ describe("saldos iniciales por cobrar y por pagar", { skip: !disponible && "sin 
       // Con una nota vigente, la factura inicial no se anula: la nota quedaría suelta.
       await assert.rejects(m.anularDocumentoVenta(factura.id, empresa, "x", "2026-02-20", ctx as never), /sigue activo/);
       await assert.rejects(m.anularDocumentoCompra(compra.id, empresa, "x", "2026-02-20", ctx as never), /sigue activo/);
+    });
+  });
+
+  /** El documento abierto del cliente con ese folio. */
+  async function abierto(cliente: string, folio: string) {
+    return (await m.listarDocumentosAbiertos(empresa, "Recibido", cliente)).find((d) => d.folio === folio);
+  }
+  const enCuenta = async (cuentaId: string) => (await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.cuentaId, cuentaId))).map((l) => Number(l.montoDebeFuncional) + Number(l.montoHaberFuncional));
+
+  test("decimales: la UF se cobra con los cuatro suyos y un peso no admite ninguno", async () => {
+    await m.conFirma(firma, async () => {
+      const cliente = await socio(CLIENTE);
+      const antes = await saldo(cta.clientes);
+      assert.equal((await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "500", saldo: "1.2345", moneda: "UF", tipoCambio: "40000" })))).grabado, true);
+      const uf = (await abierto(cliente, "500"))!;
+      assert.deepEqual([uf.saldo, uf.decimales], [1.2345, 4]);
+      await pagar("Recibido", cliente, uf.id, 1.0001, 40100);
+      assert.equal((await abierto(cliente, "500"))!.saldo, 0.2344);
+      await pagar("Recibido", cliente, uf.id, 0.2344, 40200);
+      assert.equal(await abierto(cliente, "500"), undefined);
+      assert.equal(await saldo(cta.clientes), antes);
+
+      await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "501", saldo: "100" })));
+      const clp = (await abierto(cliente, "501"))!;
+      await assert.rejects(pagar("Recibido", cliente, clp.id, 10.5), /admite 0 decimales/);
+      await pagar("Recibido", cliente, clp.id, 100);
+    });
+  });
+
+  test("decimales: en dólares los libros van en pesos enteros y una fracción antigua igual se cierra", async () => {
+    await m.conFirma(firma, async () => {
+      const cliente = await socio(CLIENTE);
+      const antes = await saldo(cta.clientes);
+      await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "600", saldo: "100.33", moneda: "USD", tipoCambio: "900.55" })));
+      assert.equal((await saldo(cta.clientes)) - antes, 90352);
+      const usd = (await abierto(cliente, "600"))!;
+      await pagar("Recibido", cliente, usd.id, 33.33, 950.77);
+      assert.ok((await enCuenta(cta.clientes)).every(Number.isInteger));
+      // Como quedaban antes: el asiento del documento con cuatro decimales en pesos.
+      const [doc] = await m.db.select().from(m.documentosVenta).where(eq(m.documentosVenta.id, usd.id));
+      const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, doc!.asientoId!));
+      for (const l of lineas) {
+        const debe = Number(l.montoDebeFuncional) ? "90352.1815" : "0";
+        const haber = Number(l.montoHaberFuncional) ? "90352.1815" : "0";
+        await m.db.update(m.asientosLineas).set({ montoDebeFuncional: debe, montoHaberFuncional: haber }).where(eq(m.asientosLineas.id, l.id));
+      }
+      await pagar("Recibido", cliente, usd.id, 67, 950.77);
+      assert.equal(await abierto(cliente, "600"), undefined);
+      assert.equal(Math.round(((await saldo(cta.clientes)) - antes) * 1e4) / 1e4, 0);
+    });
+  });
+
+  test("decimales: una venta en dólares se contabiliza en pesos enteros y sigue cuadrada", async () => {
+    await m.conFirma(firma, async () => {
+      const cliente = await socio(CLIENTE);
+      const tipo = (await m.db.select().from(m.tiposDocumento)).find((t) => t.codigoSii === "34")!.id;
+      const [usd] = await m.db.select().from(m.monedas).where(and(eq(m.monedas.empresaId, empresa), eq(m.monedas.codigo, "USD")));
+      const venta = await m.crearDocumentoVenta(empresa, { clase: "Factura", terceroId: cliente, tipoDocumentoId: tipo }, ctx as never);
+      await m.guardarDocumentoVentaYFinalizar(venta.id, empresa, guardarDocumentoVentaSchema.parse({
+        modalidad: "Servicio", monedaId: usd!.id, tipoCambio: 901, fechaEmision: "2026-02-15", fechaVencimiento: "2026-02-15", fechaContabilizacion: "2026-02-15",
+        terceroId: cliente, tipoDocumentoId: tipo, folio: "700",
+        // Cada mitad son 450,5 pesos: redondeadas por separado sobraría uno.
+        lineas: [
+          { glosa: "A", cuentaIngresoId: cta.ingreso, cantidad: 1, precioUnitario: 0.5, esExento: true },
+          { glosa: "B", cuentaIngresoId: cta.cambio, cantidad: 1, precioUnitario: 0.5, esExento: true },
+        ],
+      }), ctx as never, true);
+      const [doc] = await m.db.select().from(m.documentosVenta).where(eq(m.documentosVenta.id, venta.id));
+      const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, doc!.asientoId!));
+      const montos = lineas.map((l) => Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional));
+      assert.ok(montos.every(Number.isInteger));
+      assert.equal(montos.reduce((a, x) => a + x, 0), 0);
+      assert.equal(montos.find((x) => x > 0), 901);
+    });
+  });
+
+  test("dólares: anular un pago y volver a cerrar con notas de crédito no deja pesos sueltos", async () => {
+    await m.conFirma(firma, async () => {
+      const tipos = await m.db.select().from(m.tiposDocumento);
+      const nota = tipos.find((t) => t.codigoSii === "61")!.id;
+      const [usd] = await m.db.select().from(m.monedas).where(and(eq(m.monedas.empresaId, empresa), eq(m.monedas.codigo, "USD")));
+      const cabecera = { modalidad: "Servicio" as const, monedaId: usd!.id, tipoCambio: 950, fechaEmision: "2026-02-15", fechaVencimiento: "2026-02-15", fechaContabilizacion: "2026-02-15" };
+      const cliente = await socio(CLIENTE);
+      const proveedor = await socio(PROVEEDOR);
+      const porPagar = async (folio: string) => (await m.listarDocumentosAbiertos(empresa, "Efectuado", proveedor)).find((d) => d.folio === folio);
+      let n = 800;
+      const ncVenta = async (documentoReferenciaId: string, monto: number) => {
+        const nc = await m.crearDocumentoVenta(empresa, { clase: "Nota de Crédito", terceroId: cliente, tipoDocumentoId: nota }, ctx as never);
+        await m.guardarDocumentoVentaYFinalizar(nc.id, empresa, guardarDocumentoVentaSchema.parse({
+          ...cabecera, terceroId: cliente, tipoDocumentoId: nota, folio: String(++n), documentoReferenciaId,
+          lineas: [{ glosa: "Rebaja", cuentaIngresoId: cta.ingreso, cantidad: 1, precioUnitario: monto, esExento: true }],
+        }), ctx as never, true);
+      };
+      const ncCompra = async (documentoBaseId: string, monto: number) => {
+        const nc = await m.crearDocumentoCompra(empresa, { docTipo: "nota_credito", terceroId: proveedor, tipoDocumentoId: nota } as never, ctx as never);
+        await m.guardarDocumentoCompraYFinalizar(nc.id, empresa, guardarDocumentoCompraSchema.parse({
+          ...cabecera, docTipo: "nota_credito", terceroId: proveedor, tipoDocumentoId: nota, folio: String(++n), documentoBaseId,
+          lineas: [{ glosa: "Rebaja", cuentaImputacionId: cta.cambio, cantidad: 1, precioUnitario: monto, esExento: true }],
+        }), ctx as never, true);
+      };
+
+      const antesClientes = await saldo(cta.clientes);
+      await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "810", saldo: "0.04", moneda: "USD", tipoCambio: "950" })));
+      const venta = (await abierto(cliente, "810"))!;
+      const { pago: cobro } = await pagar("Recibido", cliente, venta.id, 0.01, 950);
+      await ncVenta(venta.id, 0.03);
+      await m.anularPago(cobro.id, empresa, "x", ctx as never);
+      await ncVenta(venta.id, 0.01);
+      assert.equal(await abierto(cliente, "810"), undefined);
+      assert.equal(Math.round(((await saldo(cta.clientes)) - antesClientes) * 1e4), 0);
+
+      const antesProveedores = await saldo(cta.proveedores);
+      await cargar("porPagar", filas(fila({ rut: PROVEEDOR, folio: "811", saldo: "0.04", moneda: "USD", tipoCambio: "950" })));
+      const compra = (await porPagar("811"))!;
+      const { pago } = await pagar("Efectuado", proveedor, compra.id, 0.01, 950);
+      await ncCompra(compra.id, 0.03);
+      await m.anularPago(pago.id, empresa, "x", ctx as never);
+      await ncCompra(compra.id, 0.01);
+      assert.equal(await porPagar("811"), undefined);
+      assert.equal(Math.round(((await saldo(cta.proveedores)) - antesProveedores) * 1e4), 0);
+    });
+  });
+
+  test("dólares: una nota de crédito parcial a la misma tasa no genera diferencia de cambio", async () => {
+    await m.conFirma(firma, async () => {
+      const nota = (await m.db.select().from(m.tiposDocumento)).find((t) => t.codigoSii === "61")!.id;
+      const [usd] = await m.db.select().from(m.monedas).where(and(eq(m.monedas.empresaId, empresa), eq(m.monedas.codigo, "USD")));
+      const cliente = await socio(CLIENTE);
+      let n = 850;
+      const nc = async (documentoReferenciaId: string, monto: number) => {
+        const { id } = await m.crearDocumentoVenta(empresa, { clase: "Nota de Crédito", terceroId: cliente, tipoDocumentoId: nota }, ctx as never);
+        await m.guardarDocumentoVentaYFinalizar(id, empresa, guardarDocumentoVentaSchema.parse({
+          modalidad: "Servicio", monedaId: usd!.id, tipoCambio: 950, fechaEmision: "2026-02-15", fechaVencimiento: "2026-02-15", fechaContabilizacion: "2026-02-15",
+          terceroId: cliente, tipoDocumentoId: nota, folio: String(++n), documentoReferenciaId,
+          lineas: [{ glosa: "Rebaja", cuentaIngresoId: cta.ingreso, cantidad: 1, precioUnitario: monto, esExento: true }],
+        }), ctx as never, true);
+      };
+      const libros = async (antes: number) => Math.round(((await saldo(cta.clientes)) - antes) * 1e4) / 1e4;
+
+      let antes = await saldo(cta.clientes);
+      await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "860", saldo: "1000.02", moneda: "USD", tipoCambio: "950" })));
+      let cambios = (await enCuenta(cta.cambio)).length;
+      await nc((await abierto(cliente, "860"))!.id, 0.01);
+      assert.equal(await libros(antes), 950010);
+      assert.equal((await enCuenta(cta.cambio)).length, cambios);
+
+      // Si al anular pagos los libros quedan más de un peso aparte, la diferencia sí va a cambio.
+      antes = await saldo(cta.clientes);
+      await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "861", saldo: "0.12", moneda: "USD", tipoCambio: "950" })));
+      const factura = (await abierto(cliente, "861"))!;
+      const cobros = [];
+      for (let i = 0; i < 11; i++) cobros.push((await pagar("Recibido", cliente, factura.id, 0.01, 950)).pago.id);
+      for (const id of cobros.filter((_, i) => i % 2 === 0)) await m.anularPago(id, empresa, "x", ctx as never);
+      assert.equal(await libros(antes), 64);
+      cambios = (await enCuenta(cta.cambio)).length;
+      await nc(factura.id, 0.07);
+      assert.equal(await libros(antes), 0);
+      assert.equal((await enCuenta(cta.cambio)).length, cambios + 1);
+    });
+  });
+
+  test("dólares: veintiún abonos parciales a un proveedor no dejan los libros en negativo", async () => {
+    await m.conFirma(firma, async () => {
+      const proveedor = await socio(PROVEEDOR);
+      const antes = await saldo(cta.proveedores);
+      await cargar("porPagar", filas(fila({ rut: PROVEEDOR, folio: "870", saldo: "0.22", moneda: "USD", tipoCambio: "950" })));
+      const id = (await m.listarDocumentosAbiertos(empresa, "Efectuado", proveedor)).find((d) => d.folio === "870")!.id;
+      for (let i = 0; i < 22; i++) await pagar("Efectuado", proveedor, id, 0.01, 950);
+      assert.equal(Math.round(((await saldo(cta.proveedores)) - antes) * 1e4), 0);
+    });
+  });
+
+  test("dólares: una fracción antigua en libros se cierra también con una nota de crédito de compra", async () => {
+    await m.conFirma(firma, async () => {
+      const nota = (await m.db.select().from(m.tiposDocumento)).find((t) => t.codigoSii === "61")!.id;
+      const [usd] = await m.db.select().from(m.monedas).where(and(eq(m.monedas.empresaId, empresa), eq(m.monedas.codigo, "USD")));
+      const proveedor = await socio(PROVEEDOR);
+      const antes = await saldo(cta.proveedores);
+      await cargar("porPagar", filas(fila({ rut: PROVEEDOR, folio: "880", saldo: "100", moneda: "USD", tipoCambio: "950" })));
+      const id = (await m.listarDocumentosAbiertos(empresa, "Efectuado", proveedor)).find((d) => d.folio === "880")!.id;
+      const [doc] = await m.db.select().from(m.documentosCompra).where(eq(m.documentosCompra.id, id));
+      for (const l of await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, doc!.asientoId!))) {
+        await m.db.update(m.asientosLineas).set({
+          montoDebeFuncional: Number(l.montoDebeFuncional) ? "95000.25" : "0",
+          montoHaberFuncional: Number(l.montoHaberFuncional) ? "95000.25" : "0",
+        }).where(eq(m.asientosLineas.id, l.id));
+      }
+      const { id: ncId } = await m.crearDocumentoCompra(empresa, { docTipo: "nota_credito", terceroId: proveedor, tipoDocumentoId: nota } as never, ctx as never);
+      await m.guardarDocumentoCompraYFinalizar(ncId, empresa, guardarDocumentoCompraSchema.parse({
+        modalidad: "Servicio", monedaId: usd!.id, tipoCambio: 950, fechaEmision: "2026-02-15", fechaVencimiento: "2026-02-15", fechaContabilizacion: "2026-02-15",
+        docTipo: "nota_credito", terceroId: proveedor, tipoDocumentoId: nota, folio: "881", documentoBaseId: id,
+        lineas: [{ glosa: "Rebaja", cuentaImputacionId: cta.cambio, cantidad: 1, precioUnitario: 100, esExento: true }],
+      }), ctx as never, true);
+      assert.equal(Math.round(((await saldo(cta.proveedores)) - antes) * 1e4), 0);
+    });
+  });
+
+  test("dólares: el peso de redondeo de una venta no toca el IVA", async () => {
+    await m.conFirma(firma, async () => {
+      const cliente = await socio(CLIENTE);
+      const tipo = (await m.db.select().from(m.tiposDocumento)).find((t) => t.codigoSii === "33")!.id;
+      const [usd] = await m.db.select().from(m.monedas).where(and(eq(m.monedas.empresaId, empresa), eq(m.monedas.codigo, "USD")));
+      const [iva] = await m.db.select().from(m.impuestos).where(and(eq(m.impuestos.empresaId, empresa), eq(m.impuestos.tipo, "IVA Débito")));
+      await m.db.update(m.impuestos).set({ cuentaContableId: cta.proveedores }).where(eq(m.impuestos.id, iva!.id));
+      const venta = await m.crearDocumentoVenta(empresa, { clase: "Factura", terceroId: cliente, tipoDocumentoId: tipo }, ctx as never);
+      await m.guardarDocumentoVentaYFinalizar(venta.id, empresa, guardarDocumentoVentaSchema.parse({
+        modalidad: "Servicio", monedaId: usd!.id, tipoCambio: 950, fechaEmision: "2026-02-15", fechaVencimiento: "2026-02-15", fechaContabilizacion: "2026-02-15",
+        terceroId: cliente, tipoDocumentoId: tipo, folio: "890",
+        lineas: [
+          { glosa: "A", cuentaIngresoId: cta.ingreso, cantidad: 1, precioUnitario: 0.03, impuestoId: iva!.id },
+          { glosa: "B", cuentaIngresoId: cta.cambio, cantidad: 1, precioUnitario: 0.03, impuestoId: iva!.id },
+        ],
+      }), ctx as never, true);
+      const [doc] = await m.db.select().from(m.documentosVenta).where(eq(m.documentosVenta.id, venta.id));
+      const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, doc!.asientoId!));
+      const haber = lineas.map((l) => Number(l.montoHaberFuncional)).filter(Boolean).sort((a, b) => a - b);
+      assert.deepEqual(haber, [19, 28, 29]);
+      assert.equal(lineas.reduce((a, l) => a + Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional), 0), 0);
+    });
+  });
+
+  test("dólares: la resta de saldos no pierde un peso, y no se aplica ni un diezmilésimo de más", async () => {
+    await m.conFirma(firma, async () => {
+      const cliente = await socio(CLIENTE);
+      const antes = await saldo(cta.clientes);
+      await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "900", saldo: "100.33", moneda: "USD", tipoCambio: "950" })));
+      const usd = (await abierto(cliente, "900"))!;
+      const cambios = (await enCuenta(cta.cambio)).length;
+      await pagar("Recibido", cliente, usd.id, 100, 950);
+      // 0,33 × 950 = 313,5 → quedan 314 en libros y a la misma tasa no hay diferencia de cambio.
+      assert.equal(Math.round(((await saldo(cta.clientes)) - antes) * 1e4) / 1e4, 314);
+      assert.equal((await enCuenta(cta.cambio)).length, cambios);
+      await pagar("Recibido", cliente, usd.id, 0.33, 950);
+
+      await cargar("porCobrar", filas(fila({ rut: CLIENTE, folio: "901", saldo: "100" })));
+      const clp = (await abierto(cliente, "901"))!;
+      await assert.rejects(pagar("Recibido", cliente, clp.id, 100.004), /supera su saldo/);
+      await pagar("Recibido", cliente, clp.id, 100);
     });
   });
 });

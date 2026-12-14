@@ -36,6 +36,7 @@ type DocAbierto = {
   saldo: number;
   monedaExtranjera: string | null;
   tipoCambio: number;
+  decimales: number;
 };
 type MedioForm = {
   clave: number;
@@ -66,8 +67,11 @@ export function PagoForm({
   centrosCosto,
   socios,
   desdeCartola,
+  decimales,
 }: {
   empresaId: string;
+  /** Decimales de la moneda funcional (Administración → Monedas). */
+  decimales: number;
   tipo: PagoTipo;
   terceros: Opcion[];
   metodos: MetodoOpcion[];
@@ -162,6 +166,7 @@ export function PagoForm({
   const marcados = directo ? [] : docs.filter((d) => d.id in seleccion);
   const moneda = marcados[0]?.monedaExtranjera ?? null;
   // La cartola viene en pesos: no sirve como monto de un cobro o pago en otra moneda.
+  const decimalesPago = marcados[0]?.decimales ?? decimales;
   const montoBase = (moneda ? undefined : desdeCartola?.monto) ?? totalAsignado;
   const montoDe = (m: MedioForm) => (montoAutomatico ? (montoBase ? String(montoBase) : "") : m.monto);
   const totalMedios = medios.reduce((a, m) => a + num(montoDe(m)), 0);
@@ -170,14 +175,15 @@ export function PagoForm({
   const faltante = totalAsignado - totalMedios;
   // Un pago directo debe cuadrar exacto; con tercero, lo que sobra es anticipo.
   const descuadrado = directo
-    ? Math.abs(faltante) > 0.005 || lineas.some((l) => !l.cuentaId || num(l.monto) <= 0)
-    : faltante > 0.005;
+    ? Math.abs(faltante) > 0.00001 || lineas.some((l) => !l.cuentaId || num(l.monto) <= 0)
+    : faltante > 0.00001;
   const monedasMezcladas = marcados.some((d) => d.monedaExtranjera !== moneda);
   const tc = num(tipoCambio);
   // Cada medio se convierte por separado, como en el asiento.
-  const enPesos = moneda ? medios.reduce((a, m) => a + Math.round(num(montoDe(m)) * tc), 0) : 0;
+  const aPesos = (x: number) => Math.round(x * 10 ** decimales) / 10 ** decimales;
+  const enPesos = moneda ? medios.reduce((a, m) => a + aPesos(num(montoDe(m)) * tc), 0) : 0;
   const enLibros = moneda
-    ? marcados.reduce((a, d) => a + Math.round(num(seleccion[d.id] ?? "") * d.tipoCambio), 0)
+    ? marcados.reduce((a, d) => a + aPesos(num(seleccion[d.id] ?? "") * d.tipoCambio), 0)
     : 0;
 
   function alternarDoc(d: DocAbierto) {
@@ -322,7 +328,7 @@ export function PagoForm({
       </Card>
 
       {directo ? (
-        <PagoCuentasEditor lineas={lineas} onChange={setLineas} cuentas={cuentas} centrosCosto={centrosCosto} socios={socios} />
+        <PagoCuentasEditor decimales={decimales} lineas={lineas} onChange={setLineas} cuentas={cuentas} centrosCosto={centrosCosto} socios={socios} />
       ) : (
         <Card>
           <CardHeader>
@@ -379,6 +385,7 @@ export function PagoForm({
                             {marcado && (
                               <MontoInput
                                 className="ml-auto h-8 w-32"
+                                decimales={d.decimales}
                                 valor={num(seleccion[d.id] ?? "")}
                                 onValorChange={(v) => setSeleccion((prev) => ({ ...prev, [d.id]: String(v) }))}
                               />
@@ -427,6 +434,7 @@ export function PagoForm({
                 <div className="space-y-2">
                   <Label>Monto</Label>
                   <MontoInput
+                    decimales={decimalesPago}
                     valor={num(montoDe(m))}
                     onValorChange={(v) => {
                       setMedioManual(true);
@@ -538,13 +546,13 @@ export function PagoForm({
               <span className="tabular-nums">{fmt(anticipo)}</span>
             </div>
           )}
-          {directo && faltante < -0.005 && (
+          {directo && faltante < -0.00001 && (
             <div className="flex justify-between gap-8 text-destructive">
               <span>Faltan cuentas por</span>
               <span className="tabular-nums">{fmt(-faltante)}</span>
             </div>
           )}
-          {faltante > 0.005 && (
+          {faltante > 0.00001 && (
             <div className="flex justify-between gap-8 text-destructive">
               <span>Faltan medios por</span>
               <span className="tabular-nums">{fmt(faltante)}</span>

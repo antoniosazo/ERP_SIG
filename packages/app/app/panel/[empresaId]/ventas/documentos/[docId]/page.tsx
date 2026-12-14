@@ -274,7 +274,7 @@ export default async function DocumentoVentaDetallePage({
                 Saldo pendiente: {(saldoDoc?.saldo ?? Number(documento.montoTotal)).toLocaleString("es-CL")}
               </p>
             </div>
-            {puedePagar && documento.estado === "contabilizado" && (saldoDoc?.saldo ?? 0) > 0.005 && (
+            {puedePagar && documento.estado === "contabilizado" && (saldoDoc?.saldo ?? 0) > 0.00001 && (
               <Button asChild>
                 <Link href={`/panel/${empresaId}/tesoreria/pagos-recibidos/nuevo?terceroId=${documento.terceroId}&documentoId=${docId}`}>
                   Registrar cobro

@@ -8,18 +8,70 @@
  *
  * Los documentos en moneda funcional no pasan por aquí.
  */
-import { and, desc, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import { asientosLineas, documentosCompra, documentosVenta, empresas, monedas, pagos, pagosDocumentos, planCuentas, tiposCambio } from "../schema";
-import { aplicacionesVigentes } from "./anticipos-compra";
+import { cuentasDeControl } from "./cuentas-control";
 
-type Exec = Pick<typeof db, "select"> | Tx;
+type Exec = Pick<typeof db, "select" | "selectDistinct"> | Tx;
 
 export const redondearA = (x: number, decimales: number) => {
   const f = 10 ** decimales;
   return Math.round((x + Number.EPSILON) * f) / f;
 };
+
+/*
+ * Regla de decimales: un monto nuevo (digitado, calculado o convertido) usa los decimales de su
+ * moneda, según Administración → Monedas; los saldos ya guardados se leen con toda la precisión de
+ * la base (4), para que las fracciones antiguas se puedan cerrar.
+ */
+const DECIMALES_EN_BASE = 4;
+
+/** Limpia el ruido de sumar en coma flotante sin perder nada de lo guardado. */
+export const sinRuido = (x: number) => redondearA(x, DECIMALES_EN_BASE);
+
+/** Para comparar saldos que salen de sumar valores guardados. */
+export const RUIDO = 0.00001;
+
+// El margen absorbe el ruido de sumar montos grandes en coma flotante.
+export const cumpleDecimales = (n: number, decimales: number) => Math.abs(redondearA(n, decimales) - n) < 1e-6;
+
+/**
+ * Monto en moneda extranjera llevado a la funcional, redondeando desde la mitad hacia arriba.
+ * Se multiplica en enteros (4 decimales del monto por 6 de la tasa): en coma flotante
+ * 100,33 − 100 da 0,32999… y a 950 eso redondea a 313 en vez de 314.
+ */
+export function convertir(monto: number, tipoCambio: number, decimales: number): number {
+  const exacto = BigInt(Math.round(monto * 1e4)) * BigInt(Math.round(tipoCambio * 1e6));
+  const paso = BigInt(`1${"0".repeat(10 - decimales)}`);
+  const negativo = exacto < BigInt(0);
+  const unidades = Number(((negativo ? -exacto : exacto) + paso / BigInt(2)) / paso);
+  return ((negativo ? -unidades : unidades) || 0) / 10 ** decimales;
+}
+
+export async function decimalesDe(exec: Exec, monedaId: string): Promise<number> {
+  const [fila] = await exec.select({ decimales: monedas.decimales }).from(monedas).where(eq(monedas.id, monedaId));
+  if (!fila) throw new Error("La moneda no existe.");
+  return Math.min(fila.decimales, DECIMALES_EN_BASE);
+}
+
+/** Decimales de la moneda funcional y de los tipos de cambio de la empresa. */
+export async function decimalesDeEmpresa(exec: Exec, empresaId: string) {
+  const [fila] = await exec
+    .select({ monedaId: monedas.id, codigo: monedas.codigo, funcional: monedas.decimales, tipoCambio: empresas.decimalesTipoCambio })
+    .from(empresas)
+    .innerJoin(monedas, eq(monedas.id, empresas.monedaFuncionalId))
+    .where(eq(empresas.id, empresaId));
+  if (!fila) throw new Error("La empresa no tiene una moneda funcional configurada.");
+  return { ...fila, funcional: Math.min(fila.funcional, DECIMALES_EN_BASE) };
+}
+
+export function exigirDecimales(monto: number, decimales: number, etiqueta: string) {
+  if (!cumpleDecimales(monto, decimales)) {
+    throw new Error(`${etiqueta}: la moneda admite ${decimales} decimales (Administración → Monedas).`);
+  }
+}
 
 export type ContextoMoneda = {
   funcionalId: string;
@@ -44,7 +96,7 @@ export async function contextoMoneda(exec: Exec, empresaId: string, monedaId: st
   if (!funcional || !moneda) throw new Error("La moneda no pertenece a esta empresa.");
   return {
     funcionalId: funcional.id,
-    decimales: funcional.decimales,
+    decimales: Math.min(funcional.decimales, DECIMALES_EN_BASE),
     codigo: moneda.codigo,
     extranjera: moneda.id !== funcional.id,
   };
@@ -110,8 +162,8 @@ export function convertirAFuncional(
 ): string | null {
   const { moneda, monedaDocumentoId, tipoCambio, soloFuncional } = opciones;
   for (const f of filas) {
-    f.debeFuncional ??= redondearA(f.debe * tipoCambio, moneda.decimales);
-    f.haberFuncional ??= redondearA(f.haber * tipoCambio, moneda.decimales);
+    f.debeFuncional ??= convertir(f.debe, tipoCambio, moneda.decimales);
+    f.haberFuncional ??= convertir(f.haber, tipoCambio, moneda.decimales);
     if (soloFuncional.has(f.cuentaId) && !f.monetaria) {
       f.debe = f.debeFuncional;
       f.haber = f.haberFuncional;
@@ -122,10 +174,7 @@ export function convertirAFuncional(
       f.tipoCambio = tipoCambio;
     }
   }
-  const diferencia = redondearA(
-    filas.reduce((a, f) => a + f.debeFuncional! - f.haberFuncional!, 0),
-    moneda.decimales,
-  );
+  const diferencia = sinRuido(filas.reduce((a, f) => a + f.debeFuncional! - f.haberFuncional!, 0));
   if (diferencia === 0) return null;
   if (!opciones.cuentaDiferenciaCambio) {
     return "Configura la cuenta de diferencia de cambio en Determinación de cuentas.";
@@ -148,22 +197,48 @@ export function convertirAFuncional(
 }
 
 /**
- * Valor en libros (moneda funcional) que le queda a una factura o nota de débito de compra en
- * moneda extranjera: su valor contabilizado, menos notas de crédito y pagos vigentes.
+ * Suma (debe − haber) de las líneas de la cuenta del cliente o proveedor en el asiento del
+ * documento y en los de sus notas de crédito.
  */
-export async function valorLibroCompra(
+async function saldoDeControl(
   exec: Exec,
-  empresaId: string,
+  tabla: "venta" | "compra",
   documentoId: string,
-  decimales: number,
-): Promise<number> {
+  doc: { asientoId: string; terceroId: string },
+  notas: string[],
+) {
+  // La cuenta es la que usó el documento, aunque después le hayan cambiado el tipo; las notas
+  // antiguas pueden haber quedado en otra cuenta de control.
+  const suyas = (await cuentasDeControl(exec, tabla, [documentoId])).get(documentoId) ?? [];
+  const tipo = tabla === "venta" ? "Cliente" : "Proveedor";
+  const enCuentas = suyas.length ? inArray(asientosLineas.cuentaId, suyas) : sql`false`;
+  const lineas = await exec
+    .select({ debe: asientosLineas.montoDebeFuncional, haber: asientosLineas.montoHaberFuncional })
+    .from(asientosLineas)
+    .innerJoin(planCuentas, eq(planCuentas.id, asientosLineas.cuentaId))
+    .where(and(
+      eq(asientosLineas.terceroId, doc.terceroId),
+      or(
+        and(eq(asientosLineas.asientoId, doc.asientoId), enCuentas),
+        ...(notas.length ? [and(inArray(asientosLineas.asientoId, notas), or(eq(planCuentas.tipoCuenta, tipo), enCuentas))] : []),
+      ),
+    ));
+  return lineas.reduce((a, l) => a + Number(l.debe) - Number(l.haber), 0);
+}
+
+/**
+ * Valor en libros (moneda funcional) que le queda a una factura o nota de débito de compra en
+ * moneda extranjera: lo que dicen su asiento (que ya trae los anticipos descontados) y los de
+ * sus notas de crédito, menos los pagos vigentes.
+ */
+export async function valorLibroCompra(exec: Exec, empresaId: string, documentoId: string): Promise<number> {
   const [doc] = await exec
-    .select({ total: documentosCompra.montoTotal, tc: documentosCompra.tipoCambio })
+    .select({ asientoId: documentosCompra.asientoId, terceroId: documentosCompra.terceroId })
     .from(documentosCompra)
     .where(and(eq(documentosCompra.id, documentoId), eq(documentosCompra.empresaId, empresaId)));
-  if (!doc) throw new Error("El documento no existe");
+  if (!doc?.asientoId) throw new Error("El documento no existe o no está contabilizado");
   const notas = await exec
-    .select({ total: documentosCompra.montoTotal, tc: documentosCompra.tipoCambio })
+    .select({ asientoId: documentosCompra.asientoId })
     .from(documentosCompra)
     .where(and(
       eq(documentosCompra.empresaId, empresaId),
@@ -171,7 +246,7 @@ export async function valorLibroCompra(
       eq(documentosCompra.docTipo, "nota_credito"),
       eq(documentosCompra.estado, "contabilizado"),
     ));
-  const aplicados = await exec
+  const pagado = await exec
     .select({ monto: pagosDocumentos.montoAplicadoFuncional })
     .from(pagosDocumentos)
     .innerJoin(pagos, eq(pagos.id, pagosDocumentos.pagoId))
@@ -180,25 +255,14 @@ export async function valorLibroCompra(
       eq(pagos.estado, "contabilizado"),
       eq(pagosDocumentos.documentoCompraId, documentoId),
     ));
-  const libro = (d: { total: string; tc: string }) => redondearA(Number(d.total) * Number(d.tc), decimales);
-  const anticipos = await aplicacionesVigentes(exec, empresaId, "facturaId", [documentoId]);
-  return redondearA(
-    libro(doc) -
-      notas.reduce((a, n) => a + libro(n), 0) -
-      aplicados.reduce((a, p) => a + Number(p.monto ?? 0), 0) -
-      anticipos.reduce((a, p) => a + Number(p.proveedor ?? 0), 0),
-    decimales,
-  );
+  const saldo = await saldoDeControl(exec, "compra", documentoId, { asientoId: doc.asientoId, terceroId: doc.terceroId! }, notas.map((n) => n.asientoId!));
+  return redondearA(-saldo - pagado.reduce((a, p) => a + Number(p.monto ?? 0), 0), 4);
 }
 
-/**
- * Lo mismo para una factura o nota de débito de venta. Parte de lo que su asiento dejó en la
- * cuenta del cliente (las ventas se contabilizan con cuatro decimales, sin redondear a la
- * moneda funcional), menos sus notas de crédito y los cobros vigentes: así la cuenta queda en cero.
- */
+/** Valor en libros que le queda a una factura de venta en moneda extranjera. */
 export async function valorLibroVenta(exec: Exec, empresaId: string, documentoId: string): Promise<number> {
   const [doc] = await exec
-    .select({ asientoId: documentosVenta.asientoId })
+    .select({ asientoId: documentosVenta.asientoId, terceroId: documentosVenta.terceroId })
     .from(documentosVenta)
     .where(and(eq(documentosVenta.id, documentoId), eq(documentosVenta.empresaId, empresaId)));
   if (!doc?.asientoId) throw new Error("El documento no existe o no está contabilizado");
@@ -211,14 +275,6 @@ export async function valorLibroVenta(exec: Exec, empresaId: string, documentoId
       eq(documentosVenta.clase, "Nota de Crédito"),
       eq(documentosVenta.estado, "contabilizado"),
     ));
-  const lineas = await exec
-    .select({ debe: asientosLineas.montoDebeFuncional, haber: asientosLineas.montoHaberFuncional })
-    .from(asientosLineas)
-    .innerJoin(planCuentas, eq(planCuentas.id, asientosLineas.cuentaId))
-    .where(and(
-      inArray(asientosLineas.asientoId, [doc.asientoId, ...notas.map((n) => n.asientoId!)]),
-      eq(planCuentas.tipoCuenta, "Cliente"),
-    ));
   const cobrado = await exec
     .select({ monto: pagosDocumentos.montoAplicadoFuncional })
     .from(pagosDocumentos)
@@ -228,9 +284,6 @@ export async function valorLibroVenta(exec: Exec, empresaId: string, documentoId
       eq(pagos.estado, "contabilizado"),
       eq(pagosDocumentos.documentoVentaId, documentoId),
     ));
-  return redondearA(
-    lineas.reduce((a, l) => a + Number(l.debe) - Number(l.haber), 0) -
-      cobrado.reduce((a, p) => a + Number(p.monto ?? 0), 0),
-    4,
-  );
+  const saldo = await saldoDeControl(exec, "venta", documentoId, { asientoId: doc.asientoId, terceroId: doc.terceroId! }, notas.map((n) => n.asientoId!));
+  return redondearA(saldo - cobrado.reduce((a, p) => a + Number(p.monto ?? 0), 0), 4);
 }

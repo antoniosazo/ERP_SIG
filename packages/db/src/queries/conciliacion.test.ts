@@ -303,9 +303,10 @@ describe("conciliación bancaria", { skip: !disponible && "sin Postgres local co
     });
   });
 
-  test("un pago directo con milésimas queda cuadrado, y revertir un asiento de ida y vuelta se puede calzar", async () => {
+  test("un pago directo en pesos no admite decimales, y revertir un asiento de ida y vuelta se puede calzar", async () => {
     await m.conFirma(firma, async () => {
-      const p = await pago("Efectuado", 100, "2026-11-02", { medios: [{ metodoPagoId: metodo.banco, monto: 99.996 }] });
+      await assert.rejects(pago("Efectuado", 100, "2026-11-02", { medios: [{ metodoPagoId: metodo.banco, monto: 99.996 }] }), /admite 0 decimales/);
+      const p = await pago("Efectuado", 100, "2026-11-02");
       const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, p.asientoId!));
       assert.deepEqual(lineas.map((l) => Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional)).sort((a, b) => a - b), [-100, 100]);
 

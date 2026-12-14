@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
+  db,
+  decimalesDeEmpresa,
   listarBancos,
   listarCentrosCosto,
   listarPlanCuentasDeEmpresa,
@@ -80,6 +82,7 @@ export async function PagoNuevoPage({
   movimientoId?: string;
 }) {
   const meta = PAGO_META[tipo];
+  const { funcional: decimales } = await decimalesDeEmpresa(db, empresaId);
   const [terceros, metodos, bancos, cuentas, centros] = await Promise.all([
     listarTerceros(empresaId),
     listarMetodosPago(empresaId),
@@ -137,6 +140,7 @@ export async function PagoNuevoPage({
         description="Salda documentos de un tercero (lo que exceda queda como anticipo) o registra directo a cuentas contables."
       />
       <PagoForm
+        decimales={decimales}
         desdeCartola={desdeCartola}
         empresaId={empresaId}
         tipo={tipo}
@@ -181,8 +185,8 @@ export async function PagoDetallePage({
   const puedeAplicar = !!permisos?.has("tesoreria.pagos.crear");
   const puedeQuitar = !!permisos?.has("tesoreria.pagos.anular");
   const porAplicar =
-    puedeAplicar && anticipo > 0.005
-      ? (await listarDocumentosAbiertos(empresaId, tipo, tercero!.id)).filter((doc) => doc.saldo > 0.005 && !doc.monedaExtranjera)
+    puedeAplicar && anticipo > 0.00001
+      ? (await listarDocumentosAbiertos(empresaId, tipo, tercero!.id)).filter((doc) => doc.saldo > 0.00001 && !doc.monedaExtranjera)
       : null;
   const total = Number(pago.montoTotal);
   const aplicado = Number(pago.montoAplicado);
@@ -223,7 +227,7 @@ export async function PagoDetallePage({
           <Dato etiqueta="Total">{monedaExtranjera && `${monedaExtranjera} `}{fmt(total)}</Dato>
           {monedaExtranjera && <Dato etiqueta={`Tipo de cambio del ${meta.accion}`}>{fmt(Number(pago.tipoCambio))}</Dato>}
           {tercero && <Dato etiqueta="Aplicado a documentos">{monedaExtranjera && `${monedaExtranjera} `}{fmt(aplicado)}</Dato>}
-          {anticipo > 0.005 && <Dato etiqueta="Anticipo (sin documento)">{fmt(anticipo)}</Dato>}
+          {anticipo > 0.00001 && <Dato etiqueta="Anticipo (sin documento)">{fmt(anticipo)}</Dato>}
           {pago.referencia && <Dato etiqueta="Referencia">{pago.referencia}</Dato>}
           {pago.glosa && <Dato etiqueta="Glosa">{pago.glosa}</Dato>}
         </CardContent>

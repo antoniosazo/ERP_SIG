@@ -34,7 +34,9 @@ export function PagoCuentasEditor({
   cuentas,
   centrosCosto,
   socios,
+  decimales,
 }: {
+  decimales: number;
   lineas: LineaCuentaForm[];
   onChange: (lineas: LineaCuentaForm[]) => void;
   cuentas: CuentaPagoOpcion[];
@@ -66,7 +68,7 @@ export function PagoCuentasEditor({
               </div>
               <div className="space-y-2">
                 <Label>Monto</Label>
-                <MontoInput valor={Number(l.monto) || 0} onValorChange={(v) => cambiar(l.clave, { monto: String(v) })} />
+                <MontoInput decimales={decimales} valor={Number(l.monto) || 0} onValorChange={(v) => cambiar(l.clave, { monto: String(v) })} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor={`glosa-${l.clave}`}>Detalle (opcional)</Label>

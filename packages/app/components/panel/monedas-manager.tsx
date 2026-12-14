@@ -241,7 +241,7 @@ export function MonedasManager({
                   id="decimales"
                   type="number"
                   min={0}
-                  max={8}
+                  max={4}
                   {...register("decimales", { valueAsNumber: true })}
                 />
                 {errors.decimales && (

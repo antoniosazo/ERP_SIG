@@ -10,7 +10,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
 const fmt = (n: number) => n.toLocaleString("es-CL");
-const redondear = (n: number) => Math.round(n * 100) / 100;
+// Solo limpia el ruido de sumar: los decimales de cada moneda los valida el servidor.
+const redondear = (n: number) => Math.round(n * 1e4) / 1e4;
 
 /** Lo que el cobro o pago dejó a cuenta, para saldar con ello documentos posteriores. */
 export function PagoAplicar({

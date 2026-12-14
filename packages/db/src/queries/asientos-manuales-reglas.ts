@@ -96,8 +96,9 @@ export function resolverLineasAsiento(
       centroCostoId: cc?.id ?? null,
       // Como en SAP, la glosa de la cabecera se propaga a las líneas que no traen la suya.
       glosa: l.glosa?.trim() || glosaCabecera,
-      debe: Math.round(l.debe * 100) / 100,
-      haber: Math.round(l.haber * 100) / 100,
+      // Solo limpia el ruido: cuántos decimales se admiten lo valida quien recibe el monto.
+      debe: Math.round(l.debe * 1e4) / 1e4,
+      haber: Math.round(l.haber * 1e4) / 1e4,
     };
   });
 }

@@ -91,7 +91,7 @@ export async function TerceroCuentaCorriente({
   const acumulado = new Map<string, number>();
   const filas = cc.movimientos.map((m) => {
     const delta = m.tipoCuenta === "Cliente" ? m.debe - m.haber : m.haber - m.debe;
-    const total = Math.round(((acumulado.get(m.tipoCuenta) ?? 0) + delta) * 100) / 100;
+    const total = Math.round(((acumulado.get(m.tipoCuenta) ?? 0) + delta) * 1e4) / 1e4;
     acumulado.set(m.tipoCuenta, total);
     return { m, total };
   });

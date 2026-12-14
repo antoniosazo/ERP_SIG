@@ -1,5 +1,5 @@
 import type { AplicacionPagoInput, RegistrarPagoInput } from "@erp/shared";
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import {
@@ -31,17 +31,26 @@ import { cargarMaestros } from "./asientos-manuales";
 import { resolverLineasAsiento } from "./asientos-manuales-reglas";
 import { obtenerAsientoCompraContabilizado } from "./documentos-compra";
 import { periodoDe } from "./periodos";
-import { contextoMoneda, redondearA, valorLibroCompra, valorLibroVenta } from "./moneda-extranjera";
+import {
+  RUIDO,
+  contextoMoneda,
+  convertir,
+  cumpleDecimales,
+  decimalesDe,
+  decimalesDeEmpresa,
+  exigirDecimales,
+  holguraDe,
+  redondearA,
+  sinRuido,
+  valorLibroCompra,
+  valorLibroVenta,
+} from "./moneda-extranjera";
 import { cuentasDeControl } from "./cuentas-control";
 import { agravaDescubierto, descubiertoDeAnticipos, saldosAnticipos } from "./anticipos-compra";
 import { saldosDocumentos } from "./pagos-saldos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 import { sembrarSeriesPago, siguienteCodigo } from "./series";
 
-const redondear = (n: number) => Math.round(n * 100) / 100;
-const TOLERANCIA = 0.01;
-// En moneda extranjera la holgura es de medio centavo: un centavo ya son pesos en el mayor.
-const toleranciaSaldo = (monedaExtranjera: string | null) => (monedaExtranjera ? 0.005 : TOLERANCIA);
 
 /**
  * Mismas reglas que los documentos: compras se bloquea con "Bloqueado excepto ventas"; ventas no.
@@ -53,8 +62,8 @@ function periodoBloqueado(tipo: "Recibido" | "Efectuado", estado: string): boole
     : estado === "Bloqueado";
 }
 
-async function validarPeriodo(empresaId: string, tipo: "Recibido" | "Efectuado", fecha: string) {
-  const per = await periodoDe(empresaId, fecha);
+async function validarPeriodo(tx: Tx, empresaId: string, tipo: "Recibido" | "Efectuado", fecha: string) {
+  const per = await periodoDe(empresaId, fecha, tx);
   if (!per) {
     throw new Error("No hay un período contable para la fecha de contabilización. Genera el ejercicio.");
   }
@@ -83,16 +92,18 @@ export type DocumentoAbierto = {
   monedaExtranjera: string | null;
   /** Tasa a la que se contabilizó el documento. */
   tipoCambio: number;
+  /** Decimales de la moneda del documento. */
+  decimales: number;
 };
 
-/** Id → código de las monedas de la empresa que no son la funcional. */
-async function monedasExtranjeras(empresaId: string) {
+/** Por moneda de la empresa: su código si no es la funcional, y sus decimales. */
+async function datosDeMonedas(empresaId: string) {
   const filas = await db
-    .select({ id: monedas.id, codigo: monedas.codigo })
+    .select({ id: monedas.id, codigo: monedas.codigo, decimales: monedas.decimales, funcionalId: empresas.monedaFuncionalId })
     .from(monedas)
     .innerJoin(empresas, eq(empresas.id, monedas.empresaId))
-    .where(and(eq(monedas.empresaId, empresaId), ne(monedas.id, empresas.monedaFuncionalId)));
-  return new Map(filas.map((m) => [m.id, m.codigo]));
+    .where(eq(monedas.empresaId, empresaId));
+  return new Map(filas.map((m) => [m.id, { extranjera: m.id === m.funcionalId ? null : m.codigo, decimales: Math.min(m.decimales, 4) }]));
 }
 
 /** Facturas y notas de débito contabilizadas con saldo pendiente (ventas para cobros, compras para pagos). */
@@ -115,7 +126,7 @@ export async function listarDocumentosAbiertos(
       .orderBy(asc(documentosVenta.fechaVencimiento), asc(documentosVenta.fechaEmision));
     const pagables = docs.filter((d) => TIPO_DOC_PAGABLE_VENTA.has(d.clase));
     const saldos = await saldosDocumentos(db, empresaId, "venta", pagables.map((d) => d.id));
-    const extranjeras = await monedasExtranjeras(empresaId);
+    const divisas = await datosDeMonedas(empresaId);
     return pagables
       .map((d) => ({
         id: d.id,
@@ -126,10 +137,11 @@ export async function listarDocumentosAbiertos(
         fechaVencimiento: d.fechaVencimiento,
         total: Number(d.montoTotal),
         saldo: saldos.get(d.id)?.saldo ?? 0,
-        monedaExtranjera: extranjeras.get(d.monedaId) ?? null,
+        monedaExtranjera: divisas.get(d.monedaId)?.extranjera ?? null,
+      decimales: divisas.get(d.monedaId)?.decimales ?? 0,
         tipoCambio: Number(d.tipoCambio),
       }))
-      .filter((d) => d.saldo > toleranciaSaldo(d.monedaExtranjera));
+      .filter((d) => d.saldo > RUIDO);
   }
   const docs = await db
     .select()
@@ -144,7 +156,7 @@ export async function listarDocumentosAbiertos(
     .orderBy(asc(documentosCompra.fechaVencimiento), asc(documentosCompra.fechaEmision));
   const pagables = docs.filter((d) => TIPO_DOC_PAGABLE_COMPRA.has(d.docTipo));
   const saldos = await saldosDocumentos(db, empresaId, "compra", pagables.map((d) => d.id));
-  const extranjeras = await monedasExtranjeras(empresaId);
+  const divisas = await datosDeMonedas(empresaId);
   return pagables
     .map((d) => ({
       id: d.id,
@@ -155,10 +167,11 @@ export async function listarDocumentosAbiertos(
       fechaVencimiento: d.fechaVencimiento,
       total: Number(d.montoTotal),
       saldo: saldos.get(d.id)?.saldo ?? 0,
-      monedaExtranjera: extranjeras.get(d.monedaId) ?? null,
+      monedaExtranjera: divisas.get(d.monedaId)?.extranjera ?? null,
+      decimales: divisas.get(d.monedaId)?.decimales ?? 0,
       tipoCambio: Number(d.tipoCambio),
     }))
-    .filter((d) => d.saldo > toleranciaSaldo(d.monedaExtranjera));
+    .filter((d) => d.saldo > RUIDO);
 }
 
 // ── Registrar (contabiliza al guardar) ──────────────────────────────────────
@@ -221,7 +234,7 @@ async function lineasDirectas(tx: Tx, empresaId: string, cuentas: NonNullable<Re
 async function exigirDocumentosPagables(
   tx: Tx,
   empresaId: string,
-  datos: { tabla: "venta" | "compra"; terceroId: string; aplicaciones: { documentoId: string; monto: number }[] },
+  datos: { tabla: "venta" | "compra"; terceroId: string; aplicaciones: { documentoId: string; monto: number }[]; disponible?: number },
 ): Promise<string> {
   const esRecibido = datos.tabla === "venta";
   const docIds = datos.aplicaciones.map((a) => a.documentoId);
@@ -250,8 +263,6 @@ async function exigirDocumentosPagables(
         .from(documentosCompra)
         .where(and(eq(documentosCompra.empresaId, empresaId), inArray(documentosCompra.id, docIds)))
         .for("update");
-  const [empresa] = await tx.select({ monedaId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
-  const funcionalId = empresa!.monedaId;
   const docPorId = new Map(docs.map((d) => [d.id, d]));
   const saldos = await saldosDocumentos(tx, empresaId, datos.tabla, docIds);
   let monedaId: string | null = null;
@@ -268,9 +279,13 @@ async function exigirDocumentosPagables(
     }
     monedaId = d.monedaId;
     const saldo = saldos.get(a.documentoId)?.saldo ?? 0;
-    if (a.monto > saldo + (d.monedaId === funcionalId ? TOLERANCIA : 0.005)) {
+    if (a.monto > saldo + RUIDO) {
       throw new Error(`El monto aplicado al documento ${etiqueta} (${a.monto}) supera su saldo (${saldo})`);
     }
+    // Saldar justo lo que queda siempre se puede, aunque traiga fracciones antiguas.
+    // Lo mismo aplicar justo lo que el pago dejó a cuenta.
+    const esElResto = datos.disponible !== undefined && Math.abs(a.monto - datos.disponible) <= RUIDO;
+    if (Math.abs(a.monto - saldo) > RUIDO && !esElResto) exigirDecimales(a.monto, await decimalesDe(tx, d.monedaId), `Monto aplicado al documento ${etiqueta}`);
   }
   return monedaId!;
 }
@@ -283,17 +298,25 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
     throw new Error("Un pago directo a cuentas no lleva cliente, proveedor ni documentos.");
   }
   if (!directo && !input.terceroId) throw new Error("Indica el cliente o proveedor, o las cuentas del pago.");
-  if (directo) {
-    const dos = <T extends { monto: number }>(x: T) => ({ ...x, monto: Math.round(x.monto * 100) / 100 });
-    cuentas = cuentas.map(dos);
-    input = { ...input, medios: input.medios.map(dos), cuentas };
-    if ([...input.medios, ...cuentas].some((x) => !(x.monto > 0))) throw new Error("Cada monto debe ser mayor a 0.");
-  }
-  await validarPeriodo(empresaId, directo ? "Efectuado" : input.tipo, input.fechaContabilizacion);
+  if (directo && [...input.medios, ...cuentas].some((x) => !(x.monto > 0))) throw new Error("Cada monto debe ser mayor a 0.");
   const tablaDoc = esRecibido ? "venta" : "compra";
 
   return db.transaction(async (tx) => {
     await bloquearOperaciones(tx, empresaId);
+    await validarPeriodo(tx, empresaId, directo ? "Efectuado" : input.tipo, input.fechaContabilizacion);
+    const decimalesEmpresa = await decimalesDeEmpresa(tx, empresaId);
+    // Un movimiento de la cartola se registra por lo que el banco informa, traiga o no fracciones.
+    const [deCartola] = input.movimientoCartolaId
+      ? await tx
+          .select({ monto: cartolasMovimientos.monto })
+          .from(cartolasMovimientos)
+          .innerJoin(cuentasBancarias, eq(cuentasBancarias.id, cartolasMovimientos.cuentaBancariaId))
+          .where(and(eq(cartolasMovimientos.id, input.movimientoCartolaId), eq(cuentasBancarias.empresaId, empresaId)))
+      : [];
+    const calzaCartola = !!deCartola && Math.abs(input.medios.reduce((a, x) => a + x.monto, 0) - Math.abs(Number(deCartola.monto))) <= RUIDO;
+    if (directo && !calzaCartola) {
+      for (const x of [...input.medios, ...cuentas]) exigirDecimales(x.monto, decimalesEmpresa.funcional, "Monto");
+    }
     const [empresa] = await tx
       .select({ monedaFuncionalId: empresas.monedaFuncionalId })
       .from(empresas)
@@ -370,7 +393,7 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
         }
       }
       const totalCuentas = directas.reduce((a, l) => a + l.debe, 0);
-      if (Math.abs(totalCuentas - mediosResueltos.reduce((a, m) => a + m.monto, 0)) > 0.005) {
+      if (Math.abs(totalCuentas - mediosResueltos.reduce((a, m) => a + m.monto, 0)) > RUIDO) {
         throw new Error("La suma de las cuentas debe ser igual a la de los medios.");
       }
     }
@@ -409,8 +432,16 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
 
 
     // ── Encabezado, medios y aplicaciones ──
-    const totalMedios = redondear(mediosResueltos.reduce((a, m) => a + m.monto, 0));
-    const totalAplicado = redondear(input.aplicaciones.reduce((a, m) => a + m.monto, 0));
+    const totalMedios = sinRuido(mediosResueltos.reduce((a, m) => a + m.monto, 0));
+    const totalAplicado = sinRuido(input.aplicaciones.reduce((a, m) => a + m.monto, 0));
+    const decimalesPago = await decimalesDe(tx, monedaPagoId ?? empresa.monedaFuncionalId!);
+    // Los medios solo traen más decimales cuando pagan justo un saldo antiguo que los tiene.
+    if (!directo && totalAplicado - totalMedios > RUIDO) {
+      throw new Error("Los medios de pago no cubren lo aplicado a los documentos.");
+    }
+    if (!directo && !calzaCartola && (cumpleDecimales(totalAplicado, decimalesPago) || Math.abs(totalMedios - totalAplicado) > RUIDO)) {
+      for (const m of mediosResueltos) exigirDecimales(m.monto, decimalesPago, "Monto del medio de pago");
+    }
 
     // ── Cuentas del tercero: cada documento se descarga donde está; lo que sobra, en la actual ──
     const cuentaPorDoc = new Map<string, string>();
@@ -420,8 +451,8 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
     if (docIds.some((id) => !cuentaPorDoc.has(id))) {
       throw new Error("No se pudo determinar la cuenta contable de un documento: revisa su asiento.");
     }
-    const excedente = redondear(totalMedios - totalAplicado);
-    const cuentaActual = tercero && (!docIds.length || excedente > 0.005)
+    const excedente = sinRuido(totalMedios - totalAplicado);
+    const cuentaActual = tercero && (!docIds.length || excedente > RUIDO)
       ? await cuentaDelTercero(tx, empresaId, tercero, esRecibido)
       : null;
     const cuentasTercero = [...new Set([...cuentaPorDoc.values(), ...(cuentaActual ? [cuentaActual] : [])])];
@@ -429,7 +460,8 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
     // ── Moneda extranjera ──
     const moneda = await contextoMoneda(tx, empresaId, monedaPagoId ?? empresa.monedaFuncionalId!);
     const extranjera = moneda.extranjera;
-    const tc = extranjera ? Number(input.tipoCambio ?? 0) : 1;
+    // La tasa que se guarda tiene seis decimales: el asiento se calcula con esa misma.
+    const tc = extranjera ? redondearA(Number(input.tipoCambio ?? 0), 6) : 1;
     let cuentaDiferenciaCambio: string | null = null;
     const soloFuncional = new Set<string>();
     if (extranjera) {
@@ -437,10 +469,7 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
         throw new Error(`Indica el tipo de cambio del ${moneda.codigo} en la fecha del pago.`);
       }
       // Exactos: la cuenta del cliente o proveedor sale por el total de los medios.
-      if (totalAplicado - totalMedios > 0.001) {
-        throw new Error("Los medios de pago no cubren lo aplicado a los documentos.");
-      }
-      if (totalMedios - totalAplicado > 0.001) {
+      if (totalMedios - totalAplicado > RUIDO) {
         throw new Error("Los anticipos en moneda extranjera aún no están habilitados: el pago debe ser igual a lo aplicado a documentos.");
       }
       if (mediosResueltos.some((m) => m.metodo.tipo === "Cheque")) {
@@ -474,16 +503,13 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
       for (const a of input.aplicaciones) {
         const [doc] = await tx.select({ tc: tablaTc.tipoCambio }).from(tablaTc).where(eq(tablaTc.id, a.documentoId));
         // El último pago descarga exactamente lo que queda en libros, sin residuos.
-        const saldaTodo = a.monto >= (saldos.get(a.documentoId)?.saldo ?? 0) - 0.005;
-        funcionalPorDoc.set(
-          a.documentoId,
-          saldaTodo
-            ? esRecibido
-              ? await valorLibroVenta(tx, empresaId, a.documentoId)
-              : await valorLibroCompra(tx, empresaId, a.documentoId, moneda.decimales)
-            : // Las ventas están en libros con cuatro decimales: descargarlas igual evita pesos sueltos.
-              redondearA(a.monto * Number(doc!.tc), esRecibido ? 4 : moneda.decimales),
-        );
+        const saldaTodo = a.monto >= (saldos.get(a.documentoId)?.saldo ?? 0) - RUIDO;
+        const enLibros = esRecibido
+          ? await valorLibroVenta(tx, empresaId, a.documentoId)
+          : await valorLibroCompra(tx, empresaId, a.documentoId);
+        // En libros queda justo el saldo convertido: el redondeo de cada pago no se acumula.
+        const queda = sinRuido((saldos.get(a.documentoId)?.saldo ?? 0) - a.monto);
+        funcionalPorDoc.set(a.documentoId, saldaTodo ? enLibros : sinRuido(enLibros - convertir(queda, Number(doc!.tc), moneda.decimales)));
       }
       // Una nota de crédito antigua a otra tasa puede dejar los libros al revés.
       if ([...funcionalPorDoc.values()].some((v) => v < 0)) {
@@ -611,8 +637,8 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
       centroCostoId: string | null = null,
     ) => {
       const f = funcional ?? {
-        debe: extranjera ? redondearA(debe * tc, moneda.decimales) : debe,
-        haber: extranjera ? redondearA(haber * tc, moneda.decimales) : haber,
+        debe: extranjera ? convertir(debe, tc, moneda.decimales) : debe,
+        haber: extranjera ? convertir(haber, tc, moneda.decimales) : haber,
       };
       const enFuncional = !extranjera || soloFuncional.has(cuentaId);
       return {
@@ -647,7 +673,7 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
     // La última absorbe el redondeo: juntas suman exactamente lo que entró o salió por los medios.
     let restante = totalMedios;
     const partidas = [...porCuenta].map(([cuentaId, v], i) => {
-      const monto = i === porCuenta.size - 1 ? redondear(restante) : redondear(v.monto);
+      const monto = sinRuido(i === porCuenta.size - 1 ? restante : v.monto);
       restante -= monto;
       return { cuentaId, monto, libros: redondearA(v.libros, 4) };
     });
@@ -745,7 +771,7 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
             chequeNumero: m.chequeNumero ?? null,
           })),
           documentosAplicados: input.aplicaciones.map((a) => ({ documentoId: a.documentoId, monto: a.monto })),
-          anticipo: directo ? 0 : redondear(totalMedios - totalAplicado),
+          anticipo: directo ? 0 : sinRuido(totalMedios - totalAplicado),
           ...(directo
             ? {
                 cuentas: directas.map((l, i) => ({
@@ -787,7 +813,7 @@ async function exigirRespaldoDeAnticipos(
   const saldos = await saldosAnticipos(tx, empresaId, ids);
   const bajoLoAplicado = [...saldos].some(([id, s]) => {
     const deEstePago = aplicados.filter((a) => a.id === id).reduce((a, x) => a + Number(x.monto), 0);
-    return s.aplicado > 0 && s.pagado - deEstePago < s.aplicado - TOLERANCIA;
+    return s.aplicado > 0 && s.pagado - deEstePago < s.aplicado - RUIDO;
   });
   if (bajoLoAplicado || agravaDescubierto(await descubiertoDeAnticipos(tx, empresaId, ids), await descubiertoDeAnticipos(tx, empresaId, ids, pagoId))) {
     throw new Error(mensaje);
@@ -856,7 +882,7 @@ async function exigirMismaCuenta(
   for (const n of nuevas) {
     const cuenta = cuentas.get(n.documentoId)?.[0];
     const queda = cuenta ? (disponible.get(cuenta) ?? 0) : 0;
-    if (n.monto > queda + 0.005) {
+    if (n.monto > queda + RUIDO) {
       const documentos = tabla === "venta" ? documentosVenta : documentosCompra;
       const [doc] = await tx.select({ numero: documentos.numeroInterno }).from(documentos).where(eq(documentos.id, n.documentoId));
       throw new Error(`El documento ${doc?.numero} quedó en otra cuenta contable que lo disponible de este pago, así que no se puede aplicar: anula el pago y vuelve a registrarlo contra el documento.`);
@@ -871,7 +897,7 @@ export async function aplicarSaldoPago(
   aplicaciones: AplicacionPagoInput[],
   ctx: AuditoriaCtx,
 ) {
-  const nuevas = aplicaciones.map((a) => ({ ...a, monto: redondear(a.monto) }));
+  const nuevas = aplicaciones.map((a) => ({ ...a }));
   if (!nuevas.length || nuevas.some((a) => !(a.monto > 0))) throw new Error("Indica cuánto aplicar a cada documento");
   if (new Set(nuevas.map((a) => a.documentoId)).size !== nuevas.length) throw new Error("Un documento no puede repetirse");
 
@@ -879,15 +905,16 @@ export async function aplicarSaldoPago(
     await bloquearOperaciones(tx, empresaId);
     const pago = await pagoParaAplicar(tx, empresaId, pagoId);
     const esRecibido = pago.tipo === "Recibido";
-    const total = redondear(nuevas.reduce((a, x) => a + x.monto, 0));
-    const disponible = redondear(Number(pago.montoTotal) - (await sumaAplicada(tx, pago.id)));
-    if (total > disponible + 0.005) {
+    const total = sinRuido(nuevas.reduce((a, x) => a + x.monto, 0));
+    const disponible = sinRuido(Number(pago.montoTotal) - (await sumaAplicada(tx, pago.id)));
+    if (total > disponible + RUIDO) {
       throw new Error(`Lo que se aplica (${total.toLocaleString("es-CL")}) supera lo disponible del pago (${disponible.toLocaleString("es-CL")}).`);
     }
     const moneda = await exigirDocumentosPagables(tx, empresaId, {
       tabla: esRecibido ? "venta" : "compra",
       terceroId: pago.terceroId,
       aplicaciones: nuevas,
+      disponible,
     });
     if (moneda !== pago.monedaFuncionalId) throw new Error("Por ahora solo se aplica a documentos en la moneda funcional.");
     await exigirMismaCuenta(tx, pago, nuevas);
@@ -927,7 +954,7 @@ export async function quitarAplicacionPago(empresaId: string, pagoId: string, do
 /** Lo aplicado por un pago, según sus filas: la misma cifra para validar y para guardar. */
 async function sumaAplicada(tx: Tx, pagoId: string) {
   const filas = await tx.select({ monto: pagosDocumentos.montoAplicado }).from(pagosDocumentos).where(eq(pagosDocumentos.pagoId, pagoId));
-  return redondear(filas.reduce((a, x) => a + Number(x.monto), 0));
+  return sinRuido(filas.reduce((a, x) => a + Number(x.monto), 0));
 }
 
 /** Para la bitácora: a qué documentos, por su número, y cuánto. */
@@ -1117,7 +1144,7 @@ export async function listarPagos(empresaId: string, tipo: "Recibido" | "Efectua
     medios: [...new Set(mediosPorPago.get(r.id) ?? [])].join(", "),
     /** Cuentas de un pago directo; vacío si es de un cliente o proveedor. */
     cuentas: [...new Set(cuentasPorPago.get(r.id) ?? [])].join(", "),
-    anticipo: r.terceroId ? Math.max(redondear(Number(r.montoTotal) - Number(r.montoAplicado)), 0) : 0,
+    anticipo: r.terceroId ? Math.max(sinRuido(Number(r.montoTotal) - Number(r.montoAplicado)), 0) : 0,
   }));
 }
 
@@ -1193,7 +1220,7 @@ export async function obtenerPagoConDetalle(pagoId: string, empresaId: string) {
     : null;
   const moneda = await contextoMoneda(db, empresaId, pago.monedaId);
   const monedaExtranjera = moneda.extranjera ? moneda.codigo : null;
-  const anticipo = pago.terceroId ? Math.max(redondear(Number(pago.montoTotal) - Number(pago.montoAplicado)), 0) : 0;
+  const anticipo = pago.terceroId ? Math.max(sinRuido(Number(pago.montoTotal) - Number(pago.montoAplicado)), 0) : 0;
   // Con un cheque protestado las aplicaciones quedan como las dejó el protesto.
   const [protestado] = await db
     .select({ id: cheques.id })
@@ -1206,7 +1233,7 @@ export async function obtenerPagoConDetalle(pagoId: string, empresaId: string) {
     ? aplicaciones
     : [...aplicaciones.reduce((mapa, x) => {
         const previa = mapa.get(x.documentoId);
-        return mapa.set(x.documentoId, previa ? { ...previa, montoAplicado: redondear(previa.montoAplicado + x.montoAplicado) } : x);
+        return mapa.set(x.documentoId, previa ? { ...previa, montoAplicado: sinRuido(previa.montoAplicado + x.montoAplicado) } : x);
       }, new Map<string, (typeof aplicaciones)[number]>()).values()];
   return { pago, monedaExtranjera, tercero: tercero ?? null, medios, cuentas, aplicaciones: filas, anticipo, aplicable, asiento, reversa };
 }

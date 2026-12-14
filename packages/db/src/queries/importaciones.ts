@@ -7,8 +7,8 @@ import { asientosLineas, carpetasImportacion, compraDin, documentosCompra, planC
 import { bloquearOperaciones } from "./bloqueos";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
+import { sinRuido } from "./moneda-extranjera";
 
-const redondear = (n: number) => Math.round(n * 100) / 100;
 
 export async function exigirCarpetaAbierta(tx: Tx, empresaId: string, carpetaId: string) {
   const [carpeta] = await tx
@@ -208,23 +208,23 @@ export async function obtenerCarpetaImportacion(empresaId: string, carpetaId: st
   const lineas = movimientos.filter((l) => l.cuentaId === cuentaCostos);
   const documentos = docs.map((d) => ({
     ...d,
-    costo: redondear(lineas.filter((l) => l.asientoId === d.asientoId && vigentes.includes(d)).reduce((a, l) => a + Number(l.debe) - Number(l.haber), 0)),
+    costo: sinRuido(lineas.filter((l) => l.asientoId === d.asientoId && vigentes.includes(d)).reduce((a, l) => a + Number(l.debe) - Number(l.haber), 0)),
   }));
   const repartos = await db
     .select({ monto: preciosEntrega.montoTotal })
     .from(preciosEntrega)
     .where(and(eq(preciosEntrega.empresaId, empresaId), eq(preciosEntrega.carpetaId, carpetaId), eq(preciosEntrega.estado, "contabilizado")));
-  const distribuido = redondear(repartos.reduce((a, r) => a + Number(r.monto), 0));
+  const distribuido = sinRuido(repartos.reduce((a, r) => a + Number(r.monto), 0));
   const dins = vigentes.filter((d) => d.docTipo === "din");
   const datosDin = dins.length
     ? await db.select().from(compraDin).where(inArray(compraDin.documentoId, dins.map((d) => d.id)))
     : [];
   // Lo recibido es lo que cada entrada abonó a GR-IR: el valor neto en pesos que se contabilizó.
   const entradas = new Set(vigentes.filter((d) => d.docTipo === "entrada_mercaderia").map((d) => d.asientoId));
-  const mercaderia = redondear(
+  const mercaderia = sinRuido(
     movimientos.filter((l) => l.cuentaId === cuentaGrIr && entradas.has(l.asientoId)).reduce((a, l) => a + Number(l.haber) - Number(l.debe), 0),
   );
-  const costos = redondear(documentos.reduce((a, d) => a + d.costo, 0));
+  const costos = sinRuido(documentos.reduce((a, d) => a + d.costo, 0));
   return {
     carpeta,
     documentos,
@@ -233,10 +233,10 @@ export async function obtenerCarpetaImportacion(empresaId: string, carpetaId: st
       mercaderia,
       costos,
       distribuido,
-      porDistribuir: redondear(costos - distribuido),
-      total: redondear(mercaderia + costos),
-      ivaImportacion: redondear(dins.reduce((a, d) => a + Number(d.montoImpuesto), 0)),
-      cif: redondear(datosDin.reduce((a, d) => a + Number(d.cif), 0)),
+      porDistribuir: sinRuido(costos - distribuido),
+      total: sinRuido(mercaderia + costos),
+      ivaImportacion: sinRuido(dins.reduce((a, d) => a + Number(d.montoImpuesto), 0)),
+      cif: sinRuido(datosDin.reduce((a, d) => a + Number(d.cif), 0)),
     },
   };
 }

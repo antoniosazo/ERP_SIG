@@ -11,7 +11,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 export type AnticipoAplicado = { anticipoId: string; monto: number };
 
 const fmt = (n: number) => n.toLocaleString("es-CL");
-const redondear = (n: number) => Math.round(n * 100) / 100;
+// Solo limpia el ruido de sumar: los decimales de cada moneda los valida el servidor.
+const redondear = (n: number) => Math.round(n * 1e4) / 1e4;
 
 /** Descuento de anticipos ya pagados en la factura que se está registrando. */
 export function AplicarAnticipos({
@@ -97,7 +98,7 @@ export function AplicarAnticipos({
                   <TableCell className="text-right">
                     <Input
                       type="number"
-                      step="0.01"
+                      step="any"
                       min={0}
                       max={a.disponible}
                       aria-label={`Monto a descontar del anticipo ${a.numeroInterno}`}

@@ -12,7 +12,8 @@ const camposMonedaBase = {
   nombre: z.string().trim().min(1, "Nombre requerido").max(100),
   tipo: z.enum(MONEDA_TIPO),
   simbolo: z.string().trim().min(1, "Símbolo requerido").max(8),
-  decimales: z.number().int().min(0).max(8),
+  // La base guarda los montos con 4 decimales.
+  decimales: z.number().int().min(0).max(4, "Máximo 4 decimales"),
   codigoIso: z
     .string()
     .trim()

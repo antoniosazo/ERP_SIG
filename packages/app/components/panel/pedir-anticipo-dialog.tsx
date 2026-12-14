@@ -17,10 +17,12 @@ export type DatosAnticipo = {
   pedido: number;
   moneda: string;
   extranjera: boolean;
+  /** Decimales de la moneda de la orden. */
+  decimales: number;
   hoy: string;
 };
 
-const redondear = (n: number) => Math.round(n * 100) / 100;
+const redondear = (n: number, decimales = 4) => Math.round(n * 10 ** decimales) / 10 ** decimales;
 
 export function PedirAnticipoDialog({ empresaId, pedidoId, datos }: { empresaId: string; pedidoId: string; datos: DatosAnticipo }) {
   const router = useRouter();
@@ -82,7 +84,7 @@ export function PedirAnticipoDialog({ empresaId, pedidoId, datos }: { empresaId:
                 value={pct}
                 onChange={(e) => {
                   setPct(e.target.value);
-                  setMonto(e.target.value ? String(redondear((datos.total * Number(e.target.value)) / 100)) : "");
+                  setMonto(e.target.value ? String(redondear((datos.total * Number(e.target.value)) / 100, datos.decimales)) : "");
                 }}
               />
             </div>
@@ -92,7 +94,7 @@ export function PedirAnticipoDialog({ empresaId, pedidoId, datos }: { empresaId:
                 id="ant-monto"
                 type="number"
                 min={0}
-                step="0.01"
+                step="any"
                 value={monto}
                 onChange={(e) => {
                   setMonto(e.target.value);

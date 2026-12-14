@@ -898,13 +898,13 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
 
       // Cobro completo a una tasa mayor: ganancia (haber en diferencia de cambio).
       const primera = await vender(1234.56, 943.27);
-      assert.deepEqual(await saldoDe(porCobrar), { pesos: 1164523.4112, usd: 1234.56 });
+      assert.deepEqual(await saldoDe(porCobrar), { pesos: 1164523, usd: 1234.56 });
       const cambioAntes = (await saldoDe(cta.cambio)).pesos;
       const total = await cobrar(primera, 1234.56, 951.13);
       await cuadra(total.pago.asientoId!);
       assert.deepEqual(await saldoDe(porCobrar), { pesos: 0, usd: 0 });
       assert.equal((await saldoDe(banco)).pesos, 1174227);
-      assert.equal(Math.round(((await saldoDe(cta.cambio)).pesos - cambioAntes) * 10000) / 10000, -9703.5888);
+      assert.equal(Math.round(((await saldoDe(cta.cambio)).pesos - cambioAntes) * 10000) / 10000, -9704);
 
       // Cobro parcial, nota de crédito y saldo final: sin restos.
       const segunda = await vender(1000.01, 943.27);
@@ -1190,4 +1190,12 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       await m.anularPrecioEntrega(empresa, pe.id, "2026-10-20", ctx);
     });
   });
+});
+
+test("convertir redondea una sola vez y no pierde pesos al restar saldos", async () => {
+  const { convertir } = await import("./moneda-extranjera");
+  assert.equal(convertir(100.33 - 100, 950, 0), 314);
+  assert.equal(convertir(0.01, 949.99996, 0), 9);
+  assert.equal(convertir(1.2345, 40000.5, 4), 49380.6173);
+  assert.equal(convertir(-0.33, 950, 0), -314);
 });

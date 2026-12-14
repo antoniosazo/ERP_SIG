@@ -61,13 +61,13 @@ export const registrarPagoSchema = z
       if (v.tipoCambio) {
         ctx.addIssue({ code: "custom", path: ["tipoCambio"], message: "Los pagos directos a cuentas van en moneda funcional" });
       }
-      if (Math.abs(v.cuentas.reduce((a, c) => a + c.monto, 0) - totalMedios) > 0.005) {
+      if (Math.abs(v.cuentas.reduce((a, c) => a + c.monto, 0) - totalMedios) > 0.00001) {
         ctx.addIssue({ code: "custom", path: ["cuentas"], message: "La suma de las cuentas debe ser igual a la de los medios" });
       }
     } else if (!v.terceroId) {
       ctx.addIssue({ code: "custom", path: ["terceroId"], message: "Indica el cliente o proveedor, o las cuentas del pago" });
     }
-    if (totalAplicado > totalMedios + 0.01) {
+    if (totalAplicado > totalMedios + 0.00001) {
       ctx.addIssue({
         code: "custom",
         path: ["aplicaciones"],

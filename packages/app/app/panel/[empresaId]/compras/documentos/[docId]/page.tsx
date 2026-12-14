@@ -227,6 +227,7 @@ export default async function DocumentoCompraDetallePage({
                 pedido: anticiposPedido.filter((a) => a.estado === "contabilizado").reduce((s, a) => s + a.total, 0),
                 moneda: monedas.find((m) => m.id === documento.monedaId)?.codigo ?? "",
                 extranjera: documento.monedaId !== empresa?.monedaFuncionalId,
+                decimales: Math.min(monedas.find((m) => m.id === documento.monedaId)?.decimales ?? 0, 4),
                 hoy,
               }
             : undefined
@@ -363,7 +364,7 @@ export default async function DocumentoCompraDetallePage({
         <Card>
           <CardHeader className="flex-row items-center justify-between gap-3">
             <div><CardTitle>Pagos aplicados</CardTitle><p className="text-sm text-muted-foreground">Saldo pendiente: {(saldoDoc?.saldo ?? Number(documento.montoTotal)).toLocaleString("es-CL")}</p></div>
-            {puedePagar && documento.estado === "contabilizado" && (saldoDoc?.saldo ?? 0) > 0.005 && (
+            {puedePagar && documento.estado === "contabilizado" && (saldoDoc?.saldo ?? 0) > 0.00001 && (
               <Button asChild><Link href={`/panel/${empresaId}/tesoreria/pagos-efectuados/nuevo?terceroId=${documento.terceroId}&documentoId=${docId}`}>Registrar pago</Link></Button>
             )}
           </CardHeader>

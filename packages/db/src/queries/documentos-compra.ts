@@ -45,7 +45,7 @@ import { exigirSinConciliar } from "./conciliacion";
 import { crearActivoDesdeCompra } from "./activos-fijos";
 import { aplicacionesVigentes, saldosAnticipos, agravaDescubierto, descubiertoDeAnticipos } from "./anticipos-compra";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
-import { contextoMoneda, convertirAFuncional, redondearA, tipoCambioDelDia, valorLibroCompra, type ContextoMoneda, type FilaConMoneda, holguraDe } from "./moneda-extranjera";
+import { contextoMoneda, convertirAFuncional, redondearA, tipoCambioDelDia, valorLibroCompra, type ContextoMoneda, type FilaConMoneda, holguraDe, decimalesDe, exigirDecimales, sinRuido, convertir, cumpleDecimales, RUIDO } from "./moneda-extranjera";
 import { exigirCarpetaAbierta, exigirSinPrecioEntrega } from "./importaciones";
 import { saldosDocumentos, tienePagosAplicados } from "./pagos-saldos";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
@@ -1467,7 +1467,7 @@ async function construirAsientoCompra(
     { cuentaId: string; centroCostoId: string | null; monto: number; funcional: number }
   >();
   const diferenciaPorCuenta = new Map<string, { monto: number; funcional: number }>();
-  const enFuncional = (monto: number) => redondearA(monto * tc, moneda.decimales);
+  const enFuncional = (monto: number) => convertir(monto, tc, moneda.decimales);
   for (const l of lineas) {
     const montoFactura = Number(l.montoNeto);
     if (montoFactura === 0) continue;
@@ -1592,11 +1592,11 @@ async function construirAsientoCompra(
     let restante: number | null = null;
     if (moneda.extranjera && esCredito && doc.documentoBaseId) {
       const saldo = (await saldosDocumentos(tx, empresaId, "compra", [doc.documentoBaseId])).get(doc.documentoBaseId);
-      if (saldo && Number(doc.montoTotal) >= saldo.saldo - 0.005) {
+      if (saldo && Number(doc.montoTotal) >= saldo.saldo - (await holguraDe(tx, doc.monedaId))) {
         // Lo que excede al saldo queda a favor, a la tasa del documento: no es diferencia de cambio.
         const exceso = Math.max(0, Number(doc.montoTotal) - saldo.saldo);
-        restante = (await valorLibroCompra(tx, empresaId, doc.documentoBaseId, moneda.decimales))
-          + redondear(exceso * tc, moneda.decimales);
+        restante = (await valorLibroCompra(tx, empresaId, doc.documentoBaseId))
+          + convertir(exceso, tc, moneda.decimales);
       }
     }
     filas.push({
@@ -1778,7 +1778,8 @@ async function filasDeAnticipos(
     .where(inArray(documentosCompraLineas.documentoCompraId, ids));
 
   const total = Number(doc.montoTotal);
-  const libro = (monto: number, tc: string | number) => redondearA(monto * Number(tc), moneda.decimales);
+  const libro = (monto: number, tc: string | number) => convertir(monto, Number(tc), moneda.decimales);
+  const decimales = await decimalesDe(tx, doc.monedaId);
   let aplicado = 0;
   let aplicadoEnPesos = 0;
   for (const p of pedidas) {
@@ -1799,14 +1800,19 @@ async function filasDeAnticipos(
       continue;
     }
     const monto = Number(p.monto);
-    if (monto > saldo.disponible + 0.005) {
+    // Descontar justo lo disponible siempre se puede, aunque traiga fracciones antiguas.
+    if (Math.abs(monto - saldo.disponible) > RUIDO && !cumpleDecimales(monto, decimales)) {
+      errores.push(`El anticipo ${numero}: la moneda admite ${decimales} decimales.`);
+      continue;
+    }
+    if (monto > saldo.disponible + RUIDO) {
       errores.push(`El anticipo ${numero} tiene disponible ${saldo.disponible.toLocaleString("es-CL")} pagado a la fecha de la factura (solo se descuenta lo pagado).`);
       continue;
     }
     aplicado = redondear(aplicado + monto, 4);
     // El último tramo de cada lado toma el resto, para que no queden pesos sueltos.
     const previas = vigentes.filter((v) => v.anticipoId === p.anticipoId);
-    const agotaAnticipo = monto + previas.reduce((a, v) => a + Number(v.monto), 0) >= saldo.total - 0.005;
+    const agotaAnticipo = monto + previas.reduce((a, v) => a + Number(v.monto), 0) >= saldo.total - RUIDO;
     const delAnticipo = !moneda.extranjera
       ? monto
       : agotaAnticipo
@@ -1814,7 +1820,7 @@ async function filasDeAnticipos(
         : libro(monto, anticipo.tipoCambio);
     const delProveedor = !moneda.extranjera
       ? monto
-      : aplicado >= total - 0.005
+      : aplicado >= total - RUIDO
         ? libro(total, doc.tipoCambio) - aplicadoEnPesos
         : libro(monto, doc.tipoCambio);
     aplicadoEnPesos += delProveedor;
@@ -1840,7 +1846,7 @@ async function filasDeAnticipos(
     });
     resultado.push({ id: p.id, proveedor: delProveedor, anticipo: delAnticipo });
   }
-  if (aplicado > total + 0.005) errores.push("Los anticipos superan el total de la factura.");
+  if (aplicado > total + RUIDO) errores.push("Los anticipos superan el total de la factura.");
   return resultado;
 }
 
@@ -1876,7 +1882,8 @@ export async function crearAnticipoCompra(empresaId: string, input: CrearAnticip
         eq(documentosCompra.estado, "contabilizado"),
       ));
     const disponible = redondear(Number(pedido.montoTotal) - previos.reduce((a, p) => a + Number(p.total), 0), 4);
-    if (input.monto > disponible + 0.005) {
+    if (Math.abs(input.monto - disponible) > RUIDO) exigirDecimales(input.monto, await decimalesDe(tx, pedido.monedaId), "Monto del anticipo");
+    if (input.monto > disponible + RUIDO) {
       throw new Error(`El anticipo supera lo que queda de la orden (${disponible.toLocaleString("es-CL")}).`);
     }
 
@@ -2065,8 +2072,12 @@ export async function crearDin(empresaId: string, entrada: CrearDinInput, ctx: A
       });
     }
 
-    const costo = redondear(input.derecho + input.otros, 2);
-    const total = redondear(costo + input.iva, 2);
+    const enPesos = await decimalesDe(tx, empresa.monedaId);
+    exigirDecimales(input.derecho, enPesos, "Derecho");
+    exigirDecimales(input.otros, enPesos, "Otros cargos");
+    exigirDecimales(input.iva, enPesos, "IVA");
+    const costo = sinRuido(input.derecho + input.otros);
+    const total = sinRuido(costo + input.iva);
     let cuentaCosto: string | null = null;
     if (costo > 0) {
       cuentaCosto = await resolverCuentaGeneral(tx, empresaId, "compra", "costos_importacion");
@@ -2213,7 +2224,7 @@ async function funcionalRecibido(
       eq(documentosCompra.estado, "contabilizado"),
     ));
   const antes = previas.filter((p) => p.id !== facturaId).reduce((a, p) => a + Number(p.cantidad), 0);
-  const total = redondearA(base.montoNeto * base.tipoCambio, moneda.decimales);
+  const total = convertir(base.montoNeto, base.tipoCambio, moneda.decimales);
   const hasta = (q: number) => redondearA((total * q) / base.cantidad, moneda.decimales);
   return hasta(antes + cantidad) - hasta(antes);
 }
@@ -2334,7 +2345,7 @@ async function construirAsientoEntradaMercaderia(
       cantidad,
       costoUnitario: costoUnitarioNetoEntrada(
         cantidad,
-        moneda.extranjera ? redondearA(montoNeto * tc, moneda.decimales) : montoNeto,
+        moneda.extranjera ? convertir(montoNeto, tc, moneda.decimales) : montoNeto,
       ),
       cuentaId: l.cuentaImputacionId,
       centroCostoId: l.centroCostoId,

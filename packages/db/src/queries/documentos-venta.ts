@@ -34,11 +34,11 @@ import {
   usuarioEmpresa,
   productoStock,
 } from "../schema";
-import { holguraDe } from "./moneda-extranjera";
+import { convertir, decimalesDeEmpresa, holguraDe, redondearA, valorLibroVenta } from "./moneda-extranjera";
 import { bloquearOperaciones } from "./bloqueos";
 import { exigirSinConciliar } from "./conciliacion";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
-import { tienePagosAplicados } from "./pagos-saldos";
+import { saldosDocumentos, tienePagosAplicados } from "./pagos-saldos";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 import { periodoDe } from "./periodos";
@@ -736,6 +736,10 @@ const PERIODO_BLOQUEA_VENTA = "Bloqueado"; // "Bloqueado excepto ventas" sí per
 type FilaAsientoVenta = {
   /** Monto en moneda funcional cuando no sale de convertir con la tasa del documento (costo de la mercadería). */
   funcional?: { debe: number; haber: number };
+  /** IVA: su conversión no se ajusta por redondeo. */
+  impuesto?: boolean;
+  /** La línea solo mueve la moneda funcional (diferencia de cambio). */
+  soloFuncional?: boolean;
   cuentaId: string;
   centroCostoId: string | null;
   terceroId: string | null;
@@ -928,6 +932,7 @@ async function construirAsientoVenta(
       centroCostoId: null,
       terceroId: null,
       glosa: "IVA Débito Fiscal",
+      impuesto: true,
       debe: esCredito ? monto : 0,
       haber: esCredito ? 0 : monto,
     });
@@ -1057,6 +1062,76 @@ async function construirAsientoVenta(
     }
   }
 
+  // En moneda extranjera los libros van con los decimales de la moneda funcional. El costo de venta
+  // ya viene en ella, tal como lo lleva el Kardex.
+  if (empresa && doc.monedaId !== empresa.monedaFuncionalId) {
+    const { funcional: decimales } = await decimalesDeEmpresa(tx, empresaId);
+    const tc = Number(doc.tipoCambio);
+    const convertidas = filas.filter((f) => !f.funcional);
+    for (const f of convertidas) f.funcional = { debe: convertir(f.debe, tc, decimales), haber: convertir(f.haber, tc, decimales) };
+    const cliente = convertidas.find((f) => f.cuentaId === cuentaPuente);
+    if (cliente) {
+      const lado = esCredito ? "debe" : "haber"; // el de ingresos e IVA
+      const contrario = esCredito ? "haber" : "debe";
+      const ingresos = convertidas.filter((f) => f !== cliente && !f.impuesto);
+      /** Deja ingresos + IVA iguales al abono o cargo del cliente, repartiendo lo que sobre. */
+      const calzar = (total: number) => {
+        const meta = redondearA(total - convertidas.filter((f) => f.impuesto).reduce((a, f) => a + f.funcional![lado], 0), 4);
+        const actual = redondearA(ingresos.reduce((a, f) => a + f.funcional![lado] - f.funcional![contrario], 0), 4);
+        if (actual === meta || !ingresos.length) return;
+        if (meta >= 0 && ingresos.every((f) => f[lado] > 0 && !f[contrario])) {
+          // Por acumulado: suma exacto y ninguna línea queda negativa.
+          const suma = ingresos.reduce((a, f) => a + f[lado], 0);
+          let acumulado = 0;
+          let antes = 0;
+          ingresos.forEach((f, i) => {
+            acumulado += f[lado];
+            const hasta = i === ingresos.length - 1 ? meta : Math.min(meta, redondearA((meta * acumulado) / suma, decimales));
+            f.funcional![lado] = redondearA(hasta - antes, 4);
+            antes = hasta;
+          });
+        } else {
+          const mayor = [...ingresos].sort((a, b) => b.debe + b.haber - (a.debe + a.haber))[0]!;
+          mayor.funcional![lado] = redondearA(mayor.funcional![lado] + meta - actual, 4);
+        }
+      };
+      const nominal = cliente.funcional![contrario];
+      calzar(nominal);
+      // Una nota de crédito deja la factura en libros justo por su saldo convertido, como un cobro.
+      if (esCredito && doc.documentoReferenciaId) {
+        const saldo = (await saldosDocumentos(tx, empresaId, "venta", [doc.documentoReferenciaId])).get(doc.documentoReferenciaId)?.saldo;
+        if (saldo !== undefined) {
+          const enLibros = await valorLibroVenta(tx, empresaId, doc.documentoReferenciaId);
+          const rebaja = redondearA(enLibros - convertir(saldo - Number(doc.montoTotal), tc, decimales), 4);
+          const diferencia = redondearA(rebaja - nominal, 4);
+          // Una rebaja negativa viene de datos antiguos que no calzan: no se toca. Un peso es
+          // redondeo y va a los ingresos; más que eso es diferencia de cambio.
+          if (diferencia && rebaja >= 0 && ingresos.length && Math.abs(diferencia) <= 1 / 10 ** decimales) {
+            cliente.funcional![contrario] = rebaja;
+            calzar(rebaja);
+          } else if (diferencia && rebaja >= 0) {
+            const cuentaCambio = await resolverCuentaGeneral(tx, empresaId, "compra", "diferencia_cambio");
+            if (!cuentaCambio) {
+              errores.push("Configura la cuenta de diferencia de cambio en Determinación de cuentas.");
+            } else {
+              cliente.funcional![contrario] = rebaja;
+              filas.push({
+                cuentaId: cuentaCambio,
+                centroCostoId: null,
+                terceroId: null,
+                glosa: `Diferencia de cambio (${pesos(Math.abs(diferencia))} en moneda funcional)`,
+                debe: 0,
+                haber: 0,
+                funcional: { debe: Math.max(diferencia, 0), haber: Math.max(-diferencia, 0) },
+                soloFuncional: true,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
   const centroIds = [...new Set(filas.map((f) => f.centroCostoId).filter((x): x is string => !!x))];
   if (centroIds.length) {
     const centros = await tx
@@ -1101,6 +1176,7 @@ async function construirAsientoVenta(
       if (f.cuentaId === cuentaPuente && (c.clase !== "Activo" || c.tipoCuenta !== "Cliente")) {
         errores.push(`La cuenta puente del cliente (${etq}) debe ser de tipo Activo/Cliente.`);
       }
+      if (f.soloFuncional) continue;
       if (c.modoMoneda === "Funcional" || c.modoMoneda === "Local") {
         if (empresa && doc.monedaId !== empresa.monedaFuncionalId) {
           errores.push(`La cuenta ${etq} solo admite la moneda funcional.`);
@@ -1132,6 +1208,7 @@ async function persistirAsientoVenta(
 ) {
   const { doc, fechaContab, glosaCabecera, filas } = built;
   const tc = Number(doc.tipoCambio);
+  const [empresa] = await tx.select({ funcionalId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
   const anio = Number(fechaContab.slice(0, 4));
   const correlativo = await siguienteCorrelativoAsiento(tx, empresaId, anio);
   const [asiento] = await tx
@@ -1158,10 +1235,10 @@ async function persistirAsientoVenta(
       centroCostoId: f.centroCostoId,
       terceroId: f.terceroId,
       glosa: f.glosa,
-      montoDebeOrigen: f.debe.toString(),
-      montoHaberOrigen: f.haber.toString(),
-      monedaOrigenId: doc.monedaId,
-      tipoCambioAplicado: tc.toString(),
+      montoDebeOrigen: (f.soloFuncional ? f.funcional!.debe : f.debe).toString(),
+      montoHaberOrigen: (f.soloFuncional ? f.funcional!.haber : f.haber).toString(),
+      monedaOrigenId: f.soloFuncional ? empresa!.funcionalId! : doc.monedaId,
+      tipoCambioAplicado: f.soloFuncional ? "1" : tc.toString(),
       montoDebeFuncional: (f.funcional?.debe ?? f.debe * tc).toString(),
       montoHaberFuncional: (f.funcional?.haber ?? f.haber * tc).toString(),
       documentoReferenciaId: doc.id,
@@ -1254,6 +1331,7 @@ export async function obtenerAsientoVentaContabilizado(asientoId: string, empres
       haber: asientosLineas.montoHaberOrigen,
       debeFuncional: asientosLineas.montoDebeFuncional,
       haberFuncional: asientosLineas.montoHaberFuncional,
+      monedaId: asientosLineas.monedaOrigenId,
       tipoCambio: asientosLineas.tipoCambioAplicado,
       cuentaCodigo: planCuentas.codigoCuenta,
       cuentaNombre: planCuentas.nombreCuenta,
@@ -1268,6 +1346,8 @@ export async function obtenerAsientoVentaContabilizado(asientoId: string, empres
     .leftJoin(terceros, eq(asientosLineas.terceroId, terceros.id))
     .where(eq(asientosLineas.asientoId, asientoId));
 
+  // Con líneas en más de una moneda (diferencia de cambio) se muestra en la funcional.
+  const mezcla = new Set(rows.map((r) => r.monedaId)).size > 1;
   const lineas = rows.map((r) => ({
     cuenta: r.terceroNombre
       ? `${r.terceroCodigo ?? ""} ${r.terceroNombre}`.trim()
@@ -1275,8 +1355,8 @@ export async function obtenerAsientoVentaContabilizado(asientoId: string, empres
     centroCosto:
       r.centroCodigo != null ? `${r.centroCodigo} — ${r.centroNombre ?? ""}`.trim() : null,
     glosa: r.glosa,
-    debe: Number(r.debe),
-    haber: Number(r.haber),
+    debe: Number(mezcla ? r.debeFuncional : r.debe),
+    haber: Number(mezcla ? r.haberFuncional : r.haber),
   }));
   const totalDebe = lineas.reduce((a, l) => a + l.debe, 0);
   const totalHaber = lineas.reduce((a, l) => a + l.haber, 0);

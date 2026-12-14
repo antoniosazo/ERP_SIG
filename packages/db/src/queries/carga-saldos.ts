@@ -35,7 +35,7 @@ import { siguienteCorrelativoAsiento } from "./asientos";
 import { registrarAuditoriaEnLote, type AuditoriaCtx } from "./auditoria";
 import { bloquearOperaciones } from "./bloqueos";
 import { enTandas, revisar, sinCeros, unaVez, type ResultadoCarga } from "./carga-inicial";
-import { redondearA } from "./moneda-extranjera";
+import { convertir, decimalesDeEmpresa, redondearA } from "./moneda-extranjera";
 import { cuentaDelTercero } from "./pagos";
 import { exigirPeriodoAbierto } from "./periodos";
 import { REQUISITOS_PUENTE, cuentaSirveDePuente, resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
@@ -132,6 +132,7 @@ async function preparar(tx: Tx, empresaId: string, tipo: SaldoCarga, filas: Fila
   const [empresa] = await tx.select({ funcionalId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
   if (!empresa?.funcionalId) throw new Error("La empresa no tiene una moneda funcional configurada.");
   const divisas = await tx.select().from(monedas).where(eq(monedas.empresaId, empresaId));
+  const deEmpresa = await decimalesDeEmpresa(tx, empresaId);
   const funcional = divisas.find((m) => m.id === empresa.funcionalId);
   if (!funcional) throw new Error("La empresa no tiene una moneda funcional configurada.");
   const socios = await tx.select().from(terceros).where(eq(terceros.empresaId, empresaId));
@@ -211,10 +212,9 @@ async function preparar(tx: Tx, empresaId: string, tipo: SaldoCarga, filas: Fila
 
     const monto = Number(v("saldo") || 0);
     if (!(monto > 0)) throw new Error("Saldo pendiente: debe ser mayor que cero (los saldos a favor no van en esta carga)");
-    // Tesorería liquida con dos decimales como máximo: más dejaría restos que no se pueden cobrar.
-    const decimales = Math.min(moneda.decimales, 2);
+    const decimales = Math.min(moneda.decimales, 4);
     if (redondearA(monto, decimales) !== monto) throw new Error(`Saldo pendiente: ${moneda.codigo} admite ${decimales} decimales`);
-    const enLibros = redondearA(monto * tipoCambio, cobrar ? 4 : funcional.decimales);
+    const enLibros = convertir(monto, tipoCambio, deEmpresa.funcional);
     if (!(enLibros > 0) || !(enLibros < 1e14)) throw new Error("Saldo pendiente: convertido a la moneda de la empresa queda en cero o es demasiado grande");
 
     const cuenta = cuentas.get(tercero.id)!;
@@ -247,6 +247,7 @@ async function grabar(
   { nuevas, funcional }: Awaited<ReturnType<typeof preparar>>,
   ctx: AuditoriaCtx,
 ) {
+  const { funcional: decimalesFuncionales } = await decimalesDeEmpresa(tx, empresaId);
   const cobrar = tipo === "porCobrar";
   const tabla = cobrar ? "documentos_venta" : "documentos_compra";
   const fecha = apertura.fechaApertura;
@@ -271,8 +272,7 @@ async function grabar(
     const asientoId = randomUUID();
     const numeroInterno = numeros.get(cobrar ? "" : n.clase)!.shift()!;
     const glosa = `Saldo inicial · ${n.clase} N° ${n.folio} · ${n.tercero.razonSocial}`;
-    // Las ventas están en libros con cuatro decimales; las compras, con los de la moneda funcional.
-    const enFuncional = redondearA(n.monto * n.tipoCambio, cobrar ? 4 : funcional.decimales).toString();
+    const enFuncional = convertir(n.monto, n.tipoCambio, decimalesFuncionales).toString();
     asientos.push({ id: asientoId, empresaId, usuarioId: ctx.usuarioId, correlativo: correlativo++, fecha, glosa, tipo: "automatico", origen: "apertura", estado: "contabilizado", documentoOrigenId: id, documentoOrigenTabla: tabla });
     const linea = (cuentaId: string, alDebe: boolean, terceroId: string | null, monedaId: string, tipoCambio: number, origen: string) => ({
       asientoId,

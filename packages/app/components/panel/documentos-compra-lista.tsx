@@ -182,7 +182,7 @@ export function DocumentosCompraLista({
                       {puedeEditar && <TableCell className="text-right"><div className="flex justify-end gap-1">
                         {d.estado === "borrador" && (d.puedeReintentar ? <Button type="button" size="xs" variant="secondary" disabled={isPending} onClick={() => reintentar(d.id)}>Reintentar</Button> : <Button asChild size="xs" variant="secondary"><Link href={detalleHref(d.id)}>Completar</Link></Button>)}
                         {d.estado === "borrador" && <Button type="button" size="xs" variant="destructive" onClick={() => setDescartarId(d.id)}>Descartar</Button>}
-                        {(d.docTipo === "factura" || d.docTipo === "anticipo" || d.docTipo === "din") && d.estado === "contabilizado" && d.saldo > 0.005 && <Button asChild size="xs" variant="outline"><Link href={`/panel/${empresaId}/tesoreria/pagos-efectuados/nuevo?terceroId=${d.terceroId}&documentoId=${d.id}`}>Pagar</Link></Button>}
+                        {(d.docTipo === "factura" || d.docTipo === "anticipo" || d.docTipo === "din") && d.estado === "contabilizado" && d.saldo > 0.00001 && <Button asChild size="xs" variant="outline"><Link href={`/panel/${empresaId}/tesoreria/pagos-efectuados/nuevo?terceroId=${d.terceroId}&documentoId=${d.id}`}>Pagar</Link></Button>}
                       </div></TableCell>}
                     </TableRow>;
                   })}

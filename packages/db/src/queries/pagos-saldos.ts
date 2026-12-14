@@ -3,6 +3,7 @@ import { db } from "../client";
 import type { Tx } from "../client";
 import { documentosCompra, documentosVenta, pagos, pagosDocumentos } from "../schema";
 import { aplicacionesVigentes } from "./anticipos-compra";
+import { RUIDO, sinRuido } from "./moneda-extranjera";
 
 export type SaldoDocumento = {
   total: number;
@@ -12,8 +13,6 @@ export type SaldoDocumento = {
   pagado: number;
   saldo: number;
 };
-
-const redondear = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * Saldo de facturas / notas de débito: `total − anticipos descontados − notas de crédito contabilizadas contra el
@@ -91,7 +90,7 @@ export async function saldosDocumentos(
     const nc = ncs.get(id) ?? 0;
     const pg = pagado.get(id) ?? 0;
     const ant = anticipos.get(id) ?? 0;
-    out.set(id, { total, notasCredito: nc, anticipos: ant, pagado: pg, saldo: redondear(total - nc - ant - pg) });
+    out.set(id, { total, notasCredito: nc, anticipos: ant, pagado: pg, saldo: sinRuido(total - nc - ant - pg) });
   }
   return out;
 }
@@ -112,5 +111,5 @@ export async function tienePagosAplicados(
     .from(pagosDocumentos)
     .innerJoin(pagos, eq(pagos.id, pagosDocumentos.pagoId))
     .where(and(eq(pagos.empresaId, empresaId), eq(pagos.estado, "contabilizado"), eq(col, documentoId)));
-  return rows.reduce((a, r) => a + Number(r.monto), 0) > 0.005;
+  return rows.reduce((a, r) => a + Number(r.monto), 0) > RUIDO;
 }
