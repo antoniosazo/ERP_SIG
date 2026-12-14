@@ -43,7 +43,7 @@ export default async function CierreEjercicioPage({
     <>
       <TypographyHeading
         title="Cierre de ejercicio"
-        description="Deja en cero las cuentas de Ingresos y Costos y Gastos del año y traspasa el resultado a Patrimonio. Solo Administrador. Requiere los 12 meses del año bloqueados y el ejercicio anterior ya cerrado."
+        description="Deja en cero las cuentas de Ingresos y Costos y Gastos del año y traspasa el resultado a Patrimonio. Solo Administrador. Requiere los 12 meses del año bloqueados y el ejercicio anterior ya cerrado. Un año sin movimientos de resultado se cierra sin asiento."
       />
 
       <form method="get" className="flex flex-wrap items-end gap-3">
@@ -69,7 +69,9 @@ export default async function CierreEjercicioPage({
         <div className="flex flex-wrap items-center gap-3">
           <Badge>Cerrado</Badge>
           <span className="text-sm text-muted-foreground">
-            Resultado {fmt(estado.cierre!.montoResultado)} → {cuentaResultado?.codigoCuenta} {cuentaResultado?.nombreCuenta}
+            {estado.cierre!.asientoId
+              ? `Resultado ${fmt(estado.cierre!.montoResultado)} → ${cuentaResultado?.codigoCuenta} ${cuentaResultado?.nombreCuenta}`
+              : "Sin movimientos de resultado: se cerró sin asiento."}
           </span>
           <ReabrirEjercicioBoton empresaId={empresaId} anio={anio} />
         </div>
@@ -152,8 +154,13 @@ export default async function CierreEjercicioPage({
         </Card>
       )}
 
-      {!cerrado && estado.bloqueos.length === 0 && estado.lineas.length > 0 && (
+      {!cerrado && estado.bloqueos.length === 0 && estado.lineas.length === 0 && (
+        <p className="text-sm text-muted-foreground">Sin saldos de resultado en {anio}: el cierre no genera asiento, solo deja el año cerrado.</p>
+      )}
+
+      {!cerrado && estado.bloqueos.length === 0 && (
         <CerrarEjercicioBoton
+          sinMovimientos={estado.lineas.length === 0}
           empresaId={empresaId}
           anio={anio}
           cuentas={cuentasPatrimonio}

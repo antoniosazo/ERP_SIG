@@ -318,4 +318,52 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
       assert.equal(Number(saldoIngresos.rows[0]!.total), 0);
     });
   });
+
+  test("un año sin movimientos de resultado se cierra sin asiento y no frena a los siguientes", async () => {
+    await m.conFirma(firma, async () => {
+      // Las pruebas anteriores los dejan cerrados; corriendo esta sola, se cierran aquí.
+      for (const anio of [2026, 2027]) {
+        if ((await m.estadoCierreEjercicio(empresa, anio)).cierre?.estado === "contabilizado") continue;
+        await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, anio)));
+        await m.cerrarEjercicio(empresa, { anio, cuentaResultadoId: resultado }, ctx);
+      }
+      await m.generarEjercicio(empresa, 2028);
+      await m.generarEjercicio(empresa, 2029);
+      await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, 2028)));
+      const bloqueosDe2029 = async () => (await m.estadoCierreEjercicio(empresa, 2029)).bloqueos.filter((b) => b.includes("2028"));
+      assert.equal((await bloqueosDe2029()).length, 1);
+
+      const asientosDe2028 = async () => (await m.db.select().from(m.asientosContables).where(and(eq(m.asientosContables.empresaId, empresa), eq(m.asientosContables.anio, 2028)))).length;
+      const cerrar2028 = () => m.cerrarEjercicio(empresa, { anio: 2028, cuentaResultadoId: resultado }, ctx);
+      const cierre = await cerrar2028();
+      assert.equal(cierre.resultado, 0);
+      assert.equal(cierre.correlativoAsiento, null);
+      assert.equal(cierre.cierre.asientoId, null);
+      assert.equal(await asientosDe2028(), 0);
+      assert.deepEqual(await bloqueosDe2029(), []);
+      await assert.rejects(asentar("2028-06-30"), /está cerrado/);
+      await assert.rejects(cerrar2028(), /ya está cerrado/);
+
+      const reabierto = await m.reabrirEjercicio(empresa, 2028, "Corregir", ctx);
+      assert.equal(reabierto.estado, "anulado");
+      assert.equal(reabierto.asientoReversaId, null);
+      assert.equal(await asientosDe2028(), 0);
+      await assert.rejects(m.reabrirEjercicio(empresa, 2028, "Corregir", ctx), /no está cerrado/);
+
+      // Reabierto admite un gasto; entonces el cierre sí lleva asiento, y la reapertura reversa.
+      const [gasto] = await m.db.select().from(m.asientosContables).where(and(eq(m.asientosContables.empresaId, empresa), eq(m.asientosContables.glosa, "Gasto")));
+      const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, gasto!.id));
+      const tardio = await asentar("2028-06-30");
+      await m.db.insert(m.asientosLineas).values(lineas.map(({ id: _i, ...l }) => ({ ...l, asientoId: tardio.id })));
+      const conAsiento = await cerrar2028();
+      assert.equal(conAsiento.resultado, -100);
+      assert.ok(conAsiento.cierre.asientoId);
+      assert.ok((await m.reabrirEjercicio(empresa, 2028, "Corregir", ctx)).asientoReversaId);
+      assert.equal(await asientosDe2028(), 3);
+      await cerrar2028();
+
+      await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, 2029)));
+      await m.cerrarEjercicio(empresa, { anio: 2029, cuentaResultadoId: resultado }, ctx);
+    });
+  });
 });

@@ -147,6 +147,69 @@ export async function estadoCierreEjercicio(empresaId: string, anio: number, exe
   };
 }
 
+async function contabilizarCierre(tx: Tx, empresaId: string, input: CerrarEjercicioInput, estado: EstadoCierreEjercicio, correlativo: number, ctx: AuditoriaCtx) {
+  const resultado = estado.resultado;
+  const fecha = `${input.anio}-12-31`;
+  const [asiento] = await tx
+    .insert(asientosContables)
+    .values({
+      empresaId,
+      usuarioId: ctx.usuarioId,
+      correlativo,
+      fecha,
+      glosa: `Cierre del ejercicio ${input.anio}`,
+      tipo: "ajuste",
+      origen: "cierre de ejercicio",
+      estado: "contabilizado",
+      documentoOrigenTabla: TABLA_CIERRES,
+    })
+    .returning();
+  if (!asiento) throw new Error("No se pudo crear el asiento de cierre");
+
+  // Ingreso (crédito) se lleva a 0 debitándolo; Gasto (débito), acreditándolo. Una cuenta con el
+  // saldo al revés (p. ej. devoluciones en ingresos) va por el otro lado, nunca en negativo.
+  const lineasAsiento = estado.lineas.map((l) => {
+    const alDebe = (l.clase === "Ingresos") === l.saldo > 0;
+    const monto = Math.abs(l.saldo).toString();
+    return {
+      asientoId: asiento.id,
+      cuentaId: l.cuentaId,
+      terceroId: null,
+      glosa: `Cierre ${input.anio} — ${l.nombre}`,
+      montoDebeOrigen: alDebe ? monto : "0",
+      montoHaberOrigen: alDebe ? "0" : monto,
+      monedaOrigenId: null as never,
+      tipoCambioAplicado: "1",
+      montoDebeFuncional: alDebe ? monto : "0",
+      montoHaberFuncional: alDebe ? "0" : monto,
+      documentoReferenciaId: asiento.id,
+    };
+  });
+  // Los saldos de resultado se cierran en la moneda funcional, aunque vengan de documentos en otra.
+  const [empresa] = await tx.select({ funcionalId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
+  const monedaFuncionalId = empresa!.funcionalId!;
+  for (const l of lineasAsiento) l.monedaOrigenId = monedaFuncionalId as never;
+
+  lineasAsiento.push({
+    asientoId: asiento.id,
+    cuentaId: input.cuentaResultadoId,
+    terceroId: null,
+    glosa: `Cierre ${input.anio} — ${resultado >= 0 ? "utilidad" : "pérdida"} del ejercicio`,
+    montoDebeOrigen: (resultado < 0 ? -resultado : 0).toString(),
+    montoHaberOrigen: (resultado >= 0 ? resultado : 0).toString(),
+    monedaOrigenId: monedaFuncionalId as never,
+    tipoCambioAplicado: "1",
+    montoDebeFuncional: (resultado < 0 ? -resultado : 0).toString(),
+    montoHaberFuncional: (resultado >= 0 ? resultado : 0).toString(),
+    documentoReferenciaId: asiento.id,
+  });
+  const descuadre = sinRuido(lineasAsiento.reduce((a, l) => a + Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional), 0));
+  if (descuadre !== 0) throw new Error(`El asiento de cierre no cuadra (diferencia ${descuadre}).`);
+  await tx.insert(asientosLineas).values(lineasAsiento);
+  await registrarAuditoriaCreacionAsiento(tx, empresaId, asiento.id, ctx);
+  return asiento.id;
+}
+
 export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioInput, ctx: AuditoriaCtx) {
   return db.transaction(async (tx) => {
     // Espera a las operaciones en curso y a quien esté cambiando un período: lo que se suma no cambia.
@@ -158,7 +221,6 @@ export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioI
     await tx.execute(sql`select pg_advisory_xact_lock(bloqueo_cierre(${empresaId}::uuid, ${input.anio}::int))`);
     const estado = await estadoCierreEjercicio(empresaId, input.anio, tx);
     if (estado.bloqueos.length) throw new Error(estado.bloqueos[0]);
-    if (estado.lineas.length === 0) throw new Error(`No hay movimientos de resultado en ${input.anio}: nada que cerrar.`);
 
     const [cuenta] = await tx
       .select()
@@ -168,65 +230,9 @@ export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioI
     if (!cuenta.nivelImputable || !cuenta.activa) throw new Error(`La cuenta ${cuenta.codigoCuenta} no está disponible`);
     if (cuenta.clase !== "Patrimonio") throw new Error(`La cuenta ${cuenta.codigoCuenta} debe ser de Patrimonio`);
 
-    const fecha = `${input.anio}-12-31`;
-    const [asiento] = await tx
-      .insert(asientosContables)
-      .values({
-        empresaId,
-        usuarioId: ctx.usuarioId,
-        correlativo,
-        fecha,
-        glosa: `Cierre del ejercicio ${input.anio}`,
-        tipo: "ajuste",
-        origen: "cierre de ejercicio",
-        estado: "contabilizado",
-        documentoOrigenTabla: TABLA_CIERRES,
-      })
-      .returning();
-    if (!asiento) throw new Error("No se pudo crear el asiento de cierre");
-
-    // Ingreso (crédito) se lleva a 0 debitándolo; Gasto (débito), acreditándolo. Una cuenta con el
-    // saldo al revés (p. ej. devoluciones en ingresos) va por el otro lado, nunca en negativo.
-    const lineasAsiento = estado.lineas.map((l) => {
-      const alDebe = (l.clase === "Ingresos") === l.saldo > 0;
-      const monto = Math.abs(l.saldo).toString();
-      return {
-        asientoId: asiento.id,
-        cuentaId: l.cuentaId,
-        terceroId: null,
-        glosa: `Cierre ${input.anio} — ${l.nombre}`,
-        montoDebeOrigen: alDebe ? monto : "0",
-        montoHaberOrigen: alDebe ? "0" : monto,
-        monedaOrigenId: null as never,
-        tipoCambioAplicado: "1",
-        montoDebeFuncional: alDebe ? monto : "0",
-        montoHaberFuncional: alDebe ? "0" : monto,
-        documentoReferenciaId: asiento.id,
-      };
-    });
-    // Los saldos de resultado se cierran en la moneda funcional, aunque vengan de documentos en otra.
-    const [empresa] = await tx.select({ funcionalId: empresas.monedaFuncionalId }).from(empresas).where(eq(empresas.id, empresaId));
-    const monedaFuncionalId = empresa!.funcionalId!;
-    for (const l of lineasAsiento) l.monedaOrigenId = monedaFuncionalId as never;
-
+    // Un año sin saldos de resultado se cierra sin asiento: queda bloqueado y no frena a los siguientes.
+    const asientoId = estado.lineas.length ? await contabilizarCierre(tx, empresaId, input, estado, correlativo, ctx) : null;
     const resultado = estado.resultado;
-    lineasAsiento.push({
-      asientoId: asiento.id,
-      cuentaId: input.cuentaResultadoId,
-      terceroId: null,
-      glosa: `Cierre ${input.anio} — ${resultado >= 0 ? "utilidad" : "pérdida"} del ejercicio`,
-      montoDebeOrigen: (resultado < 0 ? -resultado : 0).toString(),
-      montoHaberOrigen: (resultado >= 0 ? resultado : 0).toString(),
-      monedaOrigenId: monedaFuncionalId as never,
-      tipoCambioAplicado: "1",
-      montoDebeFuncional: (resultado < 0 ? -resultado : 0).toString(),
-      montoHaberFuncional: (resultado >= 0 ? resultado : 0).toString(),
-      documentoReferenciaId: asiento.id,
-    });
-    const descuadre = sinRuido(lineasAsiento.reduce((a, l) => a + Number(l.montoDebeFuncional) - Number(l.montoHaberFuncional), 0));
-    if (descuadre !== 0) throw new Error(`El asiento de cierre no cuadra (diferencia ${descuadre}).`);
-    await tx.insert(asientosLineas).values(lineasAsiento);
-    await registrarAuditoriaCreacionAsiento(tx, empresaId, asiento.id, ctx);
 
     const [existente] = await tx
       .select()
@@ -236,7 +242,7 @@ export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioI
       cuentaResultadoId: input.cuentaResultadoId,
       montoResultado: resultado.toString(),
       estado: "contabilizado" as const,
-      asientoId: asiento.id,
+      asientoId,
       asientoReversaId: null,
       fechaReapertura: null,
       motivoReapertura: null,
@@ -256,11 +262,52 @@ export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioI
         registroId: cierre.id,
         etiqueta: `Cierre del ejercicio ${input.anio}`,
         accion: existente ? "editar" : "crear",
-        despues: { anio: input.anio, resultado, cuenta: cuenta.codigoCuenta, asiento: correlativo, lineas: estado.lineas.length },
+        despues: { anio: input.anio, resultado, cuenta: cuenta.codigoCuenta, asiento: asientoId ? correlativo : null, lineas: estado.lineas.length },
       });
     }
-    return { cierre, correlativoAsiento: correlativo, resultado };
+    return { cierre, correlativoAsiento: asientoId ? correlativo : null, resultado };
   });
+}
+
+async function reversarCierre(tx: Tx, empresaId: string, anio: number, asientoId: string, motivo: string, ctx: AuditoriaCtx) {
+  await exigirSinConciliar(tx, asientoId);
+
+  const original = await tx.select().from(asientosLineas).where(eq(asientosLineas.asientoId, asientoId));
+  const [cab] = await tx.select().from(asientosContables).where(eq(asientosContables.id, asientoId));
+  const correlativo = await siguienteCorrelativoAsiento(tx, empresaId, anio);
+  const [reversa] = await tx
+    .insert(asientosContables)
+    .values({
+      empresaId,
+      usuarioId: ctx.usuarioId,
+      correlativo,
+      fecha: `${anio}-12-31`,
+      glosa: `Reversa: ${cab?.glosa ?? `Cierre del ejercicio ${anio}`}`,
+      tipo: "ajuste",
+      origen: "reapertura de ejercicio",
+      estado: "contabilizado",
+      documentoOrigenTabla: TABLA_CIERRES,
+    })
+    .returning();
+  if (!reversa) throw new Error("No se pudo crear el asiento de reversa");
+  await tx.insert(asientosLineas).values(
+    original.map((l) => ({
+      asientoId: reversa.id,
+      cuentaId: l.cuentaId,
+      centroCostoId: l.centroCostoId,
+      terceroId: l.terceroId,
+      glosa: `Reversa: ${l.glosa ?? ""}`.trim(),
+      montoDebeOrigen: l.montoHaberOrigen,
+      montoHaberOrigen: l.montoDebeOrigen,
+      monedaOrigenId: l.monedaOrigenId,
+      tipoCambioAplicado: l.tipoCambioAplicado,
+      montoDebeFuncional: l.montoHaberFuncional,
+      montoHaberFuncional: l.montoDebeFuncional,
+      documentoReferenciaId: reversa.id,
+    })),
+  );
+  await registrarAuditoriaCreacionAsiento(tx, empresaId, reversa.id, { ...ctx, motivo });
+  return { id: reversa.id, correlativo };
 }
 
 export async function reabrirEjercicio(empresaId: string, anio: number, motivo: string, ctx: AuditoriaCtx) {
@@ -271,8 +318,7 @@ export async function reabrirEjercicio(empresaId: string, anio: number, motivo: 
       .from(cierresEjercicio)
       .where(and(eq(cierresEjercicio.empresaId, empresaId), eq(cierresEjercicio.anio, anio)))
       .for("update");
-    if (!cierre) throw new Error(`El ejercicio ${anio} no está cerrado`);
-    if (cierre.estado !== "contabilizado" || !cierre.asientoId) throw new Error(`El ejercicio ${anio} no está cerrado`);
+    if (!cierre || cierre.estado !== "contabilizado") throw new Error(`El ejercicio ${anio} no está cerrado`);
 
     // Los cierres son secuenciales: no se reabre un año con otro posterior cerrado, aunque entre
     // ambos falte alguno.
@@ -284,49 +330,14 @@ export async function reabrirEjercicio(empresaId: string, anio: number, motivo: 
       .limit(1);
     if (posterior) throw new Error(`Reabre primero el ejercicio ${posterior.anio} (los cierres son secuenciales).`);
 
-    await exigirSinConciliar(tx, cierre.asientoId);
-
-    const original = await tx.select().from(asientosLineas).where(eq(asientosLineas.asientoId, cierre.asientoId));
-    const [cab] = await tx.select().from(asientosContables).where(eq(asientosContables.id, cierre.asientoId));
-    const correlativo = await siguienteCorrelativoAsiento(tx, empresaId, anio);
-    const [reversa] = await tx
-      .insert(asientosContables)
-      .values({
-        empresaId,
-        usuarioId: ctx.usuarioId,
-        correlativo,
-        fecha: `${anio}-12-31`,
-        glosa: `Reversa: ${cab?.glosa ?? `Cierre del ejercicio ${anio}`}`,
-        tipo: "ajuste",
-        origen: "reapertura de ejercicio",
-        estado: "contabilizado",
-        documentoOrigenTabla: TABLA_CIERRES,
-      })
-      .returning();
-    if (!reversa) throw new Error("No se pudo crear el asiento de reversa");
-    await tx.insert(asientosLineas).values(
-      original.map((l) => ({
-        asientoId: reversa.id,
-        cuentaId: l.cuentaId,
-        centroCostoId: l.centroCostoId,
-        terceroId: l.terceroId,
-        glosa: `Reversa: ${l.glosa ?? ""}`.trim(),
-        montoDebeOrigen: l.montoHaberOrigen,
-        montoHaberOrigen: l.montoDebeOrigen,
-        monedaOrigenId: l.monedaOrigenId,
-        tipoCambioAplicado: l.tipoCambioAplicado,
-        montoDebeFuncional: l.montoHaberFuncional,
-        montoHaberFuncional: l.montoDebeFuncional,
-        documentoReferenciaId: reversa.id,
-      })),
-    );
-    await registrarAuditoriaCreacionAsiento(tx, empresaId, reversa.id, { ...ctx, motivo });
+    // Sin asiento de cierre no hay nada que reversar.
+    const reversa = cierre.asientoId ? await reversarCierre(tx, empresaId, anio, cierre.asientoId, motivo, ctx) : null;
 
     const [act] = await tx
       .update(cierresEjercicio)
       .set({
         estado: "anulado",
-        asientoReversaId: reversa.id,
+        asientoReversaId: reversa?.id ?? null,
         fechaReapertura: hoyEnChile(),
         motivoReapertura: motivo,
         updatedAt: new Date(),
@@ -342,7 +353,7 @@ export async function reabrirEjercicio(empresaId: string, anio: number, motivo: 
         etiqueta: `Cierre del ejercicio ${anio}`,
         accion: "cambio_estado",
         antes: { estado: "contabilizado" },
-        despues: { estado: "anulado", reversa: correlativo },
+        despues: { estado: "anulado", reversa: reversa?.correlativo ?? null },
       });
     }
     return act!;

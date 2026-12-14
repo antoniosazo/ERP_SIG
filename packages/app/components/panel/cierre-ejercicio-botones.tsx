@@ -16,11 +16,13 @@ export function CerrarEjercicioBoton({
   anio,
   cuentas,
   cuentaSugeridaId,
+  sinMovimientos,
 }: {
   empresaId: string;
   anio: number;
   cuentas: Opcion[];
   cuentaSugeridaId: string | null;
+  sinMovimientos: boolean;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -31,7 +33,7 @@ export function CerrarEjercicioBoton({
     startTransition(async () => {
       const r = await cerrarEjercicioAction(empresaId, { anio, cuentaResultadoId: cuentaId });
       if (r.ok) {
-        toast.success(`Ejercicio ${anio} cerrado y contabilizado.`);
+        toast.success(sinMovimientos ? `Ejercicio ${anio} cerrado.` : `Ejercicio ${anio} cerrado y contabilizado.`);
         setAbierto(false);
         router.refresh();
       } else toast.error(r.error);
@@ -49,9 +51,9 @@ export function CerrarEjercicioBoton({
             <DialogTitle>Cerrar el ejercicio {anio}</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            Se genera un asiento que deja en cero las cuentas de Ingresos y Costos y Gastos del año y
-            traspasa el resultado a la cuenta que elijas. Queda contabilizado de inmediato; solo se
-            puede deshacer reabriendo el ejercicio.
+            {sinMovimientos
+              ? "No hay saldos de resultado: no se genera asiento, el año queda cerrado y no admite asientos. Solo se puede deshacer reabriendo el ejercicio."
+              : "Se genera un asiento que deja en cero las cuentas de Ingresos y Costos y Gastos del año y traspasa el resultado a la cuenta que elijas. Queda contabilizado de inmediato; solo se puede deshacer reabriendo el ejercicio."}
           </p>
           <div className="space-y-2">
             <Label htmlFor="cuentaResultado">Cuenta de resultado (Patrimonio)</Label>
@@ -92,7 +94,7 @@ export function ReabrirEjercicioBoton({ empresaId, anio }: { empresaId: string; 
     startTransition(async () => {
       const r = await reabrirEjercicioAction(empresaId, { anio, motivo });
       if (r.ok) {
-        toast.success(`Ejercicio ${anio} reabierto: se generó el asiento de reversa.`);
+        toast.success(`Ejercicio ${anio} reabierto.`);
         router.refresh();
       } else toast.error(r.error);
     });
