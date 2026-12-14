@@ -97,6 +97,40 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
     });
   });
 
+  test("tras cerrar, reabrir y volver a cerrar, los informes siguen mostrando el resultado del año", async () => {
+    await m.conFirma(firma, async () => {
+      const revisar = async (cerrado: boolean) => {
+        const er = await m.estadoResultados(empresa, "2026-01-01", "2026-12-31");
+        assert.equal(er.resultado, -100);
+        assert.ok(er.gastos.filas.length > 0);
+        // Un rango de dos años tampoco pierde el año cerrado.
+        assert.equal((await m.estadoResultados(empresa, "2026-01-01", "2027-12-31")).resultado, -100);
+        // La pantalla del cierre muestra lo mismo, cerrado o no.
+        const pantalla = await m.estadoCierreEjercicio(empresa, 2026);
+        assert.equal(pantalla.resultado, -100);
+        assert.equal(pantalla.totalGastos, 100);
+        assert.equal(pantalla.lineas.length, 1);
+
+        const alCierre = await m.balanceOchoColumnas(empresa, "2026-12-31");
+        assert.equal(alCierre.resultadoEjercicio, -100);
+        assert.deepEqual(Object.values(alCierre.cuadra), [true, true, true, true]);
+        // La cuenta de resultado acumulado recién aparece movida al año siguiente.
+        const de = (b: typeof alCierre) => b.filas.find((f) => f.cuentaId === resultado);
+        assert.equal(de(alCierre), undefined);
+        const despues = de(await m.balanceOchoColumnas(empresa, "2027-01-01"));
+        assert.equal(despues ? despues.deudor - despues.acreedor : 0, cerrado ? 100 : 0);
+      };
+
+      await cerrar();
+      await revisar(true);
+      await reabrir();
+      await revisar(false);
+      await cerrar();
+      await revisar(true);
+      await reabrir();
+    });
+  });
+
   /** Hasta que otra conexión esté detenida esperando un bloqueo de aviso. */
   const hastaQueEspere = async () => {
     for (let i = 0; i < 200; i++) {

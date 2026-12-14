@@ -13,6 +13,13 @@ import { exigirSinConciliar } from "./conciliacion";
 import { listarPeriodos } from "./periodos";
 import { listarPlanCuentasDeEmpresa } from "./plan-cuentas";
 
+const TABLA_CIERRES = "cierres_ejercicio";
+/**
+ * Deja fuera el asiento de cierre (y su reversa al reabrir), que deja en cero las cuentas de
+ * resultado. Para toda suma que quiera mostrar el resultado de un año.
+ */
+export const noEsCierre = sql`${asientosContables.documentoOrigenTabla} is distinct from ${TABLA_CIERRES}`;
+
 const CLASES_RESULTADO = ["Ingresos", "Costos y Gastos"] as const;
 
 export type LineaCierre = {
@@ -97,6 +104,8 @@ export async function estadoCierreEjercicio(empresaId: string, anio: number, exe
         eq(asientosContables.estado, "contabilizado"),
         gte(asientosContables.fecha, `${anio}-01-01`),
         lte(asientosContables.fecha, `${anio}-12-31`),
+        // Cerrado, se sigue mostrando lo que se traspasó; abierto, cierre y reversa se anulan igual.
+        noEsCierre,
         sql`${planCuentas.clase} in ('Ingresos', 'Costos y Gastos')`,
       ),
     )
@@ -171,7 +180,7 @@ export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioI
         tipo: "ajuste",
         origen: "cierre de ejercicio",
         estado: "contabilizado",
-        documentoOrigenTabla: "cierres_ejercicio",
+        documentoOrigenTabla: TABLA_CIERRES,
       })
       .returning();
     if (!asiento) throw new Error("No se pudo crear el asiento de cierre");
@@ -291,7 +300,7 @@ export async function reabrirEjercicio(empresaId: string, anio: number, motivo: 
         tipo: "ajuste",
         origen: "reapertura de ejercicio",
         estado: "contabilizado",
-        documentoOrigenTabla: "cierres_ejercicio",
+        documentoOrigenTabla: TABLA_CIERRES,
       })
       .returning();
     if (!reversa) throw new Error("No se pudo crear el asiento de reversa");

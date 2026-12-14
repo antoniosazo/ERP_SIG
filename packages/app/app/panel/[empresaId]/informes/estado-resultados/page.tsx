@@ -69,7 +69,7 @@ export default async function EstadoResultadosPage({
     <>
       <TypographyHeading
         title="Estado de resultados"
-        description="Ingresos, costos y gastos del período con el resultado. Solo asientos contabilizados, en moneda funcional."
+        description="Ingresos, costos y gastos del período con el resultado. Solo asientos contabilizados, en moneda funcional. No considera los asientos de cierre del ejercicio."
       />
 
       <form method="get" className="flex flex-wrap items-end gap-3">

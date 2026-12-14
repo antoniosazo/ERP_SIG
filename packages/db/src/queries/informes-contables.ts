@@ -1,6 +1,7 @@
-import { and, eq, lte, gte, sql } from "drizzle-orm";
+import { and, eq, lt, lte, gte, or, sql } from "drizzle-orm";
 import { db } from "../client";
 import { asientosContables, asientosLineas, planCuentas } from "../schema";
+import { noEsCierre } from "./cierre-ejercicio";
 import { decimalesDeEmpresa, redondearSaldo, sinRuido } from "./moneda-extranjera";
 import { listarPlanCuentasDeEmpresa } from "./plan-cuentas";
 
@@ -43,6 +44,8 @@ const columnasVacias = (): TotalesBalance => ({
  * Balance de 8 columnas (sumas, saldos, inventario, resultados) al `hasta`. Las cuentas de
  * balance acumulan desde el inicio; las de resultado, el ejercicio (año). Solo asientos
  * contabilizados y moneda funcional. Las cuentas de orden solo figuran en sumas y saldos.
+ * El cierre del año de `hasta` no se considera (muestra el resultado antes de cerrar); los de
+ * años anteriores sí, para que ese resultado quede en el patrimonio.
  */
 export async function balanceOchoColumnas(empresaId: string, hasta: string) {
   const rows = await db
@@ -63,6 +66,7 @@ export async function balanceOchoColumnas(empresaId: string, hasta: string) {
         eq(asientosContables.estado, "contabilizado"),
         lte(asientosContables.fecha, hasta),
         sql`(${planCuentas.clase} not in ('Ingresos', 'Costos y Gastos') or ${asientosContables.fecha} >= ${inicioDeAnio(hasta)})`,
+        or(noEsCierre, lt(asientosContables.fecha, inicioDeAnio(hasta))),
       ),
     )
     .groupBy(planCuentas.id, planCuentas.codigoCuenta, planCuentas.nombreCuenta, planCuentas.clase)
@@ -162,6 +166,7 @@ export async function estadoResultados(empresaId: string, desde: string, hasta: 
         eq(asientosContables.estado, "contabilizado"),
         gte(asientosContables.fecha, desde),
         lte(asientosContables.fecha, hasta),
+        noEsCierre,
         sql`${planCuentas.clase} in ('Ingresos', 'Costos y Gastos')`,
       ),
     )

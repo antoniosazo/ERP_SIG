@@ -125,7 +125,7 @@ export default async function CierreEjercicioPage({
       {estado.lineas.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Cuentas que se dejarían en cero</CardTitle>
+            <CardTitle className="text-base">{cerrado ? "Cuentas que se dejaron en cero" : "Cuentas que se dejarían en cero"}</CardTitle>
           </CardHeader>
           <CardContent className="overflow-x-auto">
             <Table>

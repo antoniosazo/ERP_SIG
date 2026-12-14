@@ -39,7 +39,7 @@ export default async function BalancePage({
     <>
       <TypographyHeading
         title={completo ? "Balance de 8 columnas" : "Balance de comprobación"}
-        description={`Cuentas con movimiento al ${hasta}: sumas, saldos${completo ? ", inventario y resultados" : ""}. Solo asientos contabilizados, en moneda funcional. Las cuentas de resultado acumulan el ejercicio.`}
+        description={`Cuentas con movimiento al ${hasta}: sumas, saldos${completo ? ", inventario y resultados" : ""}. Solo asientos contabilizados, en moneda funcional. Las cuentas de resultado acumulan el ejercicio, antes de su asiento de cierre.`}
       />
 
       <form method="get" className="flex flex-wrap items-end gap-3">
