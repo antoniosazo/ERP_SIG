@@ -14,7 +14,7 @@ import type {
   TransferirClaseInput,
 } from "@erp/shared";
 import { PERIODO_ESTADOS_BLOQUEADOS, hoyEnChile } from "@erp/shared";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, ne } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import {
@@ -45,6 +45,7 @@ import { bloquearOperaciones } from "./bloqueos";
 import { exigirSinConciliar } from "./conciliacion";
 import { exigirPeriodoAbierto, periodoDe } from "./periodos";
 import { sembrarSeriesActivoFijo, siguienteCodigo } from "./series";
+import { CLASE_DE_ORDEN } from "./asientos-manuales-reglas";
 
 const PERIODO_BLOQUEA_AF = new Set<string>(PERIODO_ESTADOS_BLOQUEADOS);
 
@@ -1023,6 +1024,7 @@ export async function bajaActivo(activoId: string, empresaId: string, input: Baj
             eq(planCuentas.empresaId, empresaId),
             eq(planCuentas.activa, true),
             eq(planCuentas.nivelImputable, true),
+            ne(planCuentas.clase, CLASE_DE_ORDEN),
           ),
         );
       if (!cuentaContrapartida) throw new Error("La cuenta de contrapartida no es válida");

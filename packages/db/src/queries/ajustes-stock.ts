@@ -14,7 +14,7 @@ import {
   type AnularAjusteStockInput,
   type ConceptoAjusteInput,
 } from "@erp/shared";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, ne } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import {
@@ -41,6 +41,7 @@ import { exigirSinConciliar } from "./conciliacion";
 import { periodoDe } from "./periodos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 import { aplicarEntradaStock, aplicarReversaEntrada, aplicarReversaSalida, aplicarSalidaStock, costoDeEntrada } from "./stock";
+import { CLASE_DE_ORDEN } from "./asientos-manuales-reglas";
 
 const NOMBRE: Record<AjusteStockClase, string> = { entrada: "Entrada de mercancías", salida: "Salida de mercancías" };
 const PREFIJO: Record<AjusteStockClase, string> = { entrada: "EAJ", salida: "SAJ" };
@@ -79,6 +80,7 @@ async function exigirCuentaDeConcepto(tx: Tx, empresaId: string, cuentaId: strin
   const [c] = await tx.select().from(planCuentas).where(and(eq(planCuentas.id, cuentaId), eq(planCuentas.empresaId, empresaId)));
   if (!c) throw new Error("La cuenta no pertenece a esta empresa.");
   if (!c.activa || !c.nivelImputable) throw new Error(`La cuenta ${c.codigoCuenta} está inactiva o no es imputable.`);
+  if (c.clase === CLASE_DE_ORDEN) throw new Error(`La cuenta ${c.codigoCuenta} es de orden: un ajuste de stock no la puede usar.`);
 }
 
 const nombreRepetido = (error: unknown) =>
@@ -159,6 +161,7 @@ async function exigirCuentasDeLineas(tx: Tx, empresaId: string, lineas: AjusteSt
     const c = cuentas.find((x) => x.id === l.cuentaId);
     if (!c) throw new Error("Una cuenta no pertenece a esta empresa.");
     if (!c.activa || !c.nivelImputable) throw new Error(`La cuenta ${c.codigoCuenta} está inactiva o no es imputable.`);
+    if (c.clase === CLASE_DE_ORDEN) throw new Error(`La cuenta ${c.codigoCuenta} es de orden: un ajuste de stock no la puede usar.`);
     if (c.requiereAnalisisTerceros) throw new Error(`La cuenta ${c.codigoCuenta} exige un socio de negocio: elige otra para el ajuste.`);
     if (c.modoMoneda === "Extranjera fija") throw new Error(`La cuenta ${c.codigoCuenta} es de moneda extranjera.`);
     if (c.requiereCentroCosto && !l.centroCostoId) throw new Error(`La cuenta ${c.codigoCuenta} exige un centro de costo.`);
@@ -177,14 +180,14 @@ export async function cuentasDeExistencias(tx: Tx, empresaId: string, productoId
   const ids = [...new Set(filas.map((f) => f.cuenta ?? general).filter((x): x is string => !!x))];
   const validas = new Set(
     ids.length
-      ? (await tx.select({ id: planCuentas.id }).from(planCuentas).where(and(eq(planCuentas.empresaId, empresaId), eq(planCuentas.activa, true), eq(planCuentas.nivelImputable, true), inArray(planCuentas.id, ids)))).map((c) => c.id)
+      ? (await tx.select({ id: planCuentas.id }).from(planCuentas).where(and(eq(planCuentas.empresaId, empresaId), eq(planCuentas.activa, true), eq(planCuentas.nivelImputable, true), ne(planCuentas.clase, CLASE_DE_ORDEN), inArray(planCuentas.id, ids)))).map((c) => c.id)
       : [],
   );
   return new Map<string, { id: string } | { error: string }>(
     filas.map((f) => {
       const cuenta = f.cuenta ?? general;
       if (!cuenta) return [f.id, { error: `El artículo ${f.codigo}: falta la cuenta de Existencias (grupo de artículos o Determinación de cuentas).` }];
-      if (!validas.has(cuenta)) return [f.id, { error: `El artículo ${f.codigo}: su cuenta de Existencias está inactiva, no es imputable o no es de esta empresa.` }];
+      if (!validas.has(cuenta)) return [f.id, { error: `El artículo ${f.codigo}: su cuenta de Existencias está inactiva, no es imputable, es de orden o no es de esta empresa.` }];
       return [f.id, { id: cuenta }];
     }),
   );

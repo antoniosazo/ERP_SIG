@@ -33,6 +33,7 @@ import { bloquearOperaciones } from "./bloqueos";
 import { exigirSinConciliar } from "./conciliacion";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 import { aplicarCambioPrecioStock, aplicarReversaCambioPrecio, movimientoQueImpideAnular } from "./stock";
+import { CLASE_DE_ORDEN } from "./asientos-manuales-reglas";
 
 const redondear = (x: number) => Math.round((x + Number.EPSILON) * 10_000) / 10_000;
 
@@ -60,8 +61,8 @@ async function datosDeGrupo(tx: Tx, empresaId: string, productoIds: string[]) {
   const valida = (cuentaId: string | null, nombre: string, producto: (typeof filas)[number]) => {
     if (!cuentaId) throw new Error(`El artículo ${producto.codigo}: falta la cuenta de ${nombre} en el grupo de artículos ${producto.grupo}.`);
     const c = cuentas.find((x) => x.id === cuentaId);
-    if (!c || !c.activa || !c.nivelImputable || c.requiereAnalisisTerceros || c.modoMoneda === "Extranjera fija") {
-      throw new Error(`El artículo ${producto.codigo}: la cuenta de ${nombre} del grupo ${producto.grupo} no sirve (debe ser de esta empresa, activa, imputable, en pesos y sin socio de negocio).`);
+    if (!c || !c.activa || !c.nivelImputable || c.clase === CLASE_DE_ORDEN || c.requiereAnalisisTerceros || c.modoMoneda === "Extranjera fija") {
+      throw new Error(`El artículo ${producto.codigo}: la cuenta de ${nombre} del grupo ${producto.grupo} no sirve (debe ser de esta empresa, activa, imputable, que no sea de orden, en pesos y sin socio de negocio).`);
     }
     return c;
   };

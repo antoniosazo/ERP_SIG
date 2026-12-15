@@ -412,6 +412,9 @@ describe("conciliación bancaria", { skip: !disponible && "sin Postgres local co
       await asiento(acreedora, true);
       assert.deepEqual([antes, (await m.balanceOchoColumnas(empresa, "2026-12-31")).cuadra.inventario], [true, true]);
       await assert.rejects(pago("Efectuado", 100, "2026-11-27", { cuentas: [{ cuentaId: deudora, monto: 100 }] }), /es de orden/);
+      // Los módulos que contabilizan solos tampoco la admiten.
+      await assert.rejects(m.guardarReglaDeterminacion(empresa, { contexto: "venta", rol: "cuenta_por_cobrar", cuentaId: deudora }), /es de orden/);
+      await assert.rejects(m.crearConceptoAjuste(empresa, { nombre: "De orden", clase: "salida", cuentaId: deudora } as never, ctx), /es de orden/);
       // Ni como cuenta del medio de pago, aunque venga configurada de antes.
       await m.db.update(m.planCuentas).set({ clase: "Cuentas de Orden" }).where(eq(m.planCuentas.id, cta.cartera));
       await assert.rejects(pago("Efectuado", 100, "2026-11-27", { medios: [{ metodoPagoId: metodo.cheque, monto: 100, chequeNumero: "1" }] }), /medio de pago es de orden/);

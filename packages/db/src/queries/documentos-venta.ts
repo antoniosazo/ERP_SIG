@@ -55,6 +55,7 @@ import {
   stockEnAlmacen,
 } from "./stock";
 import { resolverAlmacen, validarAlmacenes } from "./almacenes";
+import { CLASE_DE_ORDEN } from "./asientos-manuales-reglas";
 
 const redondear = (x: number, decimales: number) => {
   const f = 10 ** decimales;
@@ -1168,6 +1169,7 @@ async function construirAsientoVenta(
       const etq = `${c.codigo}`;
       if (!c.activa) errores.push(`La cuenta ${etq} está inactiva.`);
       if (!c.nivelImputable) errores.push(`La cuenta ${etq} no es imputable (es de agrupación).`);
+      if (c.clase === CLASE_DE_ORDEN) errores.push(`La cuenta ${etq} es de orden: un documento no puede contabilizar en ella.`);
       if (c.requiereAnalisisTerceros && !f.terceroId) {
         errores.push(`La cuenta de control ${etq} exige un tercero en la línea.`);
       }

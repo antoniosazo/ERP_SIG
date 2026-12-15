@@ -4,6 +4,7 @@ import { db } from "../client";
 import type { Tx } from "../client";
 import { planCuentas, reglasDeterminacionCuenta } from "../schema";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
+import { CLASE_DE_ORDEN } from "./asientos-manuales-reglas";
 
 /** Reglas GENERAL de determinación de cuenta de una empresa. */
 export async function listarReglasDeterminacion(empresaId: string) {
@@ -89,6 +90,7 @@ export async function guardarReglaDeterminacion(
     if (!cuenta.nivelImputable) {
       throw new Error("La regla debe apuntar a una cuenta imputable (que reciba movimientos)");
     }
+    if (cuenta.clase === CLASE_DE_ORDEN) throw new Error(`La cuenta ${cuenta.codigoCuenta} es de orden: las contabilizaciones automáticas no la pueden usar.`);
     if (input.rol === "apertura" && !cuentaSirveDePuente(cuenta)) throw new Error(`La cuenta ${cuenta.codigoCuenta} no sirve de puente de apertura: ${REQUISITOS_PUENTE}`);
 
     const [regla] = await tx

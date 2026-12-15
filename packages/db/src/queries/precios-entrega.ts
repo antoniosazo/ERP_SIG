@@ -31,6 +31,7 @@ import { exigirSinConciliar } from "./conciliacion";
 import { periodoDe } from "./periodos";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
 import { aplicarAjusteValorStock, exigirAnulacionAlDia, movimientoQueImpideAnular, movimientoVigente } from "./stock";
+import { CLASE_DE_ORDEN } from "./asientos-manuales-reglas";
 
 type Exec = Pick<typeof db, "select"> | Tx;
 
@@ -309,6 +310,7 @@ export async function crearPrecioEntrega(empresaId: string, entrada: PrecioEntre
       const c = cuentas.find((x) => x.id === id);
       if (!c) throw new Error("Una cuenta del asiento no pertenece a esta empresa.");
       if (!c.activa || !c.nivelImputable) throw new Error(`La cuenta ${c.codigoCuenta} está inactiva o no es imputable.`);
+      if (c.clase === CLASE_DE_ORDEN) throw new Error(`La cuenta ${c.codigoCuenta} es de orden: no puede recibir costos.`);
     }
 
     const anio = input.fecha.slice(0, 4);

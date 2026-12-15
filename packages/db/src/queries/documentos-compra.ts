@@ -54,6 +54,7 @@ import { periodoDe } from "./periodos";
 import { sembrarSeriesCompra, siguienteCodigo } from "./series";
 import { resolverAlmacen, validarAlmacenes } from "./almacenes";
 import { aplicarEntradaStock, aplicarReversaEntrada } from "./stock";
+import { CLASE_DE_ORDEN } from "./asientos-manuales-reglas";
 
 const redondear = (x: number, decimales: number) => {
   const f = 10 ** decimales;
@@ -1644,6 +1645,7 @@ async function construirAsientoCompra(
       const etq = `${c.codigo}`;
       if (!c.activa) errores.push(`La cuenta ${etq} está inactiva.`);
       if (!c.nivelImputable) errores.push(`La cuenta ${etq} no es imputable (es de agrupación).`);
+      if (c.clase === CLASE_DE_ORDEN) errores.push(`La cuenta ${etq} es de orden: un documento no puede contabilizar en ella.`);
       if (c.requiereAnalisisTerceros && !f.terceroId) {
         errores.push(`La cuenta de control ${etq} exige un tercero en la línea.`);
       }
@@ -2161,6 +2163,7 @@ export async function crearDin(empresaId: string, entrada: CrearDinInput, ctx: A
       const c = cuentas.find((x) => x.id === f.cuentaId);
       if (!c) throw new Error("Una cuenta del asiento no pertenece a esta empresa.");
       if (!c.activa || !c.nivelImputable) throw new Error(`La cuenta ${c.codigoCuenta} está inactiva o no es imputable.`);
+      if (c.clase === CLASE_DE_ORDEN) throw new Error(`La cuenta ${c.codigoCuenta} es de orden: un documento no puede contabilizar en ella.`);
       if (c.id === cuentaCosto && c.clase !== "Activo") throw new Error(`La cuenta de costos de importación (${c.codigoCuenta}) debe ser de Activo.`);
       if (c.id === cuentaPuente && (c.clase !== "Pasivo" || c.tipoCuenta !== "Proveedor")) {
         throw new Error(`La cuenta puente del proveedor (${c.codigoCuenta}) debe ser de tipo Pasivo/Proveedor.`);
@@ -2421,6 +2424,7 @@ async function construirAsientoEntradaMercaderia(
       .select({
         id: planCuentas.id,
         codigo: planCuentas.codigoCuenta,
+        clase: planCuentas.clase,
         nivelImputable: planCuentas.nivelImputable,
         modoMoneda: planCuentas.modoMoneda,
         monedaFijaId: planCuentas.monedaFijaId,
@@ -2437,6 +2441,7 @@ async function construirAsientoEntradaMercaderia(
       }
       if (!c.activa) errores.push(`La cuenta ${c.codigo} está inactiva.`);
       if (!c.nivelImputable) errores.push(`La cuenta ${c.codigo} no es imputable.`);
+      if (c.clase === CLASE_DE_ORDEN) errores.push(`La cuenta ${c.codigo} es de orden: un documento no puede contabilizar en ella.`);
       const monedaFila = f.monedaId ?? doc.monedaId;
       if (c.modoMoneda === "Funcional" || c.modoMoneda === "Local") {
         if (empresa && monedaFila !== empresa.monedaFuncionalId) {

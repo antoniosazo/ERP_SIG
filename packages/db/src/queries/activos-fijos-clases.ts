@@ -4,12 +4,13 @@ import type {
   GuardarCuentasClaseInput,
   LibroContable,
 } from "@erp/shared";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
 import { activosFijosClases, activosFijosClasesCuentas, planCuentas } from "../schema";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
+import { CLASE_DE_ORDEN } from "./asientos-manuales-reglas";
 
 /** Clases de activo de una empresa (AF_CLASE), ordenadas por código. */
 export async function listarClasesActivoFijo(empresaId: string) {
@@ -138,10 +139,10 @@ export async function guardarCuentasClase(
       const rows = await tx
         .select({ id: planCuentas.id })
         .from(planCuentas)
-        .where(and(eq(planCuentas.empresaId, empresaId), eq(planCuentas.activa, true), eq(planCuentas.nivelImputable, true)));
+        .where(and(eq(planCuentas.empresaId, empresaId), eq(planCuentas.activa, true), eq(planCuentas.nivelImputable, true), ne(planCuentas.clase, CLASE_DE_ORDEN)));
       const validas = new Set(rows.map((r) => r.id));
       for (const id of cuentaIds) {
-        if (!validas.has(id)) throw new Error("Una de las cuentas seleccionadas no es válida (debe ser imputable y activa)");
+        if (!validas.has(id)) throw new Error("Una de las cuentas seleccionadas no es válida (debe ser imputable, activa y no de orden)");
       }
     }
 

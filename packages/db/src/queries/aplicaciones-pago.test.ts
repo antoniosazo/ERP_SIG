@@ -356,4 +356,13 @@ describe("aplicar saldo a cuenta", { skip: !disponible && "sin Postgres local co
       await cambiar(cta.clientes);
     });
   });
+
+  test("un documento de venta no contabiliza en una cuenta de orden", async () => {
+    await m.conFirma(firma, async () => {
+      const [antes] = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.id, cta.ingreso));
+      await m.db.update(m.planCuentas).set({ clase: "Cuentas de Orden" }).where(eq(m.planCuentas.id, cta.ingreso));
+      await assert.rejects(facturar(100), /es de orden/);
+      await m.db.update(m.planCuentas).set({ clase: antes!.clase }).where(eq(m.planCuentas.id, cta.ingreso));
+    });
+  });
 });
