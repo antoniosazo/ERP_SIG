@@ -49,11 +49,17 @@ test("J2: el costo unitario final es el valor más lo asignado, dividido por la 
   const f = await abrirCarpeta(page);
   await expect(f.getByText("Costo puesto en bodega por producto")).toBeVisible({ timeout: 40_000 });
   const fila = (producto: string) => f.locator("tr", { hasText: producto }).filter({ hasText: "EM-" });
-  // Bomba: (1.000 + 350) / 10 = 135. Válvula: (3.000 + 1.050) / 10 = 405.
+  // Bomba: (1.000 + 350) / 10 = 135. Válvula: (3.000 + 1.050) / 15 = 270.
   const bomba = fila("Bomba").last().locator("td");
   await expect(bomba.nth(-1)).toHaveText("135");
   await expect(bomba.nth(-2)).toHaveText("350");
   const valvula = fila("Válvula").last().locator("td");
-  await expect(valvula.nth(-1)).toHaveText("405");
+  await expect(valvula.nth(-1)).toHaveText("270");
   await expect(valvula.nth(-2)).toHaveText("1.050");
+  // Y el inventario quedó con ese costo promedio.
+  await verPanel(page, "/inventario/stock", "importaciones");
+  const s = pantalla(page);
+  await s.getByText(/^Grupo \(\d+\)/).click({ timeout: 40_000 });
+  await expect(s.locator("tr", { hasText: "Bomba" }).locator("td").nth(-2)).toHaveText("135", { timeout: 20_000 });
+  await expect(s.locator("tr", { hasText: "Válvula" }).locator("td").nth(-2)).toHaveText("270");
 });

@@ -209,7 +209,7 @@ async function sembrarMoneda(empresaId: string) {
 
 /**
  * Empresa para importaciones: dos productos recibidos en una carpeta de importación (10 de Bomba a 100
- * y 10 de Válvula a 300), un agente de aduana para la DIN y la regla de la cuenta de costos por distribuir.
+ * y 15 de Válvula a 200), un agente de aduana para la DIN y la regla de la cuenta de costos por distribuir.
  */
 async function sembrarImportaciones(empresaId: string, usuarioId: string) {
   const ctx = { ...ctxAuditoria, usuarioId };
@@ -242,7 +242,7 @@ async function sembrarImportaciones(empresaId: string, usuarioId: string) {
     await m.guardarDocumentoCompraYFinalizar(entrada.id, empresaId, guardarDocumentoCompraSchema.parse({ ...base, docTipo: "entrada_mercaderia", tipoDocumentoId: ext!.id }), ctx, true);
   };
   await recibir(bomba, 10, 100);
-  await recibir(valvula, 10, 300);
+  await recibir(valvula, 15, 200);
 }
 
 const bloquearAnio = (empresaId: string, anio: number) =>
