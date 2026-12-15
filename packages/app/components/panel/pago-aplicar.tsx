@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -9,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 // Solo limpia el ruido de sumar: los decimales de cada moneda los valida el servidor.
 const redondear = (n: number) => Math.round(n * 1e4) / 1e4;
 

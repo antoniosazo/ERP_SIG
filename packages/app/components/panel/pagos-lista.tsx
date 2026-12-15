@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { PagoTipo } from "@erp/shared";
@@ -25,7 +26,7 @@ export type PagoFila = {
   monedaExtranjera: string | null;
 };
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 
 export function PagosLista({
   empresaId,

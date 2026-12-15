@@ -1,6 +1,7 @@
+import { formatearMonto } from "@/lib/formato";
 import { anioEnChile } from "@erp/shared";
 import Link from "next/link";
-import { db, listarPlanCuentasDeEmpresa, obtenerCierreConAsiento, resolverCuentaGeneral, ejerciciosSinSepararPorLibro, obtenerEmpresa } from "@erp/db";
+import { db, listarPlanCuentasDeEmpresa, obtenerCierreConAsiento, resolverCuentaGeneral, ejerciciosSinSepararPorLibro, obtenerEmpresa, decimalesDeEmpresa } from "@erp/db";
 import { AsientoTabla } from "@/components/panel/asiento-tabla";
 import { CerrarEjercicioBoton, ReabrirEjercicioBoton } from "@/components/panel/cierre-ejercicio-botones";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +15,6 @@ import { AvisoRecierre } from "@/components/panel/aviso-recierre";
 
 export const dynamic = "force-dynamic";
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
 
 export default async function CierreEjercicioPage({
   params,
@@ -37,6 +37,8 @@ export default async function CierreEjercicioPage({
     .filter((c) => c.nivelImputable && c.activa && c.clase === "Patrimonio")
     .map((c) => ({ id: c.id, label: `${c.codigoCuenta} — ${c.nombreCuenta}` }));
 
+  const { funcional: decimales } = await decimalesDeEmpresa(db, empresaId);
+  const fmt = (n: number) => formatearMonto(n, decimales);
   const cerrado = estado.cierre?.estado === "contabilizado";
   // Los libros se muestran solo cuando hay algo que no vale para ambos.
   const porLibro = estado.lineas.some((l) => l.libro !== "Ambos");
@@ -187,10 +189,10 @@ export default async function CierreEjercicioPage({
       )}
 
       {estado.asientos.map((a) => (
-        <AsientoTabla key={a.asientoId} empresaId={empresaId} a={a} titulo={titulo("Asiento de cierre", a.libro)} />
+        <AsientoTabla key={a.asientoId} decimales={decimales} empresaId={empresaId} a={a} titulo={titulo("Asiento de cierre", a.libro)} />
       ))}
       {estado.reversas.map((a) => (
-        <AsientoTabla key={a.asientoId} empresaId={empresaId} a={a} titulo={titulo("Asiento de reapertura (reversa)", a.libro)} />
+        <AsientoTabla key={a.asientoId} decimales={decimales} empresaId={empresaId} a={a} titulo={titulo("Asiento de reapertura (reversa)", a.libro)} />
       ))}
     </>
   );

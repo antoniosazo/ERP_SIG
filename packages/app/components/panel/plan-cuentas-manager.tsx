@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ChevronDownIcon, ChevronRightIcon, CornerDownRightIcon, EyeIcon, LockKeyholeIcon, PencilIcon } from "lucide-react";
@@ -280,7 +281,7 @@ export function PlanCuentasManager({
                           title={`Ver detalle de movimientos de ${cuenta.codigoCuenta}`}
                         />
                         <span className={(saldos[cuenta.id] ?? 0) < 0 ? "text-destructive" : undefined}>
-                          {(saldos[cuenta.id] ?? 0) === 0 ? "—" : (saldos[cuenta.id] ?? 0).toLocaleString("es-CL")}
+                          {(saldos[cuenta.id] ?? 0) === 0 ? "—" : formatearMonto(saldos[cuenta.id] ?? 0)}
                         </span>
                       </div>
                     </TableCell>

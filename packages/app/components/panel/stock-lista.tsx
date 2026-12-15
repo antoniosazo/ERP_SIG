@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { Fragment, useState } from "react";
 import Link from "next/link";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -90,7 +91,7 @@ export function StockLista({
             return (
               <Fragment key={grupoId}>
                 <FilaGrupo abierto={abierto} onToggle={() => alternar(grupoId)} colSpan={columnas}>
-                  {items[0]?.grupoNombre} ({items.length}) — {num(valorGrupo)}
+                  {items[0]?.grupoNombre} ({items.length}) — {formatearMonto(valorGrupo)}
                 </FilaGrupo>
                 {abierto &&
                   items.map((f) => (
@@ -113,7 +114,7 @@ export function StockLista({
                       <TableCell className="text-right tabular-nums">
                         {num(f.costoPromedio, 4)}
                       </TableCell>
-                      <TableCell className="text-right tabular-nums">{num(f.valor)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{formatearMonto(f.valor)}</TableCell>
                     </TableRow>
                   ))}
               </Fragment>
@@ -123,7 +124,7 @@ export function StockLista({
             <TableCell colSpan={columnas - 1} className="text-right">
               Valor total del inventario
             </TableCell>
-            <TableCell className="text-right tabular-nums">{num(valorTotal)}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatearMonto(valorTotal)}</TableCell>
           </TableRow>
         </TableBody>
       </Table>

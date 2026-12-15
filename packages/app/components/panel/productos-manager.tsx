@@ -1,6 +1,7 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
+import { formatearMonto } from "@/lib/formato";
+import { Fragment, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -84,7 +85,6 @@ export function ProductosManager({
     if (abierto) reset(valoresDe(enEdicion, grupos));
   }, [abierto, enEdicion, grupos, reset]);
 
-  const clp = useMemo(() => new Intl.NumberFormat("es-CL"), []);
   const porGrupo = useAgrupado(productos, (p) => p.grupoId);
   const { expandidos: gruposAbiertos, alternar: alternarGrupo } = useExpandidos();
 
@@ -165,7 +165,7 @@ export function ProductosManager({
                             </span>
                           </TableCell>
                           <TableCell className="text-right tabular-nums">
-                            {clp.format(p.precioUnitario)}
+                            {formatearMonto(p.precioUnitario)}
                           </TableCell>
                           <TableCell>
                             <Badge variant={p.estado === "Activo" ? "secondary" : "destructive"}>

@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import { anioEnChile } from "@erp/shared";
 import { cuadroEvolucion } from "@erp/db";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,7 @@ import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 
 export default async function ConciliacionActivoFijoPage({
   params,

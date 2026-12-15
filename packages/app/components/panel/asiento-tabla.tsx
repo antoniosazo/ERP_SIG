@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import { EnlaceDetalle } from "@/components/panel/enlace-detalle";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -10,10 +11,9 @@ type AsientoVista = {
   totalHaber: number;
 };
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
-
 /** Asiento contabilizado en solo lectura (usado por pagos y depósitos). */
-export function AsientoTabla({ a, titulo, empresaId }: { a: AsientoVista; titulo: string; empresaId: string }) {
+export function AsientoTabla({ a, titulo, empresaId, decimales }: { a: AsientoVista; titulo: string; empresaId: string; decimales?: number }) {
+  const fmt = (n: number) => formatearMonto(n, decimales);
   return (
     <Card>
       <CardHeader>

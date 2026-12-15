@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2Icon } from "lucide-react";
@@ -270,7 +271,7 @@ export function NuevoAjusteDialog({
                 </Button>
                 <p className="text-sm">
                   Total {entrada ? "" : "estimado "}
-                  <span className="font-medium tabular-nums">${num(total, 0)}</span>
+                  <span className="font-medium tabular-nums">${formatearMonto(total)}</span>
                 </p>
               </div>
             </div>

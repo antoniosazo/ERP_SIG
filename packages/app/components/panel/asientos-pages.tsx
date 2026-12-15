@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -28,7 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TypographyHeading } from "@/components/ui/typography";
 
-const fmt = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigits: 2 });
+const fmt = (n: number) => formatearMonto(n);
 const hoy = hoyEnChile;
 const TIPOS_MANUALES = new Set<string>(["traspaso", "ingreso", "egreso", "ajuste"]);
 

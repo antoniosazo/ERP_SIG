@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { listarAlmacenes, listarKardex, listarProductos } from "@erp/db";
@@ -93,7 +94,7 @@ export default async function KardexPage({
                   {varios && <TableCell className="font-mono">{m.almacenCodigo ?? "—"}</TableCell>}
                   <TableCell className="text-right tabular-nums">{num(m.cantidad, 4)}</TableCell>
                   <TableCell className="text-right tabular-nums">{num(m.costoUnitario, 4)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{num(m.costoTotal)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatearMonto(m.costoTotal)}</TableCell>
                   <TableCell className="text-right tabular-nums">{num(m.saldoCantidad, 4)}</TableCell>
                   {varios && (
                     <TableCell className="text-right tabular-nums">{m.saldoAlmacen == null ? "—" : num(m.saldoAlmacen, 4)}</TableCell>

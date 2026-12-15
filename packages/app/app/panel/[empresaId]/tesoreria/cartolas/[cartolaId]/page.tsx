@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import { notFound } from "next/navigation";
 import { listarCuentasBancariasEmpresa, obtenerCartolaConMovimientos } from "@erp/db";
 import { Badge } from "@/components/ui/badge";
@@ -7,7 +8,6 @@ import { exigirVerRuta } from "@/lib/auth-helpers";
 
 export const dynamic = "force-dynamic";
 
-const fmt = (n: string | number) => Number(n).toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default async function CartolaDetallePage({
   params,
@@ -22,6 +22,7 @@ export default async function CartolaDetallePage({
   ]);
   if (!cartola) notFound();
   const cuenta = cuentas.find((c) => c.id === cartola.cuentaBancariaId);
+  const fmt = (n: string | number) => formatearMonto(n, cuenta?.monedaDecimales);
 
   return (
     <>

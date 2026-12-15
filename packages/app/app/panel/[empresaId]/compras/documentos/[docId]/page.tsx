@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import { SaldoInicialDocumento } from "@/components/panel/saldo-inicial-documento";
 import { EnlaceDetalle } from "@/components/panel/enlace-detalle";
 import Link from "next/link";
@@ -355,7 +356,7 @@ export default async function DocumentoCompraDetallePage({
       {anticiposPedido.length > 0 && (
         <Card><CardHeader><CardTitle>Anticipos de esta orden</CardTitle></CardHeader><CardContent>
           <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10"><Table><TableHeader><TableRow><TableHead>Anticipo</TableHead><TableHead>Fecha</TableHead><TableHead>Estado</TableHead><TableHead className="text-right">Total</TableHead><TableHead className="text-right">Pagado</TableHead><TableHead className="text-right">Descontado</TableHead></TableRow></TableHeader><TableBody>
-            {anticiposPedido.map((a) => <TableRow key={a.id}><TableCell><Link className="font-mono hover:underline" href={`/panel/${empresaId}/compras/documentos/${a.id}`}>{a.numeroInterno}</Link></TableCell><TableCell>{a.fechaEmision}</TableCell><TableCell><Badge variant={a.estado === "anulado" ? "destructive" : "secondary"}>{a.estado}</Badge></TableCell><TableCell className="text-right tabular-nums">{a.total.toLocaleString("es-CL")}</TableCell><TableCell className="text-right tabular-nums">{a.pagado.toLocaleString("es-CL")}</TableCell><TableCell className="text-right tabular-nums">{a.aplicado.toLocaleString("es-CL")}</TableCell></TableRow>)}
+            {anticiposPedido.map((a) => <TableRow key={a.id}><TableCell><Link className="font-mono hover:underline" href={`/panel/${empresaId}/compras/documentos/${a.id}`}>{a.numeroInterno}</Link></TableCell><TableCell>{a.fechaEmision}</TableCell><TableCell><Badge variant={a.estado === "anulado" ? "destructive" : "secondary"}>{a.estado}</Badge></TableCell><TableCell className="text-right tabular-nums">{formatearMonto(a.total)}</TableCell><TableCell className="text-right tabular-nums">{formatearMonto(a.pagado)}</TableCell><TableCell className="text-right tabular-nums">{formatearMonto(a.aplicado)}</TableCell></TableRow>)}
           </TableBody></Table></div>
         </CardContent></Card>
       )}
@@ -363,7 +364,7 @@ export default async function DocumentoCompraDetallePage({
       {pagable && (
         <Card>
           <CardHeader className="flex-row items-center justify-between gap-3">
-            <div><CardTitle>Pagos aplicados</CardTitle><p className="text-sm text-muted-foreground">Saldo pendiente: {(saldoDoc?.saldo ?? Number(documento.montoTotal)).toLocaleString("es-CL")}</p></div>
+            <div><CardTitle>Pagos aplicados</CardTitle><p className="text-sm text-muted-foreground">Saldo pendiente: {formatearMonto(saldoDoc?.saldo ?? Number(documento.montoTotal))}</p></div>
             {puedePagar && documento.estado === "contabilizado" && (saldoDoc?.saldo ?? 0) > 0.00001 && (
               <Button asChild><Link href={`/panel/${empresaId}/tesoreria/pagos-efectuados/nuevo?terceroId=${documento.terceroId}&documentoId=${docId}`}>Registrar pago</Link></Button>
             )}
@@ -371,7 +372,7 @@ export default async function DocumentoCompraDetallePage({
           <CardContent>
             {pagosAplicados.length === 0 ? <p className="text-sm text-muted-foreground">Todavía no hay pagos aplicados a este documento.</p> : (
               <div className="rounded-xl ring-1 ring-foreground/10"><Table><TableHeader><TableRow><TableHead>Pago</TableHead><TableHead>Fecha</TableHead><TableHead>Estado</TableHead><TableHead className="text-right">Aplicado</TableHead></TableRow></TableHeader><TableBody>
-                {pagosAplicados.map((pago) => <TableRow key={pago.id}><TableCell><Link className="font-mono hover:underline" href={`/panel/${empresaId}/tesoreria/pagos-efectuados/${pago.id}`}>{pago.numeroInterno}</Link></TableCell><TableCell>{pago.fechaPago}</TableCell><TableCell><Badge variant={pago.estado === "anulado" ? "destructive" : "secondary"}>{pago.estado}</Badge></TableCell><TableCell className="text-right tabular-nums">{Number(pago.montoAplicado).toLocaleString("es-CL")}</TableCell></TableRow>)}
+                {pagosAplicados.map((pago) => <TableRow key={pago.id}><TableCell><Link className="font-mono hover:underline" href={`/panel/${empresaId}/tesoreria/pagos-efectuados/${pago.id}`}>{pago.numeroInterno}</Link></TableCell><TableCell>{pago.fechaPago}</TableCell><TableCell><Badge variant={pago.estado === "anulado" ? "destructive" : "secondary"}>{pago.estado}</Badge></TableCell><TableCell className="text-right tabular-nums">{formatearMonto(Number(pago.montoAplicado))}</TableCell></TableRow>)}
               </TableBody></Table></div>
             )}
           </CardContent>
@@ -382,7 +383,7 @@ export default async function DocumentoCompraDetallePage({
         <Card><CardHeader><CardTitle>Notas relacionadas</CardTitle></CardHeader><CardContent>
           {notasRelacionadas.length === 0 ? <p className="text-sm text-muted-foreground">Esta factura no tiene notas de crédito o débito vinculadas.</p> : (
             <div className="rounded-xl ring-1 ring-foreground/10"><Table><TableHeader><TableRow><TableHead>Documento</TableHead><TableHead>Folio</TableHead><TableHead>Fecha</TableHead><TableHead>Estado</TableHead><TableHead className="text-right">Total</TableHead></TableRow></TableHeader><TableBody>
-              {notasRelacionadas.map((nota) => <TableRow key={nota.id}><TableCell><Link className="font-mono hover:underline" href={`/panel/${empresaId}/compras/documentos/${nota.id}`}>{nota.numeroInterno ?? nota.docTipo}</Link></TableCell><TableCell>{nota.folio ?? "—"}</TableCell><TableCell>{nota.fechaEmision}</TableCell><TableCell><Badge variant={nota.estado === "anulado" ? "destructive" : "secondary"}>{nota.estado}</Badge></TableCell><TableCell className="text-right tabular-nums">{Number(nota.montoTotal).toLocaleString("es-CL")}</TableCell></TableRow>)}
+              {notasRelacionadas.map((nota) => <TableRow key={nota.id}><TableCell><Link className="font-mono hover:underline" href={`/panel/${empresaId}/compras/documentos/${nota.id}`}>{nota.numeroInterno ?? nota.docTipo}</Link></TableCell><TableCell>{nota.folio ?? "—"}</TableCell><TableCell>{nota.fechaEmision}</TableCell><TableCell><Badge variant={nota.estado === "anulado" ? "destructive" : "secondary"}>{nota.estado}</Badge></TableCell><TableCell className="text-right tabular-nums">{formatearMonto(Number(nota.montoTotal))}</TableCell></TableRow>)}
             </TableBody></Table></div>
           )}
         </CardContent></Card>
@@ -400,7 +401,7 @@ function TablaAnticipos({ empresaId, titulo, columna, filas }: {
   return (
     <Card><CardHeader><CardTitle>{titulo}</CardTitle></CardHeader><CardContent>
       <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10"><Table><TableHeader><TableRow><TableHead>Documento</TableHead><TableHead className="text-right">{columna}</TableHead></TableRow></TableHeader><TableBody>
-        {filas.map((f) => <TableRow key={f.id}><TableCell><Link className="font-mono hover:underline" href={`/panel/${empresaId}/compras/documentos/${f.id}`}>{f.numero}</Link></TableCell><TableCell className="text-right tabular-nums">{f.monto.toLocaleString("es-CL")}</TableCell></TableRow>)}
+        {filas.map((f) => <TableRow key={f.id}><TableCell><Link className="font-mono hover:underline" href={`/panel/${empresaId}/compras/documentos/${f.id}`}>{f.numero}</Link></TableCell><TableCell className="text-right tabular-nums">{formatearMonto(f.monto)}</TableCell></TableRow>)}
       </TableBody></Table></div>
     </CardContent></Card>
   );

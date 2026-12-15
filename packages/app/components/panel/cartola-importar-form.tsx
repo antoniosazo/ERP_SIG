@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -14,10 +15,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 
-type CuentaOpcion = { id: string; label: string; bancoId: string };
+type CuentaOpcion = { id: string; label: string; bancoId: string; decimales: number };
 type FormatoOpcion = { id: string; label: string; bancoId: string };
 
-const fmt = (n: number) => n.toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 async function archivoABase64(archivo: File): Promise<string> {
   const bytes = new Uint8Array(await archivo.arrayBuffer());
@@ -47,6 +47,7 @@ export function CartolaImportarForm({
   );
 
   const cuentaSeleccionada = cuentas.find((c) => c.id === cuentaBancariaId);
+  const fmt = (n: number) => formatearMonto(n, cuentaSeleccionada?.decimales);
   const formatosDeCuenta = useMemo(
     () => formatos.filter((f) => f.bancoId === cuentaSeleccionada?.bancoId),
     [formatos, cuentaSeleccionada],

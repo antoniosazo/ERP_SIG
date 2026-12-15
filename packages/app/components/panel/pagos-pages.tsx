@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -30,7 +31,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TypographyHeading } from "@/components/ui/typography";
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 
 export async function PagosListaPage({ empresaId, tipo }: { empresaId: string; tipo: PagoTipo }) {
   const meta = PAGO_META[tipo];
@@ -225,7 +226,7 @@ export async function PagoDetallePage({
           <Dato etiqueta={`Fecha del ${meta.accion}`}>{pago.fechaPago}</Dato>
           <Dato etiqueta="Fecha de contabilización">{pago.fechaContabilizacion}</Dato>
           <Dato etiqueta="Total">{monedaExtranjera && `${monedaExtranjera} `}{fmt(total)}</Dato>
-          {monedaExtranjera && <Dato etiqueta={`Tipo de cambio del ${meta.accion}`}>{fmt(Number(pago.tipoCambio))}</Dato>}
+          {monedaExtranjera && <Dato etiqueta={`Tipo de cambio del ${meta.accion}`}>{Number(pago.tipoCambio).toLocaleString("es-CL", { maximumFractionDigits: 6 })}</Dato>}
           {tercero && <Dato etiqueta="Aplicado a documentos">{monedaExtranjera && `${monedaExtranjera} `}{fmt(aplicado)}</Dato>}
           {anticipo > 0.00001 && <Dato etiqueta="Anticipo (sin documento)">{fmt(anticipo)}</Dato>}
           {pago.referencia && <Dato etiqueta="Referencia">{pago.referencia}</Dato>}

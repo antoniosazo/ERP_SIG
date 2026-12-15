@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import { SaldoInicialDocumento } from "@/components/panel/saldo-inicial-documento";
 import { EnlaceDetalle } from "@/components/panel/enlace-detalle";
 import Link from "next/link";
@@ -271,7 +272,7 @@ export default async function DocumentoVentaDetallePage({
             <div>
               <CardTitle>Cobros aplicados</CardTitle>
               <p className="text-sm text-muted-foreground">
-                Saldo pendiente: {(saldoDoc?.saldo ?? Number(documento.montoTotal)).toLocaleString("es-CL")}
+                Saldo pendiente: {formatearMonto(saldoDoc?.saldo ?? Number(documento.montoTotal))}
               </p>
             </div>
             {puedePagar && documento.estado === "contabilizado" && (saldoDoc?.saldo ?? 0) > 0.00001 && (
@@ -295,7 +296,7 @@ export default async function DocumentoVentaDetallePage({
                         <TableCell><Link className="font-mono hover:underline" href={`/panel/${empresaId}/tesoreria/pagos-recibidos/${pago.id}`}>{pago.numeroInterno}</Link></TableCell>
                         <TableCell>{pago.fechaPago}</TableCell>
                         <TableCell><Badge variant={pago.estado === "anulado" ? "destructive" : "secondary"}>{pago.estado}</Badge></TableCell>
-                        <TableCell className="text-right tabular-nums">{Number(pago.montoAplicado).toLocaleString("es-CL")}</TableCell>
+                        <TableCell className="text-right tabular-nums">{formatearMonto(Number(pago.montoAplicado))}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -312,8 +313,8 @@ export default async function DocumentoVentaDetallePage({
             <div>
               <CardTitle>Notas de crédito</CardTitle>
               <p className="text-sm text-muted-foreground">
-                Saldo disponible: {saldoFactura.toLocaleString("es-CL")} de{" "}
-                {Number(documento.montoTotal).toLocaleString("es-CL")}
+                Saldo disponible: {formatearMonto(saldoFactura)} de{" "}
+                {formatearMonto(Number(documento.montoTotal))}
               </p>
             </div>
             {documento.estado === "contabilizado" && puedeEditar && (
@@ -360,7 +361,7 @@ export default async function DocumentoVentaDetallePage({
                           {nc.fechaEmision}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
-                          {Number(nc.montoTotal).toLocaleString("es-CL")}
+                          {formatearMonto(Number(nc.montoTotal))}
                         </TableCell>
                         <TableCell>
                           <Badge

@@ -1,9 +1,10 @@
+import { formatearMonto } from "@/lib/formato";
 import { fechasConsultaCuenta, hoyEnChile } from "@erp/shared";
 import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
 import { FiltroFechasCuentas } from "@/components/panel/filtro-fechas-cuentas";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { movimientosCuenta } from "@erp/db";
+import { movimientosCuenta, db, decimalesDeEmpresa } from "@erp/db";
 import { FilaEnlace } from "@/components/panel/fila-enlace";
 import { FlechaDetalle } from "@/components/panel/flecha-detalle";
 import { ETIQUETA_ORIGEN, rutaOrigen } from "@/lib/origen-asiento";
@@ -19,7 +20,6 @@ import { AvisoRecierre } from "@/components/panel/aviso-recierre";
 
 export const dynamic = "force-dynamic";
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
 
 export default async function LibroMayorPage({
   params,
@@ -42,6 +42,8 @@ export default async function LibroMayorPage({
 
   const r = await movimientosCuenta(empresaId, cuentaId, desde, hasta, libro);
   if (!r) notFound();
+  const { funcional: decimales } = await decimalesDeEmpresa(db, empresaId);
+  const fmt = (n: number) => formatearMonto(n, decimales);
   const { cuenta } = r;
   const filas = r.movimientos.map((m) => ({ m, acumulado: m.acumulado }));
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { Fragment, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -297,11 +298,11 @@ export function DocumentosVentaLista({
                           </TableCell>
                           <TableCell>{d.moneda}</TableCell>
                           <TableCell className="text-right tabular-nums">
-                            {Number(d.montoTotal).toLocaleString("es-CL")}
+                            {formatearMonto(Number(d.montoTotal))}
                           </TableCell>
                           <TableCell className="text-right tabular-nums">
                             {d.estado === "contabilizado" && d.clase !== "Nota de Crédito"
-                              ? d.saldo.toLocaleString("es-CL")
+                              ? formatearMonto(d.saldo)
                               : "—"}
                           </TableCell>
                           {puedeEditar && (

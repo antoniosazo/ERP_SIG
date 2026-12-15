@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { hoyEnChile } from "@erp/shared";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -48,7 +49,7 @@ type MedioForm = {
   fechaCobro: string;
 };
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 const hoy = hoyEnChile;
 const num = (s: string) => {
   const n = Number(s.replace(",", "."));

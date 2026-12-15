@@ -1,6 +1,7 @@
+import { formatearMonto } from "@/lib/formato";
 import { hoyEnChile } from "@erp/shared";
 import Link from "next/link";
-import { balanceOchoColumnas } from "@erp/db";
+import { balanceOchoColumnas, db, decimalesDeEmpresa } from "@erp/db";
 import { FlechaDetalle } from "@/components/panel/flecha-detalle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,6 @@ import { AvisoRecierre } from "@/components/panel/aviso-recierre";
 export const dynamic = "force-dynamic";
 
 const esFecha = (v: string | undefined): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
-const num = (n: number) => (Math.abs(n) < 0.005 ? "" : n.toLocaleString("es-CL"));
 
 export default async function BalancePage({
   params,
@@ -31,6 +31,9 @@ export default async function BalancePage({
   const completo = sp.vista !== "comprobacion";
   const { aplicaIfrs, libro, sufijo, porRecerrar } = await libroDeLaConsulta(empresaId, sp.libro);
   const b = await balanceOchoColumnas(empresaId, hasta, libro);
+  const { funcional: decimales } = await decimalesDeEmpresa(db, empresaId);
+  // En blanco solo lo que de verdad es cero.
+  const num = (n: number) => (Math.abs(n) < 0.00005 ? "" : formatearMonto(n, decimales));
   const base = `/panel/${empresaId}/informes/balance`;
   const enlaceVista = (v: string) => `${base}?hasta=${hasta}&vista=${v}${sufijo}`;
   const todoCuadra = Object.values(b.cuadra).every(Boolean);

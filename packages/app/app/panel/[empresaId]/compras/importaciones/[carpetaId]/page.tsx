@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -23,7 +24,7 @@ import { TypographyHeading } from "@/components/ui/typography";
 
 export const dynamic = "force-dynamic";
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 
 export default async function CarpetaImportacionPage({ params }: { params: Promise<{ empresaId: string; carpetaId: string }> }) {
   const { empresaId, carpetaId } = await params;
@@ -198,7 +199,7 @@ export default async function CarpetaImportacionPage({ params }: { params: Promi
                       <TableCell className="text-right tabular-nums">{fmt(f.cantidad)}</TableCell>
                       <TableCell className="text-right tabular-nums">{fmt(f.valor)}</TableCell>
                       <TableCell className="text-right tabular-nums">{fmt(f.asignado)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{fmt(Math.round(((f.valor + f.asignado) / f.cantidad) * 100) / 100)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmt((f.valor + f.asignado) / f.cantidad)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

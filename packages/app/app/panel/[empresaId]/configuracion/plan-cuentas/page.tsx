@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import { notFound } from "next/navigation";
 import { fechasConsultaCuenta, hoyEnChile } from "@erp/shared";
 import { obtenerAccesoEmpresa, exigirVerRuta } from "@/lib/auth-helpers";
@@ -49,11 +50,11 @@ export default async function PlanCuentasPage({
       />
       <AvisoRecierre anios={porRecerrar} />
       <p className={`text-xs ${descuadre === 0 ? "text-muted-foreground" : "text-destructive"}`}>
-        Cuadratura al {hasta}: diferencia = {descuadre.toLocaleString("es-CL", { maximumFractionDigits: 4 })}{" "}
+        Cuadratura al {hasta}: diferencia = {formatearMonto(descuadre)}{" "}
         {descuadre === 0 ? "✔ (debe = haber)" : "✘ el plan no cuadra"}
         {/* Con un cierre antiguo que juntó los libros, el monto no es de un año sin cerrar: lo explica el aviso. */}
         {sinCerrar !== 0 && porRecerrar.length === 0 &&
-          `. Incluye ${sinCerrar > 0 ? "una pérdida" : "una utilidad"} de ${Math.abs(sinCerrar).toLocaleString("es-CL", { maximumFractionDigits: 4 })} de ejercicios anteriores sin cerrar, que no está en ninguna cuenta.`}
+          `. Incluye ${sinCerrar > 0 ? "una pérdida" : "una utilidad"} de ${formatearMonto(Math.abs(sinCerrar))} de ejercicios anteriores sin cerrar, que no está en ninguna cuenta.`}
       </p>
       {aplicaIfrs && <SelectorLibro libro={libro} enlace={(l) => `/panel/${empresaId}/configuracion/plan-cuentas?hasta=${hasta}&libro=${l}`} />}
       <PlanCuentasManager

@@ -1,5 +1,6 @@
+import { formatearMonto } from "@/lib/formato";
 import { hoyEnChile } from "@erp/shared";
-import { estadoResultados, type FilaResultado } from "@erp/db";
+import { estadoResultados, type FilaResultado, db, decimalesDeEmpresa } from "@erp/db";
 import { FlechaDetalle } from "@/components/panel/flecha-detalle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -12,7 +13,6 @@ import { libroDeLaConsulta } from "@/lib/libro-informe";
 export const dynamic = "force-dynamic";
 
 const esFecha = (v: string | undefined): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
-const fmt = (n: number) => n.toLocaleString("es-CL");
 
 export default async function EstadoResultadosPage({
   params,
@@ -28,6 +28,8 @@ export default async function EstadoResultadosPage({
   const desde = esFecha(sp.desde) ? sp.desde : `${hasta.slice(0, 4)}-01-01`;
   const { aplicaIfrs, libro, sufijo } = await libroDeLaConsulta(empresaId, sp.libro);
   const er = await estadoResultados(empresaId, desde, hasta, libro);
+  const { funcional: decimales } = await decimalesDeEmpresa(db, empresaId);
+  const fmt = (n: number) => formatearMonto(n, decimales);
   const ingresosTotal = er.ingresos.total;
   const pct = (n: number) => (ingresosTotal !== 0 ? `${((n / ingresosTotal) * 100).toFixed(1)}%` : "");
 

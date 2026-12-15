@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { WorkflowIcon } from "lucide-react";
@@ -19,7 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { cn } from "@/lib/utils";
 
 const pesos = (v: string) =>
-  Number(v).toLocaleString("es-CL", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  formatearMonto(Number(v));
 const ALTO_SOCIO = 76;
 const ETIQUETA_ESTADO: Record<string, string> = {
   borrador: "Borrador",

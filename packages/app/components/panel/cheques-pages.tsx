@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -20,7 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TypographyHeading } from "@/components/ui/typography";
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 
 export async function ChequesPage({ empresaId, estado }: { empresaId: string; estado?: string }) {
   const filtro = ["en_cartera", "depositado", "protestado", "emitidos", "todos"].includes(estado ?? "")

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { EnlaceDetalle } from "@/components/panel/enlace-detalle";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -86,7 +87,7 @@ export type ActivoFijoDetalle = {
   }[];
 };
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 
 export function ActivoFijoFicha({
   empresaId,

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -13,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 const fecha = (iso: string) => iso.split("-").reverse().join("-");
 // Misma precisión que el servidor: el botón no se habilita para algo que se va a rechazar.
 const sumar = (xs: { monto: number }[]) => xs.reduce((a, x) => a + Math.round(x.monto * 10_000), 0) / 10_000;

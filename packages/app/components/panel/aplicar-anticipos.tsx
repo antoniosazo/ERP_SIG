@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { useEffect, useState } from "react";
 import type { AnticipoDisponible } from "@erp/db";
 import { anticiposDisponiblesAction } from "@/lib/actions/compras";
@@ -10,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 export type AnticipoAplicado = { anticipoId: string; monto: number };
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 // Solo limpia el ruido de sumar: los decimales de cada moneda los valida el servidor.
 const redondear = (n: number) => Math.round(n * 1e4) / 1e4;
 

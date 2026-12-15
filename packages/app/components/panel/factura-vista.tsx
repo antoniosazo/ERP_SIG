@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import type { FacturaDatos } from "@/lib/factura-vista";
 import { descargarPdfFactura } from "@/lib/pdf-dte";
 
-const clp = (n: number) => n.toLocaleString("es-CL");
+const clp = (n: number) => formatearMonto(n);
 
 function Dato({ etiqueta, children }: { etiqueta: string; children: ReactNode }) {
   return (

@@ -35,7 +35,7 @@ export default async function CartolasPage({
           </>
         }
       />
-      <CartolasLista empresaId={empresaId} cartolas={cartolas} cuentaNombre={(id) => nombrePorCuenta.get(id) ?? "—"} />
+      <CartolasLista empresaId={empresaId} cartolas={cartolas} cuentaNombre={(id) => nombrePorCuenta.get(id) ?? "—"} cuentaDecimales={(id) => cuentas.find((c) => c.id === id)?.monedaDecimales ?? 0} />
     </>
   );
 }

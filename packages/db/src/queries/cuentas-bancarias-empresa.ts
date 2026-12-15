@@ -26,6 +26,7 @@ export async function listarCuentasBancariasEmpresa(empresaId: string) {
       alias: cuentasBancarias.alias,
       monedaId: cuentasBancarias.monedaId,
       monedaCodigo: monedas.codigo,
+      monedaDecimales: monedas.decimales,
       cuentaContableId: cuentasBancarias.cuentaContableId,
       cuentaCodigo: planCuentas.codigoCuenta,
       cuentaNombre: planCuentas.nombreCuenta,

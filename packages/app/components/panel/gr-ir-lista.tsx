@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { Fragment } from "react";
 import Link from "next/link";
 import {
@@ -21,7 +22,7 @@ export type EntradaGrIr = {
   valorPendiente: number;
 };
 
-const clp = (v: number) => v.toLocaleString("es-CL", { maximumFractionDigits: 0 });
+const clp = (v: number) => formatearMonto(v);
 
 export function GrIrLista({ empresaId, entradas }: { empresaId: string; entradas: EntradaGrIr[] }) {
   const total = entradas.reduce((a, e) => a + e.valorPendiente, 0);

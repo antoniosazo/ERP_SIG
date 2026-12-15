@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { BanknoteIcon } from "lucide-react";
@@ -68,8 +69,8 @@ export function PedirAnticipoDialog({ empresaId, pedidoId, datos }: { empresaId:
             <DialogTitle>Pedir anticipo</DialogTitle>
             <DialogDescription>
               Registra la factura de anticipo del proveedor (sin IVA) y la contabiliza. Después se paga como cualquier
-              factura. Orden: {datos.total.toLocaleString("es-CL")} {datos.moneda}; disponible para anticipo:{" "}
-              {queda.toLocaleString("es-CL")}.
+              factura. Orden: {formatearMonto(datos.total)} {datos.moneda}; disponible para anticipo:{" "}
+              {formatearMonto(queda)}.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 sm:grid-cols-2">

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { Fragment, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -177,8 +178,8 @@ export function DocumentosCompraLista({
                       <TableCell><TerceroEnlace empresaId={empresaId} terceroId={d.terceroId}>{d.proveedor}</TerceroEnlace></TableCell>
                       <TableCell>{d.fechaEmision}</TableCell>
                       <TableCell><span className={vencida ? "font-medium text-destructive" : "text-muted-foreground"}>{d.fechaVencimiento ?? "—"}</span>{vencida && <Badge variant="destructive" className="ml-2">Vencida</Badge>}</TableCell>
-                      <TableCell>{d.moneda}</TableCell><TableCell className="text-right tabular-nums">{Number(d.montoTotal).toLocaleString("es-CL")}</TableCell>
-                      <TableCell className="text-right tabular-nums">{d.estado === "contabilizado" && d.docTipo !== "nota_credito" ? d.saldo.toLocaleString("es-CL") : "—"}</TableCell>
+                      <TableCell>{d.moneda}</TableCell><TableCell className="text-right tabular-nums">{formatearMonto(Number(d.montoTotal))}</TableCell>
+                      <TableCell className="text-right tabular-nums">{d.estado === "contabilizado" && d.docTipo !== "nota_credito" ? formatearMonto(d.saldo) : "—"}</TableCell>
                       {puedeEditar && <TableCell className="text-right"><div className="flex justify-end gap-1">
                         {d.estado === "borrador" && (d.puedeReintentar ? <Button type="button" size="xs" variant="secondary" disabled={isPending} onClick={() => reintentar(d.id)}>Reintentar</Button> : <Button asChild size="xs" variant="secondary"><Link href={detalleHref(d.id)}>Completar</Link></Button>)}
                         {d.estado === "borrador" && <Button type="button" size="xs" variant="destructive" onClick={() => setDescartarId(d.id)}>Descartar</Button>}

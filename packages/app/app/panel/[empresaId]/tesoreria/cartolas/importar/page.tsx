@@ -26,7 +26,7 @@ export default async function ImportarCartolaPage({
       />
       <CartolaImportarForm
         empresaId={empresaId}
-        cuentas={cuentas.map((c) => ({ id: c.id, label: `${c.bancoNombre} — ${c.numeroCuenta}${c.alias ? ` (${c.alias})` : ""}`, bancoId: c.bancoId }))}
+        cuentas={cuentas.map((c) => ({ id: c.id, label: `${c.bancoNombre} — ${c.numeroCuenta}${c.alias ? ` (${c.alias})` : ""}`, bancoId: c.bancoId, decimales: c.monedaDecimales }))}
         formatos={formatos.filter((f) => f.activo).map((f) => ({ id: f.id, label: f.nombre, bancoId: f.bancoId }))}
       />
     </>

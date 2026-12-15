@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -85,7 +86,7 @@ export function EmitirNotaCreditoBoton({
             <p className="text-sm text-muted-foreground">
               Se creará una nota de crédito en borrador referenciando esta factura. Las líneas
               se ajustarán proporcionalmente al monto indicado y podrás revisarlas antes de contabilizar.
-              Saldo disponible: {saldo.toLocaleString("es-CL")}.
+              Saldo disponible: {formatearMonto(saldo)}.
             </p>
             <div className="space-y-2">
               <Label>Monto de la nota de crédito</Label>

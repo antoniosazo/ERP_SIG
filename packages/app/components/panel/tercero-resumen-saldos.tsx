@@ -1,9 +1,10 @@
+import { formatearMonto } from "@/lib/formato";
 import { hoyEnChile } from "@erp/shared";
 import { saldosDeTerceros } from "@erp/db";
 import { FlechaDetalle } from "@/components/panel/flecha-detalle";
 import { Card, CardContent } from "@/components/ui/card";
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 
 /**
  * Nivel 1 (ficha del socio): solo el resumen de saldos. La flecha abre el nivel 2, el detalle de

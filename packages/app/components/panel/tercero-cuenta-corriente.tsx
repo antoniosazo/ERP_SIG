@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import { hoyEnChile } from "@erp/shared";
 import Link from "next/link";
 import { cuentaCorrienteTercero, type DocumentoAbierto } from "@erp/db";
@@ -7,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ETIQUETA_ORIGEN, rutaOrigen } from "@/lib/origen-asiento";
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 const hoy = hoyEnChile;
 
 function Indicador({ etiqueta, valor, nota, peligro }: { etiqueta: string; valor: number; nota?: string; peligro?: boolean }) {

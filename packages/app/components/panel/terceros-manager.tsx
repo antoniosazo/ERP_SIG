@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { Fragment, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -155,7 +156,7 @@ export function TercerosManager({
                                     />
                                   )}
                                   <span className={v === 0 ? "text-muted-foreground" : undefined}>
-                                    {v === 0 ? "—" : Math.abs(v).toLocaleString("es-CL")}
+                                    {v === 0 ? "—" : formatearMonto(Math.abs(v))}
                                   </span>
                                   {v < 0 && <span className="text-xs text-muted-foreground">(a favor)</span>}
                                 </div>

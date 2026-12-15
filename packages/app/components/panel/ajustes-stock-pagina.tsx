@@ -1,3 +1,4 @@
+import { formatearMonto } from "@/lib/formato";
 import { hoyEnChile, type AjusteStockClase } from "@erp/shared";
 import Link from "next/link";
 import {
@@ -106,7 +107,7 @@ export async function AjustesStockPagina({ empresaId, clase }: { empresaId: stri
                       </div>
                     ))}
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">${num(d.montoTotal, 0)}</TableCell>
+                  <TableCell className="text-right tabular-nums">${formatearMonto(d.montoTotal)}</TableCell>
                   <TableCell>
                     <Badge variant={d.estado === "anulado" ? "secondary" : "default"}>{d.estado}</Badge>
                     {d.motivoAnulacion && <div className="text-xs text-muted-foreground">{d.motivoAnulacion}</div>}

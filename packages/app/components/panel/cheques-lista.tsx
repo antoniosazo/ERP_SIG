@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearMonto } from "@/lib/formato";
 import { hoyEnChile } from "@erp/shared";
 import { EnlaceDetalle } from "@/components/panel/enlace-detalle";
 import Link from "next/link";
@@ -36,7 +37,7 @@ export type ChequeFila = {
 };
 type Opcion = { id: string; label: string };
 
-const fmt = (n: number) => n.toLocaleString("es-CL");
+const fmt = (n: number) => formatearMonto(n);
 const hoy = hoyEnChile;
 const ETIQUETA: Record<string, string> = {
   en_cartera: "En cartera",
