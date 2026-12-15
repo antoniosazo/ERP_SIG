@@ -11,8 +11,8 @@ test("A1: con una clave equivocada no entra y avisa", async ({ page }) => {
   await expect(page).toHaveURL(/\/login/);
 });
 
-test("A1: el contador entra directo a su empresa", async ({ page }) => {
-  await ingresar(page, "contador");
+test("A1: quien tiene una sola empresa entra directo a ella", async ({ page }) => {
+  await ingresar(page, "asistente");
   await page.waitForURL(/\/(entrar|panel)\//, { timeout: 45_000 });
   await expect(page).toHaveURL(new RegExp(`/(entrar|panel)/${semilla().empresaId}`));
   await verPanel(page);
@@ -22,4 +22,12 @@ test("A1: el contador entra directo a su empresa", async ({ page }) => {
 test("A2: sin sesión, el panel manda a iniciar sesión", async ({ page }) => {
   await page.goto(`/panel/${semilla().empresaId}`);
   await expect(page).toHaveURL(/\/login/);
+});
+
+// A2: un usuario con perfil de asistente no puede crear asientos: la pantalla ni existe para él.
+test("A2: el asistente no puede crear asientos", async ({ page }) => {
+  await ingresar(page, "asistente");
+  await verPanel(page, "/contabilidad/asientos/nuevo");
+  await expect(page.getByRole("heading", { name: "404" })).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByRole("button", { name: "Contabilizar" })).toHaveCount(0);
 });
