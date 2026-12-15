@@ -144,8 +144,10 @@ test("C6: una cuenta de clientes sin socio no se contabiliza", async ({ page }) 
   const f = await nuevoAsiento(page, { lineas: [{ cuenta: "1.1.2", debe: "3000" }, { cuenta: "4.1.2", haber: "3000" }] });
   await expect(f.getByText("Esta cuenta exige socio")).toBeVisible();
   await f.getByRole("button", { name: "Contabilizar" }).click();
+  await expect(f.getByText(/exige socio|socio/i).first()).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(1500);
   await expect(f.getByText("Contabilizado", { exact: true })).toHaveCount(0);
-  await expect(f.getByText(/socio|tercero/i).first()).toBeVisible();
+  await expect(f.getByText(/Asiento N° \d+ contabilizado/)).toHaveCount(0);
 });
 
 test("C8: en pesos no se admiten centavos", async ({ page }) => {
@@ -174,5 +176,14 @@ test("A3: cada empresa muestra solo sus propios asientos", async ({ page }) => {
   await expect(f.getByText(/V-0000/)).toHaveCount(0);
   // Los clientes también son de cada empresa.
   await verPanel(page, "/maestros/terceros", "cierre");
-  await expect(pantalla(page).getByText("Cliente Prueba SA")).toHaveCount(0);
+  const t = pantalla(page);
+  // El grupo parte plegado: si no hay clientes ni aparece su encabezado, y si lo hay se despliega y no debe haber filas de Cobros.
+  const grupo = t.getByText(/^Cliente \(\d+\)$/);
+  await t.getByText("Terceros").first().waitFor({ timeout: 40_000 }).catch(() => {});
+  if (await grupo.count()) await grupo.click();
+  await expect(t.getByText("Cliente Prueba SA")).toHaveCount(0);
+  await verPanel(page, "/maestros/terceros", "cobros");
+  const c = pantalla(page);
+  await c.getByText(/^Cliente \(\d+\)$/).click({ timeout: 40_000 });
+  await expect(c.getByText("Cliente Prueba SA").first()).toBeVisible();
 });

@@ -114,3 +114,13 @@ test("K4: dar de baja por castigo deja el activo dado de baja y cancela su valor
   await expect(a.getByText("Contabilizado", { exact: true }).first()).toBeVisible({ timeout: 40_000 });
   await expect(celdaAsiento(a, "1.2.1", "haber")).toHaveText("1.200.000");
 });
+
+test("M10: el año en curso no se puede cerrar en activos fijos y se explica por qué", async ({ page }) => {
+  await verPanel(page, "/activos-fijos/cierre?anio=2026", "activos");
+  const f = pantalla(page);
+  await expect(f.getByText("No se puede cerrar todavía:")).toBeVisible({ timeout: 40_000 });
+  await expect(f.getByText(/Hay meses sin bloquear en 2026/)).toBeVisible();
+  await expect(f.getByText(/aún no termina: se puede cerrar desde el 1 de enero de 2027/)).toBeVisible();
+  await expect(f.getByRole("button", { name: /Cerrar ejercicio/ })).toHaveCount(0);
+  await expect(f.getByText("No cerrado")).toBeVisible();
+});

@@ -117,38 +117,38 @@ test("I4: un traslado entre almacenes no cambia el stock total", async ({ page }
 });
 
 test("I5: el kardex recalcula el costo promedio y su saldo valorizado cuadra con Existencias", async ({ page }) => {
-  // Dos compras de Válvula a distinto costo: 10 a 1.000 y 10 a 2.000 dejan 20 a 1.500.
-  for (const costo of ["1000", "2000"]) {
-    const { f, d } = await nuevoAjuste(page, { clase: "entradas", concepto: "Inventario inicial", producto: "Válvula", cantidad: "10", costo });
+  // Dos compras de Válvula a distinto costo: 10 a 1.000 y 30 a 2.000 dejan 40 a 1.750 (un promedio simple daría 1.500).
+  for (const [cantidad, costo] of [["10", "1000"], ["30", "2000"]]) {
+    const { f, d } = await nuevoAjuste(page, { clase: "entradas", concepto: "Inventario inicial", producto: "Válvula", cantidad: cantidad!, costo: costo! });
     await d.getByRole("button", { name: "Registrar entrada" }).click();
     await expect(f.getByText(/Entrada .* registrada/)).toBeVisible({ timeout: 20_000 });
   }
   const valvula = await stockDe(page, "Válvula");
-  await expect(valvula.cantidad).toHaveText("20");
-  await expect(valvula.costo).toHaveText("1.500");
-  await expect(valvula.valor).toHaveText("30.000");
-  // Bomba 12.000 + Válvula 30.000: el valor total del inventario.
-  await expect(valvula.total).toHaveText("42.000");
+  await expect(valvula.cantidad).toHaveText("40");
+  await expect(valvula.costo).toHaveText("1.750");
+  await expect(valvula.valor).toHaveText("70.000");
+  // Bomba 12.000 + Válvula 70.000: el valor total del inventario.
+  await expect(valvula.total).toHaveText("82.000");
 
-  // El kardex de la válvula: su saldo final es 20 unidades a 1.500.
+  // El kardex de la válvula: su saldo final es 40 unidades a 1.750.
   const href = await valvula.f.locator("tr", { hasText: "Válvula" }).getByRole("link").first().getAttribute("href");
   await verPanel(page, href!.replace(/^\/panel\/[^/]+/, ""), "inventario");
   const k = pantalla(page);
   await expect(k.getByText(/Kardex — .*Válvula/)).toBeVisible({ timeout: 40_000 });
   const filas = k.locator("tbody tr");
   await expect(filas).toHaveCount(2);
-  // Saldo en unidades y costo promedio tras cada compra: 10 a 1.000 y luego 20 a 1.500.
+  // Saldo en unidades y costo promedio tras cada compra: 10 a 1.000 y luego 40 a 1.750.
   const saldos = await filas.evaluateAll((trs) => trs.map((tr) => { const t = tr.querySelectorAll("td"); return `${t[t.length - 3]!.innerText} a ${t[t.length - 1]!.innerText}`; }));
-  expect([...saldos].sort()).toEqual(["10 a 1.000", "20 a 1.500"]);
+  expect([...saldos].sort()).toEqual(["10 a 1.000", "40 a 1.750"]);
 
-  // El saldo de la cuenta Existencias (mayor) es el mismo valor total: 42.000.
+  // El saldo de la cuenta Existencias (mayor) es el mismo valor total: 82.000.
   await verPanel(page, "/configuracion/plan-cuentas", "inventario");
   const p = pantalla(page);
   await p.getByRole("button", { name: "Expandir todo" }).click({ timeout: 40_000 });
   const m = await p.getByTitle("Ver detalle de movimientos de 1.1.5").getAttribute("href");
   await verPanel(page, m!.replace(/^\/panel\/[^/]+/, "").replace(/\?.*$/, ""), "inventario");
   const g = pantalla(page);
-  await expect(g.getByText("Saldo final", { exact: true }).locator("xpath=following-sibling::*[1]")).toHaveText("42.000", { timeout: 40_000 });
+  await expect(g.getByText("Saldo final", { exact: true }).locator("xpath=following-sibling::*[1]")).toHaveText("82.000", { timeout: 40_000 });
 });
 
 test("I6: una cuenta de orden como contrapartida de un ajuste se rechaza", async ({ page }) => {
