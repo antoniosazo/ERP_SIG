@@ -14,6 +14,8 @@ const disponible = !!process.env.PLATAFORMA_DATABASE_URL && !!process.env.FIRMAS
 describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres local configurado" }, () => {
   const sufijo = Date.now().toString().slice(-7);
   const ctx = { usuarioId: "00000000-0000-4000-8000-000000000006", usuarioNombre: "Prueba" } as never;
+  /** Un ejercicio solo se cierra cuando terminó: las pruebas cierran años por venir. */
+  const HOY = "2099-01-01";
   let m: typeof import("../index");
   let firma: string;
   let empresa: string;
@@ -62,7 +64,7 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
     (await m.db.select().from(m.periodosContables).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, anio), eq(m.periodosContables.mes, mes))))[0]!;
   const poner = async (anio: number, mes: number, estado: CambiarEstadoPeriodoInput["estado"]) =>
     m.cambiarEstadoPeriodo((await periodo(anio, mes)).id, empresa, { estado, motivo: "Prueba" });
-  const cerrar = () => m.cerrarEjercicio(empresa, { anio: 2026, cuentaResultadoId: resultado }, ctx);
+  const cerrar = () => m.cerrarEjercicio(empresa, { anio: 2026, cuentaResultadoId: resultado }, ctx, { hoy: HOY });
   const reabrir = () => m.reabrirEjercicio(empresa, 2026, "Corregir", ctx);
   const ABIERTOS = ["Desbloqueado", "Bloqueado excepto ventas", "Período de cierre"] as const;
 
@@ -106,7 +108,7 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
         // Un rango de dos años tampoco pierde el año cerrado.
         assert.equal((await m.estadoResultados(empresa, "2026-01-01", "2027-12-31")).resultado, -100);
         // La pantalla del cierre muestra lo mismo, cerrado o no.
-        const pantalla = await m.estadoCierreEjercicio(empresa, 2026);
+        const pantalla = await m.estadoCierreEjercicio(empresa, 2026, undefined, HOY);
         assert.equal(pantalla.resultado, -100);
         assert.equal(pantalla.totalGastos, 100);
         assert.equal(pantalla.lineas.length, 1);
@@ -245,7 +247,7 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
   test("el cierre espera a los asientos del año que se están registrando", { skip: process.env.FIRMAS_DB_POOL_MAX === "1" }, async () => {
     await m.conFirma(firma, async () => {
       await reabrir();
-      const antes = (await m.estadoCierreEjercicio(empresa, 2026)).resultado;
+      const antes = (await m.estadoCierreEjercicio(empresa, 2026, undefined, HOY)).resultado;
       let cierre!: ReturnType<typeof cerrar>;
       await m.db.transaction(async (tx) => {
         const [gasto] = await tx.select().from(m.asientosContables).where(and(eq(m.asientosContables.empresaId, empresa), eq(m.asientosContables.glosa, "Gasto")));
@@ -290,7 +292,7 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
 
   test("el cierre deja las cuentas en cero, con fracciones antiguas, y queda en moneda funcional", async () => {
     await m.conFirma(firma, async () => {
-      if ((await m.estadoCierreEjercicio(empresa, 2026)).cierre?.estado !== "contabilizado") await cerrar();
+      if ((await m.estadoCierreEjercicio(empresa, 2026, undefined, HOY)).cierre?.estado !== "contabilizado") await cerrar();
       const [empresaFila] = await m.db.select().from(m.empresas).where(eq(m.empresas.id, empresa));
       const [usd] = await m.db.select().from(m.monedas).where(and(isNull(m.monedas.empresaId), eq(m.monedas.codigo, "USD")));
       const plan = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.empresaId, empresa));
@@ -306,7 +308,7 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
         linea(ingresos[1]!.id, "500", "0"), linea(imputable("Activo"), "0", "500"),
       ]);
       await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, 2027)));
-      const cierre = await m.cerrarEjercicio(empresa, { anio: 2027, cuentaResultadoId: resultado }, ctx);
+      const cierre = await m.cerrarEjercicio(empresa, { anio: 2027, cuentaResultadoId: resultado }, ctx, { hoy: HOY });
       const [fila] = await m.db.select().from(m.cierresEjercicio).where(eq(m.cierresEjercicio.id, cierre.cierre.id));
       const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, fila!.asientoId!));
       assert.ok(lineas.every((l) => l.monedaOrigenId === empresaFila!.monedaFuncionalId));
@@ -323,18 +325,18 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
     await m.conFirma(firma, async () => {
       // Las pruebas anteriores los dejan cerrados; corriendo esta sola, se cierran aquí.
       for (const anio of [2026, 2027]) {
-        if ((await m.estadoCierreEjercicio(empresa, anio)).cierre?.estado === "contabilizado") continue;
+        if ((await m.estadoCierreEjercicio(empresa, anio, undefined, HOY)).cierre?.estado === "contabilizado") continue;
         await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, anio)));
-        await m.cerrarEjercicio(empresa, { anio, cuentaResultadoId: resultado }, ctx);
+        await m.cerrarEjercicio(empresa, { anio, cuentaResultadoId: resultado }, ctx, { hoy: HOY });
       }
       await m.generarEjercicio(empresa, 2028);
       await m.generarEjercicio(empresa, 2029);
       await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, 2028)));
-      const bloqueosDe2029 = async () => (await m.estadoCierreEjercicio(empresa, 2029)).bloqueos.filter((b) => b.includes("2028"));
+      const bloqueosDe2029 = async () => (await m.estadoCierreEjercicio(empresa, 2029, undefined, HOY)).bloqueos.filter((b) => b.includes("2028"));
       assert.equal((await bloqueosDe2029()).length, 1);
 
       const asientosDe2028 = async () => (await m.db.select().from(m.asientosContables).where(and(eq(m.asientosContables.empresaId, empresa), eq(m.asientosContables.anio, 2028)))).length;
-      const cerrar2028 = () => m.cerrarEjercicio(empresa, { anio: 2028, cuentaResultadoId: resultado }, ctx);
+      const cerrar2028 = () => m.cerrarEjercicio(empresa, { anio: 2028, cuentaResultadoId: resultado }, ctx, { hoy: HOY });
       const cierre = await cerrar2028();
       assert.equal(cierre.resultado, 0);
       assert.equal(cierre.correlativoAsiento, null);
@@ -363,7 +365,7 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
       await cerrar2028();
 
       await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, 2029)));
-      await m.cerrarEjercicio(empresa, { anio: 2029, cuentaResultadoId: resultado }, ctx);
+      await m.cerrarEjercicio(empresa, { anio: 2029, cuentaResultadoId: resultado }, ctx, { hoy: HOY });
     });
   });
 
@@ -425,7 +427,7 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
 
       await m.generarEjercicio(empresa, 2030);
       await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, 2030)));
-      const cerrar2030 = () => m.cerrarEjercicio(empresa, { anio: 2030, cuentaResultadoId: resultado }, ctx);
+      const cerrar2030 = () => m.cerrarEjercicio(empresa, { anio: 2030, cuentaResultadoId: resultado }, ctx, { hoy: HOY });
       const cierre = await cerrar2030();
       assert.equal(cierre.resultado, -50);
       const deCierre = async (origen: string) => (await m.db.select().from(m.asientosContables)
@@ -472,7 +474,7 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
       await m.db.insert(m.asientosLineas).values(lineas.map(({ id: _i, ...l }) => ({ ...l, asientoId: nuevo.id })));
       const cerrarAnio = async (anio: number) => {
         await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, anio)));
-        await m.cerrarEjercicio(empresa, { anio, cuentaResultadoId: resultado }, ctx);
+        await m.cerrarEjercicio(empresa, { anio, cuentaResultadoId: resultado }, ctx, { hoy: HOY });
       };
       // Los años intermedios, para poder cerrar 2032.
       await cerrarAnio(2030);
@@ -507,6 +509,17 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
       const activo = lineas.find((l) => Number(l.montoHaberFuncional) > 0)!.cuentaId;
       const deBalance = (await m.movimientosCuenta(empresa, activo, "2040-01-01", "2041-12-31"))!;
       assert.equal(deBalance.movimientos[1]!.acumulado, deBalance.movimientos[0]!.acumulado - 100);
+    });
+  });
+
+  test("un ejercicio no se cierra antes de que termine", async () => {
+    await m.conFirma(firma, async () => {
+      const aviso = (hoy: string) => m.estadoCierreEjercicio(empresa, 2040, undefined, hoy).then((e) => e.bloqueos.filter((b) => b.includes("aún no termina")));
+      assert.equal((await aviso("2040-01-01")).length, 1);
+      assert.match((await aviso("2040-12-31"))[0]!, /desde el 1 de enero de 2041/);
+      assert.equal((await aviso("2041-01-01")).length, 0);
+      const deActivos = (hoy: string) => m.estadoCierreActivoFijo(empresa, "Tributario", 2040, hoy).then((e) => e.bloqueos.filter((b) => b.includes("aún no termina")).length);
+      assert.deepEqual([await deActivos("2040-12-31"), await deActivos("2041-01-01")], [1, 0]);
     });
   });
 });

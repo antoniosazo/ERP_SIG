@@ -53,7 +53,7 @@ export default async function CierreEjercicioPage({
     <>
       <TypographyHeading
         title="Cierre de ejercicio"
-        description="Deja en cero las cuentas de Ingresos y Costos y Gastos del año y traspasa el resultado a Patrimonio. Solo Administrador. Requiere los 12 meses del año bloqueados y el ejercicio anterior ya cerrado. Un año sin movimientos de resultado se cierra sin asiento."
+        description="Deja en cero las cuentas de Ingresos y Costos y Gastos del año y traspasa el resultado a Patrimonio. Solo Administrador. Requiere que el año haya terminado, los 12 meses bloqueados y el ejercicio anterior ya cerrado. Un año sin movimientos de resultado se cierra sin asiento."
       />
 
       <AvisoRecierre anios={porRecerrar} />

@@ -28,6 +28,8 @@ export async function estadoCierreActivoFijo(
   empresaId: string,
   libro: LibroContable,
   anio: number,
+  /** Solo para pruebas: la fecha de hoy. */
+  hoy = hoyEnChile(),
 ): Promise<EstadoCierreActivoFijo> {
   const bloqueos: string[] = [];
   const periodos = await listarPeriodos(empresaId);
@@ -87,6 +89,8 @@ export async function estadoCierreActivoFijo(
     .where(and(eq(activosFijosCierres.empresaId, empresaId), eq(activosFijosCierres.libro, libro), eq(activosFijosCierres.anio, anio)));
   if (cierreRow?.estado === "contabilizado") {
     bloqueos.push(`El ejercicio ${anio} de ${libro} ya está cerrado. Reábrelo si necesitas corregirlo.`);
+  } else if (hoy <= `${anio}-12-31`) {
+    bloqueos.push(`El ejercicio ${anio} aún no termina: se puede cerrar desde el 1 de enero de ${anio + 1}.`);
   }
 
   return {
@@ -114,9 +118,10 @@ export async function cerrarEjercicioActivoFijo(
   empresaId: string,
   input: CerrarEjercicioActivoFijoInput,
   ctx?: AuditoriaCtx,
+  opciones: { hoy?: string } = {},
 ) {
   return db.transaction(async (tx) => {
-    const estado = await estadoCierreActivoFijo(empresaId, input.libro, input.anio);
+    const estado = await estadoCierreActivoFijo(empresaId, input.libro, input.anio, opciones.hoy);
     if (estado.bloqueos.length) throw new Error(estado.bloqueos[0]);
 
     const filas = await cuadroEvolucion(empresaId, input.libro, input.anio);

@@ -67,7 +67,13 @@ const sumar = (lineas: LineaCierre[], clase: LineaCierre["clase"], libro: "Tribu
  * (períodos abiertos, año anterior sin cerrar, año ya cerrado). Misma lectura que usa
  * `cerrarEjercicio` para validar, así la UI puede mostrar el motivo antes de intentarlo.
  */
-export async function estadoCierreEjercicio(empresaId: string, anio: number, exec: Pick<typeof db, "select"> | Tx = db): Promise<EstadoCierreEjercicio> {
+export async function estadoCierreEjercicio(
+  empresaId: string,
+  anio: number,
+  exec: Pick<typeof db, "select"> | Tx = db,
+  /** Solo para pruebas: la fecha de hoy. */
+  hoy = hoyEnChile(),
+): Promise<EstadoCierreEjercicio> {
   const bloqueos: string[] = [];
   const periodos = await listarPeriodos(empresaId, exec);
   const delAnio = periodos.filter((p) => p.anio === anio);
@@ -95,6 +101,9 @@ export async function estadoCierreEjercicio(empresaId: string, anio: number, exe
     .where(and(eq(cierresEjercicio.empresaId, empresaId), eq(cierresEjercicio.anio, anio)));
   if (cierreRow?.estado === "contabilizado") {
     bloqueos.push(`El ejercicio ${anio} ya está cerrado. Reábrelo si necesitas corregirlo.`);
+  } else if (hoy <= `${anio}-12-31`) {
+    // Bloquear los 12 meses no basta: todavía se pueden dar de baja y registrar movimientos de otro mes.
+    bloqueos.push(`El ejercicio ${anio} aún no termina: se puede cerrar desde el 1 de enero de ${anio + 1}.`);
   }
 
   const plan = await listarPlanCuentasDeEmpresa(empresaId, exec);
@@ -246,7 +255,7 @@ async function contabilizarCierre(tx: Tx, empresaId: string, input: CerrarEjerci
   return { id: asiento.id, correlativo };
 }
 
-export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioInput, ctx: AuditoriaCtx) {
+export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioInput, ctx: AuditoriaCtx, opciones: { hoy?: string } = {}) {
   return db.transaction(async (tx) => {
     // Espera a las operaciones en curso y a quien esté cambiando un período: lo que se suma no cambia.
     await bloquearOperaciones(tx, empresaId);
@@ -255,7 +264,7 @@ export async function cerrarEjercicio(empresaId: string, input: CerrarEjercicioI
     await siguienteCorrelativoAsiento(tx, empresaId, input.anio);
     // Espera a los asientos del año que se están registrando y detiene a los que vengan.
     await tx.execute(sql`select pg_advisory_xact_lock(bloqueo_cierre(${empresaId}::uuid, ${input.anio}::int))`);
-    const estado = await estadoCierreEjercicio(empresaId, input.anio, tx);
+    const estado = await estadoCierreEjercicio(empresaId, input.anio, tx, opciones.hoy);
     if (estado.bloqueos.length) throw new Error(estado.bloqueos[0]);
     const resultado = estado.resultado;
 
