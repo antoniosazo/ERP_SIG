@@ -316,6 +316,22 @@ async function expandir(empresaId: string, f: Frontera): Promise<Arista[]> {
     ["activos_fijos_documentos", activosFijosDocumentos, docsAf],
     ["cierres_ejercicio", cierresEjercicio, cierres],
   ];
+  // Un cierre tiene un asiento por libro: el cierre solo anota el primero.
+  const deUnCierre = algunoDe([en(asientosContables.documentoOrigenId, cierres), en(asientosContables.id, asientos)]);
+  if (deUnCierre) {
+    consultas.push(
+      (async () => {
+        const filas = await db
+          .select({ id: asientosContables.id, cierre: asientosContables.documentoOrigenId, origen: asientosContables.origen })
+          .from(asientosContables)
+          .where(and(eq(asientosContables.empresaId, empresaId), eq(asientosContables.documentoOrigenTabla, "cierres_ejercicio"), deUnCierre));
+        for (const r of filas) {
+          if (!r.cierre) continue;
+          out.push(arista({ tabla: "cierres_ejercicio", id: r.cierre }, { tabla: "asientos_contables", id: r.id }, r.origen === "reapertura de ejercicio" ? "reversa" : "asiento"));
+        }
+      })(),
+    );
+  }
   for (const [tabla, t, propios] of conAsiento) {
     const cond = algunoDe([en(t.id, propios), en(t.asientoId, asientos), en(t.asientoReversaId, asientos)]);
     if (!cond) continue;

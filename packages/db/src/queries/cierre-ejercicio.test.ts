@@ -366,4 +366,123 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
       await m.cerrarEjercicio(empresa, { anio: 2029, cuentaResultadoId: resultado }, ctx);
     });
   });
+
+  test("con IFRS, cada informe muestra un solo libro más lo que vale para ambos", async () => {
+    await m.conFirma(firma, async () => {
+      await m.db.update(m.empresas).set({ aplicaIfrs: true }).where(eq(m.empresas.id, empresa));
+      const plan = (await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.empresaId, empresa))).filter((c) => c.nivelImputable && c.activa);
+      const cuenta = (clase: string) => plan.find((c) => c.clase === clase)!.id;
+      const [activo, gasto, ingreso] = [cuenta("Activo"), cuenta("Costos y Gastos"), cuenta("Ingresos")];
+      const [fila] = await m.db.select().from(m.empresas).where(eq(m.empresas.id, empresa));
+      const asentarEnLibro = async (libro: string, alDebe: string, alHaber: string, monto: number) => {
+        const [a] = await m.db.insert(m.asientosContables)
+          .values({ empresaId: empresa, usuarioId: (ctx as { usuarioId: string }).usuarioId, correlativo: ++numero, fecha: "2030-03-01", glosa: libro, tipo: "manual", origen: "manual", estado: "contabilizado", libro } as never)
+          .returning();
+        const linea = (cuentaId: string, debe: number, haber: number) => ({ asientoId: a!.id, cuentaId, montoDebeOrigen: String(debe), montoHaberOrigen: String(haber), monedaOrigenId: fila!.monedaFuncionalId!, tipoCambioAplicado: "1", montoDebeFuncional: String(debe), montoHaberFuncional: String(haber) });
+        await m.db.insert(m.asientosLineas).values([linea(alDebe, monto, 0), linea(alHaber, 0, monto)]);
+      };
+      const arrastre = async (libro: "Tributario" | "IFRS") => {
+        const b = await m.balanceOchoColumnas(empresa, "2031-01-01", libro);
+        assert.deepEqual(Object.values(b.cuadra), [true, true, true, true]);
+        const linea = b.filas.find((x) => x.cuentaId === null);
+        return { linea: linea ? linea.deudor - linea.acreedor : 0, plan: (await m.saldosDelPlan(empresa, "2031-01-01", libro)).descuadre };
+      };
+      const ambos = async () => [await arrastre("Tributario"), await arrastre("IFRS")] as const;
+      const [baseTrib, baseIfrs] = await ambos();
+      // La misma depreciación, distinta en cada libro, y una venta que vale para los dos.
+      await asentarEnLibro("Tributario", gasto, activo, 100);
+      await asentarEnLibro("IFRS", gasto, activo, 80);
+      await asentarEnLibro("Ambos", activo, ingreso, 50);
+
+      for (const [libro, costo, otro] of [["Tributario", 100, "IFRS"], ["IFRS", 80, "Tributario"]] as const) {
+        const er = await m.estadoResultados(empresa, "2030-01-01", "2030-12-31", libro);
+        assert.deepEqual([er.gastos.total, er.ingresos.total], [costo, 50]);
+
+        const b = await m.balanceOchoColumnas(empresa, "2030-12-31", libro);
+        assert.equal(b.resultadoEjercicio, 50 - costo);
+        assert.deepEqual(Object.values(b.cuadra), [true, true, true, true]);
+
+        const { saldos } = await m.saldosDelPlan(empresa, "2030-12-31", libro);
+        assert.equal(saldos[gasto], costo);
+
+        const mayor = (await m.movimientosCuenta(empresa, gasto, "2030-01-01", "2030-12-31", libro))!;
+        assert.deepEqual(mayor.movimientos.map((x) => x.glosaAsiento).filter((g) => g === otro), []);
+        assert.equal(mayor.saldoFinal, costo);
+        // El saldo inicial del activo arrastra solo lo de su libro.
+        const inicial = async (desde: string) => (await m.movimientosCuenta(empresa, activo, desde, "2030-12-31", libro))!.saldoInicial;
+        assert.equal((await inicial("2030-04-01")) - (await inicial("2030-01-01")), 50 - costo);
+      }
+      // Sin indicar libro se muestra el tributario.
+      assert.equal((await m.estadoResultados(empresa, "2030-01-01", "2030-12-31")).gastos.total, 100);
+
+      // Sin cerrar, a cada libro se le suma su propia pérdida del año.
+      const sinCerrar = [{ linea: baseTrib.linea + 50, plan: baseTrib.plan - 50 }, { linea: baseIfrs.linea + 30, plan: baseIfrs.plan - 30 }];
+      const cerrado = [baseTrib, baseIfrs];
+      assert.deepEqual(await ambos(), sinCerrar);
+
+      await m.generarEjercicio(empresa, 2030);
+      await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, 2030)));
+      const cerrar2030 = () => m.cerrarEjercicio(empresa, { anio: 2030, cuentaResultadoId: resultado }, ctx);
+      const cierre = await cerrar2030();
+      assert.equal(cierre.resultado, -50);
+      const deCierre = async (origen: string) => (await m.db.select().from(m.asientosContables)
+        .where(and(eq(m.asientosContables.empresaId, empresa), eq(m.asientosContables.anio, 2030), eq(m.asientosContables.origen, origen)))
+        .orderBy(m.asientosContables.correlativo)).map((a) => a.libro);
+      assert.deepEqual(await deCierre("cierre de ejercicio"), ["Ambos", "Tributario", "IFRS"]);
+      assert.deepEqual(await ambos(), cerrado);
+      // Un cierre antiguo (un solo asiento, sin enlazar) de un año con libros distintos se avisa.
+      assert.ok(!(await m.ejerciciosSinSepararPorLibro(empresa)).includes(2030));
+      const principal = (await m.obtenerCierreConAsiento(empresa, 2030)).asientos[0]!.asientoId;
+      const enlace = async (documentoOrigenId: string | null) => m.db.update(m.asientosContables).set({ documentoOrigenId }).where(eq(m.asientosContables.id, principal));
+      await enlace(null);
+      assert.ok((await m.ejerciciosSinSepararPorLibro(empresa)).includes(2030));
+      await enlace(cierre.cierre.id);
+      // El mapa de relaciones llega a los tres asientos del cierre.
+      const mapa = (await m.obtenerMapaRelaciones(empresa, "cierres_ejercicio", cierre.cierre.id))!;
+      assert.equal(mapa.nodos.filter((n) => n.tabla === "asientos_contables").length, 3);
+      const pantalla = await m.obtenerCierreConAsiento(empresa, 2030);
+      assert.deepEqual([pantalla.resultado, pantalla.resultadoIfrs, pantalla.asientos.length, pantalla.reversas.length], [-50, -30, 3, 0]);
+
+      await m.reabrirEjercicio(empresa, 2030, "Corregir", ctx);
+      assert.deepEqual(await deCierre("reapertura de ejercicio"), ["Ambos", "Tributario", "IFRS"]);
+      assert.deepEqual(await ambos(), sinCerrar);
+      assert.equal((await m.obtenerCierreConAsiento(empresa, 2030)).reversas.length, 3);
+
+      // Al volver a cerrar, los asientos del intento anterior no se cuentan como del cierre vigente.
+      await cerrar2030();
+      assert.deepEqual(await ambos(), cerrado);
+      assert.equal((await m.obtenerCierreConAsiento(empresa, 2030)).asientos.length, 3);
+      await m.reabrirEjercicio(empresa, 2030, "Corregir", ctx);
+      assert.equal((await deCierre("reapertura de ejercicio")).length, 6);
+      assert.deepEqual(await ambos(), sinCerrar);
+    });
+  });
+
+  test("un cierre hecho con un solo asiento, sin enlazarlo, se reabre igual", async () => {
+    await m.conFirma(firma, async () => {
+      await m.db.update(m.empresas).set({ aplicaIfrs: false }).where(eq(m.empresas.id, empresa));
+      await m.generarEjercicio(empresa, 2032);
+      const gasto = async () => (await m.saldosDelPlan(empresa, "2032-12-31")).saldos;
+      const [viejo] = await m.db.select().from(m.asientosContables).where(and(eq(m.asientosContables.empresaId, empresa), eq(m.asientosContables.glosa, "Gasto")));
+      const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, viejo!.id));
+      const nuevo = await asentar("2032-06-30");
+      await m.db.insert(m.asientosLineas).values(lineas.map(({ id: _i, ...l }) => ({ ...l, asientoId: nuevo.id })));
+      const cerrarAnio = async (anio: number) => {
+        await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresa), eq(m.periodosContables.anio, anio)));
+        await m.cerrarEjercicio(empresa, { anio, cuentaResultadoId: resultado }, ctx);
+      };
+      // Los años intermedios, para poder cerrar 2032.
+      await cerrarAnio(2030);
+      await m.generarEjercicio(empresa, 2031);
+      await cerrarAnio(2031);
+      const antes = await gasto();
+      await cerrarAnio(2032);
+      assert.notDeepEqual(await gasto(), antes);
+      const { asientos } = await m.obtenerCierreConAsiento(empresa, 2032);
+      assert.equal(asientos.length, 1);
+      await m.db.update(m.asientosContables).set({ documentoOrigenId: null }).where(eq(m.asientosContables.id, asientos[0]!.asientoId));
+      await m.reabrirEjercicio(empresa, 2032, "Corregir", ctx);
+      assert.deepEqual(await gasto(), antes);
+    });
+  });
 });

@@ -383,7 +383,7 @@ export async function AsientoDetallePage({ empresaId, asientoId, lista }: { empr
                 const href = ref ? rutaReferenciaAsiento(empresaId, ref) : null;
                 return <tr key={l.id} className="border-t">
                   <td className="py-1.5">
-                    <EnlaceDetalle href={`/panel/${empresaId}/configuracion/plan-cuentas/${l.cuentaId}?${periodo}`} title={`Ver mayor de ${l.cuentaCodigo}`}>
+                    <EnlaceDetalle href={`/panel/${empresaId}/configuracion/plan-cuentas/${l.cuentaId}?${periodo}${a.libro === "IFRS" ? "&libro=IFRS" : ""}`} title={`Ver mayor de ${l.cuentaCodigo}`}>
                       <span className="font-mono">{l.cuentaCodigo}</span> {l.cuentaNombre}
                     </EnlaceDetalle>
                   </td>

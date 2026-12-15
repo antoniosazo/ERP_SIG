@@ -82,6 +82,7 @@ export async function cuentaCorrienteTercero(empresaId: string, terceroId: strin
       haber: asientosLineas.montoHaberFuncional,
       origenTabla: asientosContables.documentoOrigenTabla,
       origenId: asientosContables.documentoOrigenId,
+      anio: asientosContables.anio,
     })
     .from(asientosLineas)
     .innerJoin(asientosContables, eq(asientosContables.id, asientosLineas.asientoId))
@@ -108,6 +109,7 @@ export async function cuentaCorrienteTercero(empresaId: string, terceroId: strin
     fecha: r.fecha,
     correlativo: r.correlativo ?? 0, // solo contabilizados: siempre tienen número
     asientoId: r.asientoId,
+    anio: r.anio,
     glosaAsiento: r.glosaAsiento,
     glosaLinea: r.glosaLinea,
     cuentaCodigo: r.cuentaCodigo,

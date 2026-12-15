@@ -53,7 +53,7 @@ export function CerrarEjercicioBoton({
           <p className="text-sm text-muted-foreground">
             {sinMovimientos
               ? "No hay saldos de resultado: no se genera asiento, el año queda cerrado y no admite asientos. Solo se puede deshacer reabriendo el ejercicio."
-              : "Se genera un asiento que deja en cero las cuentas de Ingresos y Costos y Gastos del año y traspasa el resultado a la cuenta que elijas. Queda contabilizado de inmediato; solo se puede deshacer reabriendo el ejercicio."}
+              : "Se generan los asientos que dejan en cero las cuentas de Ingresos y Costos y Gastos del año y traspasan el resultado a la cuenta que elijas (uno por cada libro con saldos). Quedan contabilizados de inmediato; solo se puede deshacer reabriendo el ejercicio."}
           </p>
           <div className="space-y-2">
             <Label htmlFor="cuentaResultado">Cuenta de resultado (Patrimonio)</Label>

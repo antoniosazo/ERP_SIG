@@ -2,6 +2,7 @@ import { and, asc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
 import { fechaConsultaCuentaSchema, rangoConsultaCuentaSchema } from "@erp/shared";
 import { db } from "../client";
 import { asientosContables, asientosLineas, pagos, planCuentas, terceros } from "../schema";
+import { delLibro, type LibroInforme } from "./libro-informe";
 import { decimalesDeEmpresa, redondearSaldo, sinRuido } from "./moneda-extranjera";
 import { listarPlanCuentasDeEmpresa } from "./plan-cuentas";
 
@@ -40,7 +41,7 @@ function descendientes(plan: Plan, cuentaId: string): string[] {
  * contabilizados. Las cuentas título acumulan a sus hijas. El resultado va en el signo
  * natural de cada cuenta (Deudora: debe − haber; Acreedora: haber − debe).
  */
-export async function saldosDelPlan(empresaId: string, hasta: string): Promise<{ saldos: Record<string, number>; descuadre: number }> {
+export async function saldosDelPlan(empresaId: string, hasta: string, libro: LibroInforme = "Tributario"): Promise<{ saldos: Record<string, number>; descuadre: number }> {
   fechaConsultaCuentaSchema.parse(hasta);
   const plan = await listarPlanCuentasDeEmpresa(empresaId);
   const rows = await db
@@ -56,6 +57,7 @@ export async function saldosDelPlan(empresaId: string, hasta: string): Promise<{
       and(
         eq(asientosContables.empresaId, empresaId),
         eq(asientosContables.estado, "contabilizado"),
+        delLibro(libro),
         lte(asientosContables.fecha, hasta),
         sql`(${planCuentas.clase} not in ('Ingresos', 'Costos y Gastos') or ${asientosContables.fecha} >= ${inicioDeAnio(hasta)})`,
       ),
@@ -100,6 +102,8 @@ export type MovimientoMayor = {
   haber: number;
   origenTabla: string | null;
   origenId: string | null;
+  /** Año del asiento: lo necesita el enlace al cierre de ejercicio. */
+  anio: number;
   /** Solo para pagos: distingue recibido / efectuado al armar el enlace. */
   pagoTipo: string | null;
 };
@@ -108,7 +112,7 @@ export type MovimientoMayor = {
  * Movimientos de una cuenta (y de sus hijas si es un título) entre `desde` y `hasta`,
  * con el saldo inicial. Solo asientos contabilizados, en moneda funcional.
  */
-export async function movimientosCuenta(empresaId: string, cuentaId: string, desde: string, hasta: string) {
+export async function movimientosCuenta(empresaId: string, cuentaId: string, desde: string, hasta: string, libro: LibroInforme = "Tributario") {
   rangoConsultaCuentaSchema.parse({ desde, hasta });
   const plan = await listarPlanCuentasDeEmpresa(empresaId);
   const cuenta = plan.find((c) => c.id === cuentaId);
@@ -127,6 +131,7 @@ export async function movimientosCuenta(empresaId: string, cuentaId: string, des
       and(
         eq(asientosContables.empresaId, empresaId),
         eq(asientosContables.estado, "contabilizado"),
+        delLibro(libro),
         inArray(asientosLineas.cuentaId, ids),
         lt(asientosContables.fecha, desde),
         ...(resultado ? [gte(asientosContables.fecha, inicioDeAnio(desde))] : []),
@@ -150,6 +155,7 @@ export async function movimientosCuenta(empresaId: string, cuentaId: string, des
       haber: asientosLineas.montoHaberFuncional,
       origenTabla: asientosContables.documentoOrigenTabla,
       origenId: asientosContables.documentoOrigenId,
+      anio: asientosContables.anio,
     })
     .from(asientosLineas)
     .innerJoin(asientosContables, eq(asientosContables.id, asientosLineas.asientoId))
@@ -159,6 +165,7 @@ export async function movimientosCuenta(empresaId: string, cuentaId: string, des
       and(
         eq(asientosContables.empresaId, empresaId),
         eq(asientosContables.estado, "contabilizado"),
+        delLibro(libro),
         inArray(asientosLineas.cuentaId, ids),
         gte(asientosContables.fecha, desde),
         lte(asientosContables.fecha, hasta),

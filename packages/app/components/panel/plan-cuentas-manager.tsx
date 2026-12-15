@@ -64,6 +64,7 @@ export function PlanCuentasManager({
   cuentas,
   monedas,
   saldos,
+  libro,
   hasta,
   puedeEditar,
 }: {
@@ -72,6 +73,7 @@ export function PlanCuentasManager({
   monedas: Opcion[];
   saldos: Record<string, number>;
   hasta: string;
+  libro: "Tributario" | "IFRS";
   puedeEditar: boolean;
 }) {
   const [busqueda, setBusqueda] = useState("");
@@ -144,7 +146,7 @@ export function PlanCuentasManager({
             value={hasta}
             className="h-8 w-40"
             onChange={(e) => {
-              if (e.target.value) router.push(`${pathname}?hasta=${e.target.value}`);
+              if (e.target.value) router.push(`${pathname}?hasta=${e.target.value}${libro === "IFRS" ? "&libro=IFRS" : ""}`);
             }}
           />
         </div>
@@ -274,7 +276,7 @@ export function PlanCuentasManager({
                     <TableCell className={cn("px-4 py-3 text-right tabular-nums whitespace-nowrap", !cuenta.nivelImputable && "font-semibold")}>
                       <div className="flex items-center justify-end gap-1.5">
                         <FlechaDetalle
-                          href={`/panel/${empresaId}/configuracion/plan-cuentas/${cuenta.id}?hasta=${hasta}`}
+                          href={`/panel/${empresaId}/configuracion/plan-cuentas/${cuenta.id}?hasta=${hasta}${libro === "IFRS" ? "&libro=IFRS" : ""}`}
                           title={`Ver detalle de movimientos de ${cuenta.codigoCuenta}`}
                         />
                         <span className={(saldos[cuenta.id] ?? 0) < 0 ? "text-destructive" : undefined}>

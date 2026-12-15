@@ -8,6 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TypographyHeading } from "@/components/ui/typography";
 import { exigirVerRuta } from "@/lib/auth-helpers";
+import { SelectorLibro } from "@/components/panel/selector-libro";
+import { libroDeLaConsulta } from "@/lib/libro-informe";
+import { AvisoRecierre } from "@/components/panel/aviso-recierre";
 
 export const dynamic = "force-dynamic";
 
@@ -19,16 +22,17 @@ export default async function BalancePage({
   searchParams,
 }: {
   params: Promise<{ empresaId: string }>;
-  searchParams: Promise<{ hasta?: string; vista?: string }>;
+  searchParams: Promise<{ hasta?: string; vista?: string; libro?: string }>;
 }) {
   const { empresaId } = await params;
   await exigirVerRuta(empresaId, "/informes/balance");
   const sp = await searchParams;
   const hasta = esFecha(sp.hasta) ? sp.hasta : hoyEnChile();
   const completo = sp.vista !== "comprobacion";
-  const b = await balanceOchoColumnas(empresaId, hasta);
+  const { aplicaIfrs, libro, sufijo, porRecerrar } = await libroDeLaConsulta(empresaId, sp.libro);
+  const b = await balanceOchoColumnas(empresaId, hasta, libro);
   const base = `/panel/${empresaId}/informes/balance`;
-  const enlaceVista = (v: string) => `${base}?hasta=${hasta}&vista=${v}`;
+  const enlaceVista = (v: string) => `${base}?hasta=${hasta}&vista=${v}${sufijo}`;
   const todoCuadra = Object.values(b.cuadra).every(Boolean);
 
   const cab = "text-right whitespace-nowrap";
@@ -39,11 +43,13 @@ export default async function BalancePage({
     <>
       <TypographyHeading
         title={completo ? "Balance de 8 columnas" : "Balance de comprobación"}
-        description={`Cuentas con movimiento al ${hasta}: sumas, saldos${completo ? ", inventario y resultados" : ""}. Solo asientos contabilizados, en moneda funcional. Las cuentas de resultado acumulan el ejercicio, antes de su asiento de cierre. Lo que quede sin cerrar de años anteriores va en una línea aparte.`}
+        description={`Cuentas con movimiento al ${hasta}: sumas, saldos${completo ? ", inventario y resultados" : ""}. Solo asientos contabilizados, en moneda funcional. Las cuentas de resultado acumulan el ejercicio, antes de su asiento de cierre. Lo que quede sin cerrar de años anteriores va en una línea aparte.${aplicaIfrs ? ` Libro ${libro}.` : ""}`}
       />
 
+      <AvisoRecierre anios={porRecerrar} />
       <form method="get" className="flex flex-wrap items-end gap-3">
         <input type="hidden" name="vista" value={completo ? "8columnas" : "comprobacion"} />
+        {libro === "IFRS" && <input type="hidden" name="libro" value="IFRS" />}
         <div className="space-y-1">
           <label htmlFor="hasta" className="text-xs text-muted-foreground">
             Al
@@ -53,6 +59,9 @@ export default async function BalancePage({
         <Button type="submit" size="sm" variant="outline">
           Consultar
         </Button>
+        {aplicaIfrs && (
+          <SelectorLibro libro={libro} enlace={(l) => `${base}?hasta=${hasta}&vista=${completo ? "8columnas" : "comprobacion"}&libro=${l}`} />
+        )}
         <div className="ml-auto flex gap-1">
           <Button asChild size="sm" variant={completo ? "default" : "outline"}>
             <Link href={enlaceVista("8columnas")}>8 columnas</Link>
@@ -120,7 +129,7 @@ export default async function BalancePage({
                   <TableCell>
                     {f.cuentaId && (
                       <FlechaDetalle
-                        href={`/panel/${empresaId}/configuracion/plan-cuentas/${f.cuentaId}?hasta=${hasta}`}
+                        href={`/panel/${empresaId}/configuracion/plan-cuentas/${f.cuentaId}?hasta=${hasta}${sufijo}`}
                         title={`Libro mayor de ${f.codigo}`}
                       />
                     )}

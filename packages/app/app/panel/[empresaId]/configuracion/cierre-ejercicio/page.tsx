@@ -1,6 +1,6 @@
 import { anioEnChile } from "@erp/shared";
 import Link from "next/link";
-import { db, listarPlanCuentasDeEmpresa, obtenerCierreConAsiento, resolverCuentaGeneral } from "@erp/db";
+import { db, listarPlanCuentasDeEmpresa, obtenerCierreConAsiento, resolverCuentaGeneral, ejerciciosSinSepararPorLibro, obtenerEmpresa } from "@erp/db";
 import { AsientoTabla } from "@/components/panel/asiento-tabla";
 import { CerrarEjercicioBoton, ReabrirEjercicioBoton } from "@/components/panel/cierre-ejercicio-botones";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TypographyHeading } from "@/components/ui/typography";
 import { exigirVerRuta } from "@/lib/auth-helpers";
+import { AvisoRecierre } from "@/components/panel/aviso-recierre";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +38,13 @@ export default async function CierreEjercicioPage({
     .map((c) => ({ id: c.id, label: `${c.codigoCuenta} — ${c.nombreCuenta}` }));
 
   const cerrado = estado.cierre?.estado === "contabilizado";
+  // Los libros se muestran solo cuando hay algo que no vale para ambos.
+  const porLibro = estado.lineas.some((l) => l.libro !== "Ambos");
+  const aplicaIfrs = !!(await obtenerEmpresa(empresaId))?.aplicaIfrs;
+  const porRecerrar = aplicaIfrs ? await ejerciciosSinSepararPorLibro(empresaId) : [];
+  // En un cierre antiguo lo guardado junta los dos libros: no se presenta como el tributario.
+  const difiereIfrs = aplicaIfrs && !porRecerrar.includes(anio) && estado.resultadoIfrs !== estado.resultado;
+  const titulo = (base: string, libro: string) => (libro === "Ambos" ? base : `${base} · libro ${libro}`);
   const cuentaResultado = estado.cierre ? plan.find((c) => c.id === estado.cierre!.cuentaResultadoId) : undefined;
 
   return (
@@ -46,6 +54,7 @@ export default async function CierreEjercicioPage({
         description="Deja en cero las cuentas de Ingresos y Costos y Gastos del año y traspasa el resultado a Patrimonio. Solo Administrador. Requiere los 12 meses del año bloqueados y el ejercicio anterior ya cerrado. Un año sin movimientos de resultado se cierra sin asiento."
       />
 
+      <AvisoRecierre anios={porRecerrar} />
       <form method="get" className="flex flex-wrap items-end gap-3">
         <div className="space-y-1">
           <label htmlFor="anio" className="text-xs text-muted-foreground">
@@ -72,6 +81,7 @@ export default async function CierreEjercicioPage({
             {estado.cierre!.asientoId
               ? `Resultado ${fmt(estado.cierre!.montoResultado)} → ${cuentaResultado?.codigoCuenta} ${cuentaResultado?.nombreCuenta}`
               : "Sin movimientos de resultado: se cerró sin asiento."}
+            {difiereIfrs && ` (libro tributario; en IFRS el resultado es ${fmt(estado.resultadoIfrs)})`}
           </span>
           <ReabrirEjercicioBoton empresaId={empresaId} anio={anio} />
         </div>
@@ -124,6 +134,12 @@ export default async function CierreEjercicioPage({
         </Card>
       </div>
 
+      {!cerrado && difiereIfrs && (
+        <p className="text-sm text-muted-foreground">
+          Las cifras son del libro tributario. En IFRS el resultado es {fmt(estado.resultadoIfrs)}. Cada libro se cierra con su propio asiento.
+        </p>
+      )}
+
       {estado.lineas.length > 0 && (
         <Card>
           <CardHeader>
@@ -136,15 +152,17 @@ export default async function CierreEjercicioPage({
                   <TableHead className="w-24">Código</TableHead>
                   <TableHead>Cuenta</TableHead>
                   <TableHead>Clase</TableHead>
+                  {porLibro && <TableHead>Libro</TableHead>}
                   <TableHead className="text-right">Saldo del año</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {estado.lineas.map((l) => (
-                  <TableRow key={l.cuentaId}>
+                  <TableRow key={`${l.cuentaId}-${l.libro}`}>
                     <TableCell className="font-mono text-muted-foreground">{l.codigo}</TableCell>
                     <TableCell>{l.nombre}</TableCell>
                     <TableCell className="text-muted-foreground">{l.clase}</TableCell>
+                    {porLibro && <TableCell className="text-muted-foreground">{l.libro}</TableCell>}
                     <TableCell className="text-right tabular-nums">{fmt(l.saldo)}</TableCell>
                   </TableRow>
                 ))}
@@ -168,8 +186,12 @@ export default async function CierreEjercicioPage({
         />
       )}
 
-      {estado.asiento && <AsientoTabla empresaId={empresaId} a={estado.asiento} titulo="Asiento de cierre" />}
-      {estado.reversa && <AsientoTabla empresaId={empresaId} a={estado.reversa} titulo="Asiento de reapertura (reversa)" />}
+      {estado.asientos.map((a) => (
+        <AsientoTabla key={a.asientoId} empresaId={empresaId} a={a} titulo={titulo("Asiento de cierre", a.libro)} />
+      ))}
+      {estado.reversas.map((a) => (
+        <AsientoTabla key={a.asientoId} empresaId={empresaId} a={a} titulo={titulo("Asiento de reapertura (reversa)", a.libro)} />
+      ))}
     </>
   );
 }

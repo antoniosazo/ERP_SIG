@@ -10,6 +10,9 @@ import {
 } from "@erp/db";
 import { PlanCuentasManager } from "@/components/panel/plan-cuentas-manager";
 import { TypographyHeading } from "@/components/ui/typography";
+import { SelectorLibro } from "@/components/panel/selector-libro";
+import { libroDeLaConsulta } from "@/lib/libro-informe";
+import { AvisoRecierre } from "@/components/panel/aviso-recierre";
 
 export const dynamic = "force-dynamic";
 
@@ -18,22 +21,24 @@ export default async function PlanCuentasPage({
   searchParams,
 }: {
   params: Promise<{ empresaId: string }>;
-  searchParams: Promise<{ hasta?: string | string[] }>;
+  searchParams: Promise<{ hasta?: string | string[]; libro?: string | string[] }>;
 }) {
   const { empresaId } = await params;
   await exigirVerRuta(empresaId, "/configuracion/plan-cuentas");
   const acceso = await obtenerAccesoEmpresa(empresaId);
   if (!acceso) notFound();
-  const { hasta, error } = fechasConsultaCuenta(await searchParams, hoyEnChile());
+  const sp = await searchParams;
+  const { hasta, error } = fechasConsultaCuenta(sp, hoyEnChile());
+  const { aplicaIfrs, libro, porRecerrar } = await libroDeLaConsulta(empresaId, sp.libro);
   if (error) return <>
     <TypographyHeading title="Plan de cuentas" description="Corrige la fecha de corte para consultar los saldos." />
-    <FiltroFechasCuentas hasta={hasta} error={error} />
+    <FiltroFechasCuentas hasta={hasta} error={error} libro={libro} />
   </>;
   const [cuentas, conMovimientos, monedas, { saldos, descuadre }] = await Promise.all([
     listarPlanCuentasDeEmpresa(empresaId),
     cuentasConMovimientos(empresaId),
     listarMonedasDeEmpresa(empresaId),
-    saldosDelPlan(empresaId, hasta),
+    saldosDelPlan(empresaId, hasta, libro),
   ]);
 
   return (
@@ -42,11 +47,14 @@ export default async function PlanCuentasPage({
         title="Plan de cuentas"
         description="Árbol contable con el saldo de cada cuenta a la fecha de corte (debe − haber: los saldos acreedores aparecen en negativo). La flecha junto al saldo abre el detalle de movimientos."
       />
+      <AvisoRecierre anios={porRecerrar} />
       <p className={`text-xs ${descuadre === 0 ? "text-muted-foreground" : "text-destructive"}`}>
         Cuadratura al {hasta}: suma de las cuentas raíz = {descuadre.toLocaleString("es-CL")}{" "}
         {descuadre === 0 ? "✔ (debe = haber)" : "✘ el plan no cuadra"}
       </p>
+      {aplicaIfrs && <SelectorLibro libro={libro} enlace={(l) => `/panel/${empresaId}/configuracion/plan-cuentas?hasta=${hasta}&libro=${l}`} />}
       <PlanCuentasManager
+        libro={libro}
         empresaId={empresaId}
         puedeEditar={acceso.permisos.has("contabilidad.plan-cuentas.editar")}
         saldos={saldos}

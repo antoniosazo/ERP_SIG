@@ -13,6 +13,9 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TypographyHeading } from "@/components/ui/typography";
+import { SelectorLibro } from "@/components/panel/selector-libro";
+import { libroDeLaConsulta } from "@/lib/libro-informe";
+import { AvisoRecierre } from "@/components/panel/aviso-recierre";
 
 export const dynamic = "force-dynamic";
 
@@ -23,32 +26,38 @@ export default async function LibroMayorPage({
   searchParams,
 }: {
   params: Promise<{ empresaId: string; cuentaId: string }>;
-  searchParams: Promise<{ desde?: string | string[]; hasta?: string | string[] }>;
+  searchParams: Promise<{ desde?: string | string[]; hasta?: string | string[]; libro?: string | string[] }>;
 }) {
   const { empresaId, cuentaId } = await params;
   await exigirVerRuta(empresaId, "/configuracion/plan-cuentas/[cuentaId]");
   if (!await obtenerAccesoEmpresa(empresaId)) notFound();
-  const { desde, hasta, error } = fechasConsultaCuenta(await searchParams, hoyEnChile());
+  const sp = await searchParams;
+  const { desde, hasta, error } = fechasConsultaCuenta(sp, hoyEnChile());
+  const { aplicaIfrs, libro, sufijo, porRecerrar } = await libroDeLaConsulta(empresaId, sp.libro);
   if (error) return <>
-    <VolverBoton fallbackHref={`/panel/${empresaId}/configuracion/plan-cuentas`} />
+    <VolverBoton fallbackHref={`/panel/${empresaId}/configuracion/plan-cuentas${libro === "IFRS" ? "?libro=IFRS" : ""}`} />
     <TypographyHeading title="Libro mayor" description="Corrige el rango de fechas para consultar los movimientos." />
-    <FiltroFechasCuentas desde={desde} hasta={hasta} error={error} />
+    <FiltroFechasCuentas desde={desde} hasta={hasta} error={error} libro={libro} />
   </>;
 
-  const r = await movimientosCuenta(empresaId, cuentaId, desde, hasta);
+  const r = await movimientosCuenta(empresaId, cuentaId, desde, hasta, libro);
   if (!r) notFound();
   const { cuenta } = r;
   const filas = r.movimientos.map((m) => ({ m, acumulado: m.acumulado }));
 
   return (
     <>
-      <VolverBoton fallbackHref={`/panel/${empresaId}/configuracion/plan-cuentas?hasta=${hasta}`} />
+      <VolverBoton fallbackHref={`/panel/${empresaId}/configuracion/plan-cuentas?hasta=${hasta}${sufijo}`} />
       <TypographyHeading
         title={`Libro mayor · ${cuenta.codigoCuenta} ${cuenta.nombreCuenta}`}
-        description={`${cuenta.clase} · naturaleza ${cuenta.naturaleza.toLowerCase()}${r.incluyeHijas ? " · incluye las cuentas hijas" : ""}. Saldo = debe − haber: un saldo acreedor aparece en negativo. Solo asientos contabilizados, en moneda funcional.`}
+        description={`${cuenta.clase} · naturaleza ${cuenta.naturaleza.toLowerCase()}${r.incluyeHijas ? " · incluye las cuentas hijas" : ""}. Saldo = debe − haber: un saldo acreedor aparece en negativo. Solo asientos contabilizados, en moneda funcional.${aplicaIfrs ? ` Libro ${libro}.` : ""}`}
       />
 
-      <FiltroFechasCuentas desde={desde} hasta={hasta} />
+      <FiltroFechasCuentas desde={desde} hasta={hasta} libro={libro} />
+      <AvisoRecierre anios={porRecerrar} />
+      {aplicaIfrs && (
+        <SelectorLibro libro={libro} enlace={(l) => `/panel/${empresaId}/configuracion/plan-cuentas/${cuentaId}?desde=${desde}&hasta=${hasta}&libro=${l}`} />
+      )}
         {r.reinicioAnual && (
           <Badge variant="outline">Cuenta de resultado: el saldo parte en enero de {desde.slice(0, 4)}</Badge>
         )}

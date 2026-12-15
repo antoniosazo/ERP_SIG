@@ -2,6 +2,7 @@ import { and, eq, lt, lte, gte, or, sql } from "drizzle-orm";
 import { db } from "../client";
 import { asientosContables, asientosLineas, planCuentas } from "../schema";
 import { noEsCierre } from "./cierre-ejercicio";
+import { delLibro, type LibroInforme } from "./libro-informe";
 import { RUIDO, decimalesDeEmpresa, redondearSaldo, sinRuido } from "./moneda-extranjera";
 import { listarPlanCuentasDeEmpresa } from "./plan-cuentas";
 
@@ -49,7 +50,7 @@ const columnasVacias = (): TotalesBalance => ({
  * años anteriores sí, para que ese resultado quede en el patrimonio. El resultado de años
  * anteriores que no se han cerrado va en una línea aparte, para que el balance cuadre.
  */
-export async function balanceOchoColumnas(empresaId: string, hasta: string) {
+export async function balanceOchoColumnas(empresaId: string, hasta: string, libro: LibroInforme = "Tributario") {
   // Lo anterior a este año en las cuentas de resultado no va en la cuenta: se suma aparte.
   const anterior = sql`(${planCuentas.clase} in ('Ingresos', 'Costos y Gastos') and ${asientosContables.fecha} < ${inicioDeAnio(hasta)})`;
   // Una sola consulta: un cierre confirmado a la mitad no puede quedar contado a medias.
@@ -71,6 +72,7 @@ export async function balanceOchoColumnas(empresaId: string, hasta: string) {
       and(
         eq(asientosContables.empresaId, empresaId),
         eq(asientosContables.estado, "contabilizado"),
+        delLibro(libro),
         lte(asientosContables.fecha, hasta),
         // Los cierres de años anteriores entran: así un año cerrado suma cero en lo anterior.
         or(noEsCierre, lt(asientosContables.fecha, inicioDeAnio(hasta))),
@@ -171,7 +173,7 @@ export type FilaResultado = {
  * gastos (debe − haber) en árbol, con los títulos acumulando a sus hijas. Solo asientos
  * contabilizados y moneda funcional.
  */
-export async function estadoResultados(empresaId: string, desde: string, hasta: string) {
+export async function estadoResultados(empresaId: string, desde: string, hasta: string, libro: LibroInforme = "Tributario") {
   const plan = await listarPlanCuentasDeEmpresa(empresaId);
   const rows = await db
     .select({
@@ -188,6 +190,7 @@ export async function estadoResultados(empresaId: string, desde: string, hasta: 
         eq(asientosContables.estado, "contabilizado"),
         gte(asientosContables.fecha, desde),
         lte(asientosContables.fecha, hasta),
+        delLibro(libro),
         noEsCierre,
         sql`${planCuentas.clase} in ('Ingresos', 'Costos y Gastos')`,
       ),

@@ -6,6 +6,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { TypographyHeading } from "@/components/ui/typography";
 import { exigirVerRuta } from "@/lib/auth-helpers";
+import { SelectorLibro } from "@/components/panel/selector-libro";
+import { libroDeLaConsulta } from "@/lib/libro-informe";
 
 export const dynamic = "force-dynamic";
 
@@ -17,14 +19,15 @@ export default async function EstadoResultadosPage({
   searchParams,
 }: {
   params: Promise<{ empresaId: string }>;
-  searchParams: Promise<{ desde?: string; hasta?: string }>;
+  searchParams: Promise<{ desde?: string; hasta?: string; libro?: string }>;
 }) {
   const { empresaId } = await params;
   await exigirVerRuta(empresaId, "/informes/estado-resultados");
   const sp = await searchParams;
   const hasta = esFecha(sp.hasta) ? sp.hasta : hoyEnChile();
   const desde = esFecha(sp.desde) ? sp.desde : `${hasta.slice(0, 4)}-01-01`;
-  const er = await estadoResultados(empresaId, desde, hasta);
+  const { aplicaIfrs, libro, sufijo } = await libroDeLaConsulta(empresaId, sp.libro);
+  const er = await estadoResultados(empresaId, desde, hasta, libro);
   const ingresosTotal = er.ingresos.total;
   const pct = (n: number) => (ingresosTotal !== 0 ? `${((n / ingresosTotal) * 100).toFixed(1)}%` : "");
 
@@ -49,7 +52,7 @@ export default async function EstadoResultadosPage({
           <td className="w-10 px-3 py-1.5">
             {!f.esTitulo && (
               <FlechaDetalle
-                href={`/panel/${empresaId}/configuracion/plan-cuentas/${f.cuentaId}?desde=${desde}&hasta=${hasta}`}
+                href={`/panel/${empresaId}/configuracion/plan-cuentas/${f.cuentaId}?desde=${desde}&hasta=${hasta}${sufijo}`}
                 title={`Libro mayor de ${f.codigo}`}
               />
             )}
@@ -69,10 +72,11 @@ export default async function EstadoResultadosPage({
     <>
       <TypographyHeading
         title="Estado de resultados"
-        description="Ingresos, costos y gastos del período con el resultado. Solo asientos contabilizados, en moneda funcional. No considera los asientos de cierre del ejercicio."
+        description={`Ingresos, costos y gastos del período con el resultado. Solo asientos contabilizados, en moneda funcional. No considera los asientos de cierre del ejercicio.${aplicaIfrs ? ` Libro ${libro}.` : ""}`}
       />
 
       <form method="get" className="flex flex-wrap items-end gap-3">
+        {libro === "IFRS" && <input type="hidden" name="libro" value="IFRS" />}
         <div className="space-y-1">
           <label htmlFor="desde" className="text-xs text-muted-foreground">
             Desde
@@ -88,6 +92,11 @@ export default async function EstadoResultadosPage({
         <Button type="submit" size="sm" variant="outline">
           Consultar
         </Button>
+        {aplicaIfrs && (
+          <div className="ml-auto">
+            <SelectorLibro libro={libro} enlace={(l) => `/panel/${empresaId}/informes/estado-resultados?desde=${desde}&hasta=${hasta}&libro=${l}`} />
+          </div>
+        )}
       </form>
 
       <div className="grid gap-4 sm:grid-cols-3">

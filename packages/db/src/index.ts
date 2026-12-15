@@ -47,6 +47,7 @@ export * from "./queries/conciliacion";
 export * from "./queries/libro-mayor";
 export * from "./queries/terceros-saldos";
 export * from "./queries/informes-contables";
+export type { LibroInforme } from "./queries/libro-informe";
 export * from "./queries/cierre-ejercicio";
 export * from "./queries/categorias-contables";
 export * from "./queries/terceros";
