@@ -100,6 +100,7 @@ test("D3: la nota de crédito por el total deja la factura sin saldo", async ({ 
 });
 
 test("D4: se anula una factura sin cobros y no una que ya tiene un cobro aplicado", async ({ page }) => {
+  test.setTimeout(150_000); // crea dos facturas, un cobro y una anulación: pasa el límite normal de 60 s
   await page.context().clearCookies();
   await ingresar(page, "admin");
   const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago" }).format(new Date());
