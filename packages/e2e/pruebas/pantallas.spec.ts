@@ -33,3 +33,21 @@ test("B: el balance cambia al libro IFRS", async ({ page }) => {
   await f.getByRole("link", { name: "IFRS" }).click({ timeout: 40_000 });
   await expect(f.getByText(/Libro IFRS\./)).toBeVisible();
 });
+
+// L6: «si la opción existe». Hoy ningún informe se exporta (el asistente Teo lo declara como pendiente);
+// esta prueba deja constancia y avisará cuando aparezca un botón de exportar, para entonces
+// comparar el archivo con la pantalla.
+test("L6: los informes no ofrecen exportar a Excel (opción inexistente)", async ({ page }) => {
+  const informes: [string, RegExp][] = [
+    ["/informes/balance", /Balance de 8 columnas/],
+    ["/informes/estado-resultados", /estado de resultados/i],
+    ["/informes/activos-fijos-conciliacion", /conciliaci/i],
+  ];
+  for (const [ruta, titulo] of informes) {
+    await verPanel(page, ruta);
+    const f = pantalla(page);
+    await expect(f.getByText(titulo).first()).toBeVisible({ timeout: 40_000 });
+    await expect(f.getByRole("button", { name: /exportar|excel|descargar|csv/i })).toHaveCount(0);
+    await expect(f.getByRole("link", { name: /exportar|excel|descargar|csv/i })).toHaveCount(0);
+  }
+});

@@ -116,7 +116,10 @@ test("G4: calzar a mano exige que los montos sean iguales", async ({ page }) => 
   const marcar = (texto: RegExp) => f.getByRole("checkbox", { name: texto });
   const calzar = f.getByRole("button", { name: "Conciliar seleccionadas" });
   // Una comisión de -4.500 contra un depósito de 77.000 no calza: el botón queda deshabilitado.
-  await marcar(/Comision bancaria/).check({ timeout: 40_000 });
+  // Si la página aún no terminó de hidratarse, el clic no cambia el estado: se reintenta.
+  await expect(async () => {
+    await marcar(/Comision bancaria/).check({ timeout: 5_000 });
+  }).toPass({ timeout: 40_000 });
   await marcar(/Depósito en garantía/).check();
   await expect(f.getByText(/Diferencia -?81\.500/)).toBeVisible();
   await expect(calzar).toBeDisabled();
@@ -152,10 +155,16 @@ test("G6: desde un movimiento de la cartola se registra el pago y queda concilia
   await conciliacion(page);
   let f = pantalla(page);
   const comision = f.locator("div.border-t", { hasText: "Comision bancaria" }).first();
-  await comision.getByRole("link", { name: "Registrar" }).click({ timeout: 40_000 });
+  await comision.getByRole("link", { name: "Registrar" }).waitFor({ timeout: 40_000 });
   // El pago se registra directo contra una cuenta de gasto; el monto y la fecha vienen de la cartola.
+  // Si la página aún no se hidrató, el clic en el enlace no navega: se reintenta.
+  await expect(async () => {
+    f = pantalla(page);
+    const enlace = f.locator("div.border-t", { hasText: "Comision bancaria" }).first().getByRole("link", { name: "Registrar" });
+    if (await enlace.count()) await enlace.click({ timeout: 3_000 });
+    await expect(pantalla(page).getByRole("heading", { name: "Nuevo pago efectuado" })).toBeVisible({ timeout: 8_000 });
+  }).toPass({ timeout: 60_000 });
   f = pantalla(page);
-  await expect(f.getByRole("heading", { name: "Nuevo pago efectuado" })).toBeVisible({ timeout: 40_000 });
   await expect(f.getByText(/Movimiento de la cartola del 2026-12-20: Comision bancaria/)).toBeVisible();
   await f.getByRole("button", { name: "Cuenta de la línea 1" }).click();
   await f.locator("input:focus").fill("5.2.4");
@@ -202,4 +211,21 @@ test("G7: una cuenta en dólares muestra los montos con dos decimales", async ({
   const c = pantalla(page);
   await c.getByLabel("Cuenta bancaria").or(c.getByRole("combobox")).first().click({ timeout: 40_000 });
   await expect(c.getByRole("option", { name: /222222/ })).toHaveCount(0);
+});
+
+test("L5: cada monto se ve con los decimales de su moneda, pesos sin decimales y dólares con dos", async ({ page }) => {
+  // Depende de G1 (cartola en pesos) y G7 (cartola en dólares), que corren antes.
+  await verPanel(page, "/tesoreria/cartolas", "bancos");
+  const g = pantalla(page);
+  const clp = g.locator("tr", { hasText: "111111" });
+  const usd = g.locator("tr", { hasText: "222222" });
+  await expect(usd).toContainText("1.234,56", { timeout: 40_000 });
+  await expect(clp).toContainText("142.500");
+  // En pesos ninguna celda lleva coma decimal; en dólares los montos son celdas con exactamente dos decimales.
+  await expect(clp.getByRole("cell", { name: "142.500", exact: true })).toHaveCount(1);
+  expect((await clp.getByRole("cell").allTextContents()).filter((t) => /^-?[\d.]+,\d+$/.test(t.trim()))).toEqual([]);
+  await expect(usd.getByRole("cell", { name: "1.234,56", exact: true })).toHaveCount(1);
+  const montosUsd = (await usd.getByRole("cell").allTextContents()).map((t) => t.trim()).filter((t) => /^-?[\d.]+(,\d+)?$/.test(t) && t.includes(","));
+  expect(montosUsd.length).toBeGreaterThan(0);
+  for (const m of montosUsd) expect(m).toMatch(/,\d{2}$/);
 });

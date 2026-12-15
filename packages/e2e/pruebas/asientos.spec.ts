@@ -150,6 +150,47 @@ test("C6: una cuenta de clientes sin socio no se contabiliza", async ({ page }) 
   await expect(f.getByText(/Asiento N° \d+ contabilizado/)).toHaveCount(0);
 });
 
+test("C11: la reversión programada solo se ejecuta cuando su fecha ya llegó", async ({ page }) => {
+  // Los asientos son de ayer (la reversa debe ser posterior): una reversa a 30 días es futura y otra de hoy ya venció.
+  const iso = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago" }).format(d);
+  const hoy = iso(new Date());
+  const ayer = iso(new Date(Date.now() - 86_400_000));
+  const enUnMes = iso(new Date(Date.now() + 30 * 86_400_000));
+  const programar = async (glosa: string, fechaReversa: string) => {
+    const f = await nuevoAsiento(page, { glosa, lineas: [{ cuenta: "5.2.4", debe: "4321" }, { cuenta: "1.1.1", haber: "4321" }] });
+    await f.getByLabel("Programar reversión").check();
+    const fecha = f.getByLabel("Fecha de contabilización");
+    await fecha.fill(ayer);
+    await expect(fecha).toHaveValue(ayer);
+    await f.getByLabel("Fecha de reversión").fill(fechaReversa);
+    await expect(f.getByLabel("Fecha de reversión")).toHaveValue(fechaReversa);
+    await f.getByRole("button", { name: "Contabilizar" }).click();
+    await expect(f.getByText("Contabilizado", { exact: true })).toBeVisible({ timeout: 20_000 });
+  };
+  const libro = `/contabilidad/asientos?desde=${ayer}&hasta=${enUnMes}`;
+
+  await programar("Provisión futura C11", enUnMes);
+  await verPanel(page, libro);
+  let g = pantalla(page);
+  await expect(g.getByText("Provisión futura C11", { exact: true })).toBeVisible({ timeout: 40_000 });
+  // La fecha aún no llega: no hay aviso ni reversa.
+  await expect(g.getByText(/marcados para revertir/)).toHaveCount(0);
+  await expect(g.getByText("Reversa: Provisión futura C11")).toHaveCount(0);
+
+  await programar("Provisión vencida C11", hoy);
+  await verPanel(page, libro);
+  g = pantalla(page);
+  await expect(g.getByText(/Hay 1 asiento\(s\) marcados para revertir/)).toBeVisible({ timeout: 40_000 });
+  await expect(g.getByText("Reversa: Provisión vencida C11")).toHaveCount(0);
+  await g.getByRole("button", { name: "Ejecutar 1 reversión(es)" }).click();
+  await expect(g.getByText("1 reversión(es) contabilizada(s).")).toBeVisible({ timeout: 20_000 });
+  // Solo se revirtió la vencida, con su fecha de reversión; la futura sigue esperando.
+  await expect(g.getByText("Reversa: Provisión vencida C11")).toHaveCount(1, { timeout: 20_000 });
+  await expect(g.getByText(/marcados para revertir/)).toHaveCount(0);
+  await expect(g.getByText("Reversa: Provisión futura C11")).toHaveCount(0);
+  await expect(g.locator("tr", { hasText: "Reversa: Provisión vencida C11" })).toContainText(hoy);
+});
+
 test("C8: en pesos no se admiten centavos", async ({ page }) => {
   const f = await nuevoAsiento(page, { lineas: [{ cuenta: "5.2.4", debe: "100,50" }, { cuenta: "1.1.1", haber: "100,50" }] });
   await f.getByRole("button", { name: "Contabilizar" }).click();
