@@ -1,0 +1,19 @@
+{
+  "name": "@erp/e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sembrar": "tsx sembrar.ts",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@erp/db": "workspace:*",
+    "drizzle-orm": "^0.45.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "^20",
+    "tsx": "^4.19.2",
+    "typescript": "^5.9.0"
+  }
+}
