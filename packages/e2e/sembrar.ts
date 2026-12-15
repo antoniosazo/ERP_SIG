@@ -207,10 +207,48 @@ async function sembrarMoneda(empresaId: string) {
   await m.guardarReglaDeterminacion(empresaId, { contexto: "compra", rol: "diferencia_cambio", cuentaId: cambio });
 }
 
+/**
+ * Empresa para importaciones: dos productos recibidos en una carpeta de importación (10 de Bomba a 100
+ * y 10 de Válvula a 300), un agente de aduana para la DIN y la regla de la cuenta de costos por distribuir.
+ */
+async function sembrarImportaciones(empresaId: string, usuarioId: string) {
+  const ctx = { ...ctxAuditoria, usuarioId };
+  const { bomba, valvula } = await sembrarInventario(empresaId);
+  const { guardarDocumentoCompraSchema } = await import("@erp/shared");
+  const plan = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.empresaId, empresaId));
+  const id = (codigo: string) => plan.find((c) => c.codigoCuenta === codigo)!.id;
+  const monedas = await m.db.select().from(m.monedas).where(eq(m.monedas.empresaId, empresaId));
+  const clp = monedas.find((x) => x.codigo === "CLP")!.id;
+  const [ext] = await m.db.select().from(m.tiposDocumento).where(eq(m.tiposDocumento.codigoSii, "EXT"));
+  const { id: _id, createdAt: _c, updatedAt: _u, ...base1 } = plan.find((c) => c.codigoCuenta === "1.1.3")!;
+  const [costos] = await m.db.insert(m.planCuentas).values({ ...base1, clase: "Activo", tipoCuenta: "Otra", codigoCuenta: "1.1.6", nombreCuenta: "Costos de importación por distribuir" } as never).returning();
+  await m.guardarReglaDeterminacion(empresaId, { contexto: "compra", rol: "costos_importacion", cuentaId: costos!.id });
+  const { id: _i2, createdAt: _c2, updatedAt: _u2, ...base2 } = plan.find((c) => c.codigoCuenta === "2.1.1")!;
+  const [grir] = await m.db.insert(m.planCuentas).values({ ...base2, tipoCuenta: "Otra", codigoCuenta: "2.1.9", nombreCuenta: "Mercadería recibida no facturada" } as never).returning();
+  await m.guardarReglaDeterminacion(empresaId, { contexto: "compra", rol: "gr_ir", cuentaId: grir!.id });
+  const proveedor = (await m.crearTercero(empresaId, { rut: "76444444-9", razonSocial: "Proveedor Prueba SA", tipoTercero: "Proveedor" })).id;
+  await m.db.update(m.terceros).set({ cuentaContableAsociadaId: id("2.1.1") }).where(eq(m.terceros.id, proveedor));
+  const agente = (await m.crearTercero(empresaId, { rut: "77111111-6", razonSocial: "Agente de Aduana", tipoTercero: "Proveedor" })).id;
+  await m.db.update(m.terceros).set({ cuentaContableAsociadaId: id("2.1.1") }).where(eq(m.terceros.id, agente));
+  const carpeta = await m.crearCarpetaImportacion(empresaId, { descripcion: "Embarque E2E", fechaApertura: "2026-12-01" }, ctx);
+  const lineasDe = (docId: string) => m.db.select().from(m.documentosCompraLineas).where(eq(m.documentosCompraLineas.documentoCompraId, docId));
+  const recibir = async (productoId: string, cantidad: number, precio: number) => {
+    const orden = await m.crearDocumentoCompra(empresaId, { docTipo: "pedido", terceroId: proveedor } as never, ctx);
+    const linea = { glosa: "Pieza", productoId, cuentaImputacionId: id("1.1.5"), cantidad, precioUnitario: precio, esExento: true };
+    const base = { modalidad: "Artículo", terceroId: proveedor, fechaEmision: "2026-12-02", fechaVencimiento: "2026-12-02", fechaContabilizacion: "2026-12-02", monedaId: clp, tipoCambio: 1, lineas: [linea] };
+    await m.guardarDocumentoCompraYFinalizar(orden.id, empresaId, guardarDocumentoCompraSchema.parse({ ...base, docTipo: "pedido", tipoDocumentoId: null }), ctx, true);
+    await m.asignarCarpetaDocumento(empresaId, orden.id, carpeta.id, ctx);
+    const entrada = await m.traerDesdeDocumento(empresaId, { documentoBaseId: orden.id, docTipoDestino: "entrada_mercaderia", lineas: [{ lineaBaseId: (await lineasDe(orden.id))[0]!.id, cantidad }] }, ctx);
+    await m.guardarDocumentoCompraYFinalizar(entrada.id, empresaId, guardarDocumentoCompraSchema.parse({ ...base, docTipo: "entrada_mercaderia", tipoDocumentoId: ext!.id }), ctx, true);
+  };
+  await recibir(bomba, 10, 100);
+  await recibir(valvula, 10, 300);
+}
+
 const bloquearAnio = (empresaId: string, anio: number) =>
   m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, empresaId), eq(m.periodosContables.anio, anio)));
 
-const { empresa, cierre, cobros, bancos, socios, ifrs, inventario, activos, moneda, carga, saldos } = await m.conFirma(firma.id, async () => {
+const { empresa, cierre, cobros, bancos, socios, ifrs, inventario, activos, moneda, carga, saldos, importaciones } = await m.conFirma(firma.id, async () => {
   const principal = await crearEmpresa("Empresa E2E", "76000000-0", true);
   // Marzo de 2025 bloqueado: sirve para probar que no se contabiliza en un período bloqueado.
   await m.db.update(m.periodosContables).set({ estado: "Bloqueado" }).where(and(eq(m.periodosContables.empresaId, principal.id), eq(m.periodosContables.anio, 2025), eq(m.periodosContables.mes, 3)));
@@ -223,7 +261,7 @@ const { empresa, cierre, cobros, bancos, socios, ifrs, inventario, activos, mone
   const septima = await crearEmpresa("Empresa Inventario E2E", "76888888-7", false);
   const octava = await crearEmpresa("Empresa Activos E2E", "76999999-K", false);
   const novena = await crearEmpresa("Empresa USD E2E", "76101010-7", false);
-  return { empresa: principal, cierre: segunda, cobros: terceraEmpresa, bancos: cuarta, socios: quinta, ifrs: sexta, inventario: septima, activos: octava, moneda: novena, carga: await crearEmpresa("Empresa Carga E2E", "76202020-3", false), saldos: await crearEmpresa("Empresa Saldos E2E", "76303030-K", false) };
+  return { empresa: principal, cierre: segunda, cobros: terceraEmpresa, bancos: cuarta, socios: quinta, ifrs: sexta, inventario: septima, activos: octava, moneda: novena, carga: await crearEmpresa("Empresa Carga E2E", "76202020-3", false), saldos: await crearEmpresa("Empresa Saldos E2E", "76303030-K", false), importaciones: await crearEmpresa("Empresa Importaciones E2E", "76404040-6", false) };
 });
 
 const admin = await m.crearUsuarioActivoConPassword({ firmaContableId: firma.id, nombre: "Admin E2E", email: correo("admin"), password: PASSWORD, esAdminFirma: true, empresas: [] });
@@ -243,18 +281,19 @@ await m.conFirma(firma.id, async () => {
   await sembrarInventario(inventario.id);
   await sembrarActivos(activos.id);
   await sembrarMoneda(moneda.id);
+  await sembrarImportaciones(importaciones.id, admin.usuarioId);
   // Saldos iniciales: un cliente y dos productos ya creados, listos para cargar facturas pendientes e inventario.
   await sembrarInventario(saldos.id);
   const planSaldos = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.empresaId, saldos.id));
   const clienteSaldos = (await m.crearTercero(saldos.id, { rut: "76222222-7", razonSocial: "Cliente Prueba SA", tipoTercero: "Cliente" })).id;
   await m.db.update(m.terceros).set({ cuentaContableAsociadaId: planSaldos.find((c) => c.codigoCuenta === "1.1.2")!.id }).where(eq(m.terceros.id, clienteSaldos));
 });
-const contador = await m.crearUsuarioActivoConPassword({ firmaContableId: firma.id, nombre: "Contador E2E", email: correo("contador"), password: PASSWORD, empresas: [{ empresaId: empresa.id, rol: "Contador" }, { empresaId: cierre.id, rol: "Contador" }, { empresaId: cobros.id, rol: "Contador" }, { empresaId: bancos.id, rol: "Contador" }, { empresaId: socios.id, rol: "Contador" }, { empresaId: ifrs.id, rol: "Contador" }, { empresaId: inventario.id, rol: "Contador" }, { empresaId: activos.id, rol: "Contador" }, { empresaId: moneda.id, rol: "Contador" }, { empresaId: carga.id, rol: "Contador" }, { empresaId: saldos.id, rol: "Contador" }] });
+const contador = await m.crearUsuarioActivoConPassword({ firmaContableId: firma.id, nombre: "Contador E2E", email: correo("contador"), password: PASSWORD, empresas: [{ empresaId: empresa.id, rol: "Contador" }, { empresaId: cierre.id, rol: "Contador" }, { empresaId: cobros.id, rol: "Contador" }, { empresaId: bancos.id, rol: "Contador" }, { empresaId: socios.id, rol: "Contador" }, { empresaId: ifrs.id, rol: "Contador" }, { empresaId: inventario.id, rol: "Contador" }, { empresaId: activos.id, rol: "Contador" }, { empresaId: moneda.id, rol: "Contador" }, { empresaId: carga.id, rol: "Contador" }, { empresaId: saldos.id, rol: "Contador" }, { empresaId: importaciones.id, rol: "Contador" }] });
 const asistente = await m.crearUsuarioActivoConPassword({ firmaContableId: firma.id, nombre: "Asistente E2E", email: correo("asistente"), password: PASSWORD, empresas: [{ empresaId: empresa.id, rol: "Asistente" }] });
 
 writeFileSync(
   path.resolve(import.meta.dirname, ".semilla.json"),
-  JSON.stringify({ password: PASSWORD, empresaId: empresa.id, cierreId: cierre.id, cobrosId: cobros.id, bancosId: bancos.id, sociosId: socios.id, ifrsId: ifrs.id, inventarioId: inventario.id, activosId: activos.id, monedaId: moneda.id, cargaId: carga.id, saldosId: saldos.id, admin: correo("admin"), contador: correo("contador"), asistente: correo("asistente"), ids: [admin.usuarioId, contador.usuarioId, asistente.usuarioId] }, null, 2),
+  JSON.stringify({ password: PASSWORD, empresaId: empresa.id, cierreId: cierre.id, cobrosId: cobros.id, bancosId: bancos.id, sociosId: socios.id, ifrsId: ifrs.id, inventarioId: inventario.id, activosId: activos.id, monedaId: moneda.id, cargaId: carga.id, saldosId: saldos.id, importacionesId: importaciones.id, admin: correo("admin"), contador: correo("contador"), asistente: correo("asistente"), ids: [admin.usuarioId, contador.usuarioId, asistente.usuarioId] }, null, 2),
 );
 console.log(`Semilla lista: empresa ${empresa.id}`);
 await m.cerrarConexiones();

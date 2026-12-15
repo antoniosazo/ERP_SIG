@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 
-export const semilla = (): { password: string; empresaId: string; cierreId: string; cobrosId: string; bancosId: string; sociosId: string; ifrsId: string; inventarioId: string; activosId: string; monedaId: string; cargaId: string; saldosId: string; admin: string; contador: string; asistente: string } =>
+export const semilla = (): { password: string; empresaId: string; cierreId: string; cobrosId: string; bancosId: string; sociosId: string; ifrsId: string; inventarioId: string; activosId: string; monedaId: string; cargaId: string; saldosId: string; importacionesId: string; admin: string; contador: string; asistente: string } =>
   JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../.semilla.json"), "utf8"));
 
 export async function ingresar(page: Page, quien: "admin" | "contador" | "asistente") {
@@ -14,9 +14,9 @@ export async function ingresar(page: Page, quien: "admin" | "contador" | "asiste
   await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 45_000 });
 }
 
-export const verPanel = async (page: Page, ruta = "", empresa: "principal" | "cierre" | "cobros" | "bancos" | "socios" | "ifrs" | "inventario" | "activos" | "moneda" | "carga" | "saldos" = "principal") => {
+export const verPanel = async (page: Page, ruta = "", empresa: "principal" | "cierre" | "cobros" | "bancos" | "socios" | "ifrs" | "inventario" | "activos" | "moneda" | "carga" | "saldos" | "importaciones" = "principal") => {
   const s = semilla();
-  await page.goto(`/panel/${{ principal: s.empresaId, cierre: s.cierreId, cobros: s.cobrosId, bancos: s.bancosId, socios: s.sociosId, ifrs: s.ifrsId, inventario: s.inventarioId, activos: s.activosId, moneda: s.monedaId, carga: s.cargaId, saldos: s.saldosId }[empresa]}${ruta}`);
+  await page.goto(`/panel/${{ principal: s.empresaId, cierre: s.cierreId, cobros: s.cobrosId, bancos: s.bancosId, socios: s.sociosId, ifrs: s.ifrsId, inventario: s.inventarioId, activos: s.activosId, moneda: s.monedaId, carga: s.cargaId, saldos: s.saldosId, importaciones: s.importacionesId }[empresa]}${ruta}`);
   await expect(page.locator("body")).not.toContainText("Application error");
 };
 
