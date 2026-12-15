@@ -96,6 +96,21 @@ test("K3: la depreciación mensual (1.200.000 / 60 = 20.000) se contabiliza en e
   await expect(celdaAsiento(a, "1.2.2", "haber")).toHaveText("20.000");
 });
 
+test("K5: la conciliación entre libros muestra el costo y la depreciación del activo solo en el Tributario", async ({ page }) => {
+  await verPanel(page, "/informes/activos-fijos-conciliacion", "activos");
+  const f = pantalla(page);
+  const fila = f.locator("tr", { hasText: "Notebook de gerencia" });
+  await expect(fila).toBeVisible({ timeout: 40_000 });
+  const celdas = fila.locator("td");
+  // Costo Tributario, costo IFRS, diferencia, depreciación Tributario, IFRS y diferencia (el activo solo está en el libro Tributario).
+  await expect(celdas.nth(1)).toHaveText("1.200.000");
+  await expect(celdas.nth(2)).toHaveText("0");
+  await expect(celdas.nth(4)).toHaveText("20.000");
+  await expect(celdas.nth(5)).toHaveText("0");
+  await expect(celdas.nth(3)).toHaveText("1.200.000");
+  await expect(celdas.nth(6)).toHaveText("20.000");
+});
+
 test("K4: dar de baja por castigo deja el activo dado de baja y cancela su valor", async ({ page }) => {
   const f = await abrirActivo(page);
   await f.getByRole("button", { name: "Más acciones" }).click();
@@ -112,8 +127,9 @@ test("K4: dar de baja por castigo deja el activo dado de baja y cancela su valor
   await a.locator("tr", { hasText: /Castigo/ }).locator("a").first().click();
   await expect(a.getByText("Contabilizado", { exact: true }).first()).toBeVisible({ timeout: 40_000 });
   await expect(celdaAsiento(a, "1.2.1", "haber")).toHaveText("1.200.000");
-  // La baja es del 15 y la depreciación de diciembre se contabilizó al 31: no hay depreciación acumulada a esa fecha, la pérdida es el costo completo.
-  await expect(celdaAsiento(a, "5.3", "debe")).toHaveText("1.200.000");
+  // Se cancela la depreciación acumulada (20.000) y la pérdida es el valor libro: 1.200.000 − 20.000.
+  await expect(celdaAsiento(a, "1.2.2", "debe")).toHaveText("20.000");
+  await expect(celdaAsiento(a, "5.3", "debe")).toHaveText("1.180.000");
 });
 
 test("M10: el año en curso no se puede cerrar en activos fijos y se explica por qué", async ({ page }) => {
