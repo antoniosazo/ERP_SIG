@@ -34,6 +34,7 @@ import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "
 import { validarPeriodo } from "./asientos-manuales";
 import type { AuditoriaCtx } from "./auditoria";
 import { bloquearOperaciones } from "./bloqueos";
+import { delLibro } from "./libro-informe";
 import { revisar, sinCeros, unaVez, type AvisoCarga, type ResultadoCarga } from "./carga-inicial";
 import { GLOSA_PUENTE, exigirCuentaPuente, exigirFechaUnica, fijarCuentaPuente } from "./carga-saldos";
 import { redondearA } from "./moneda-extranjera";
@@ -217,7 +218,7 @@ async function preparar(tx: Tx, empresaId: string, filas: FilaCarga[], apertura:
 
   const [actual] = (await tx.execute(sql`select coalesce(sum(l.monto_debe_funcional - l.monto_haber_funcional), 0) as saldo
     from asientos_lineas l join asientos_contables a on a.id = l.asiento_id
-    where a.empresa_id = ${empresaId} and a.estado = 'contabilizado' and l.cuenta_id = ${apertura.cuentaAperturaId}`)).rows as { saldo: string }[];
+    where a.empresa_id = ${empresaId} and a.estado = 'contabilizado' and a.libro <> 'IFRS' and l.cuenta_id = ${apertura.cuentaAperturaId}`)).rows as { saldo: string }[];
   // La contrapartida de todo lo que se contabiliza.
   const contrapartida = redondo(nuevas.reduce((t, l) => t + l.haber - l.debe, 0));
   const puente = redondearA(Number(actual!.saldo) + contrapartida, 4);
@@ -239,7 +240,7 @@ async function preparar(tx: Tx, empresaId: string, filas: FilaCarga[], apertura:
       .select({ cuentaId: asientosLineas.cuentaId })
       .from(asientosLineas)
       .innerJoin(asientosContables, eq(asientosContables.id, asientosLineas.asientoId))
-      .where(and(eq(asientosContables.empresaId, empresaId), eq(asientosContables.estado, "contabilizado"), lte(asientosContables.fecha, apertura.fechaApertura), inArray(asientosLineas.cuentaId, contabilizadas)))
+      .where(and(eq(asientosContables.empresaId, empresaId), eq(asientosContables.estado, "contabilizado"), delLibro("Tributario"), lte(asientosContables.fecha, apertura.fechaApertura), inArray(asientosLineas.cuentaId, contabilizadas)))
       .groupBy(asientosLineas.cuentaId)
       .having(sql`sum(${asientosLineas.montoDebeFuncional} - ${asientosLineas.montoHaberFuncional}) <> 0`);
     if (previos.length) {
@@ -366,7 +367,7 @@ export async function cuadraturaApertura(empresaId: string, cuentaId: string): P
     from asientos_lineas l
     join asientos_contables a on a.id = l.asiento_id
     left join asientos_contables o on a.documento_origen_tabla = 'asientos_contables' and o.id = a.documento_origen_id
-    where a.empresa_id = ${empresaId} and a.estado = 'contabilizado' and l.cuenta_id = ${cuentaId}
+    where a.empresa_id = ${empresaId} and a.estado = 'contabilizado' and a.libro <> 'IFRS' and l.cuenta_id = ${cuentaId}
     group by 1 order by 1`)).rows as { origen: string; saldo: string }[];
   if (!filas.length) return null;
   const partes = filas.map((f) => ({ origen: f.origen, saldo: Number(f.saldo) }));

@@ -365,6 +365,36 @@ describe("conciliación bancaria", { skip: !disponible && "sin Postgres local co
     });
   });
 
+  test("con IFRS, ni la fracción antigua de un libro ni los saldos de terceros se mezclan con el otro", async () => {
+    await m.conFirma(firma, async () => {
+      await m.db.update(m.empresas).set({ aplicaIfrs: true }).where(eq(m.empresas.id, empresa));
+      const enLibro = (libro: "Tributario" | "IFRS" | "Ambos", lineas: { cuentaId: string; debe: number; haber: number; terceroId?: string }[]) =>
+        m.guardarAsientoManual(empresa, { fecha: "2026-11-25", glosa: "Por libro", tipo: "traspaso", libro, contabilizar: true, lineas }, null, ctx);
+      const par = (debe: string, haber: string, monto: number) => [{ cuentaId: debe, debe: monto, haber: 0 }, { cuentaId: haber, debe: 0, haber: monto }];
+
+      // Una fracción antigua que solo existe en IFRS: solo un asiento IFRS puede dejarla en cero.
+      const antiguo = await enLibro("IFRS", par(cta.cartera, cta.ingreso, 1));
+      await m.db.update(m.asientosLineas).set({ montoDebeFuncional: "0.25" }).where(and(eq(m.asientosLineas.asientoId, antiguo.id), eq(m.asientosLineas.cuentaId, cta.cartera)));
+      await m.db.update(m.asientosLineas).set({ montoHaberFuncional: "0.25" }).where(and(eq(m.asientosLineas.asientoId, antiguo.id), eq(m.asientosLineas.cuentaId, cta.ingreso)));
+      await assert.rejects(enLibro("Tributario", par(cta.gasto, cta.cartera, 0.25)), /admite 0 decimales/);
+      await assert.rejects(enLibro("Ambos", par(cta.gasto, cta.cartera, 0.25)), /admite 0 decimales/);
+      await enLibro("IFRS", par(cta.gasto, cta.cartera, 0.25));
+
+      // La cuenta corriente del socio es la del libro tributario.
+      const [antes] = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.id, cta.cartera));
+      await m.db.update(m.planCuentas).set({ tipoCuenta: "Cliente" }).where(eq(m.planCuentas.id, cta.cartera));
+      const socio = (await m.crearTercero(empresa, { rut: "76123456-0", razonSocial: "Con dos libros", tipoTercero: "Cliente" })).id;
+      const conSocio = (monto: number) => [{ cuentaId: cta.cartera, terceroId: socio, debe: monto, haber: 0 }, { cuentaId: cta.ingreso, debe: 0, haber: monto }];
+      await enLibro("Ambos", conSocio(1000));
+      await enLibro("Tributario", conSocio(200));
+      await enLibro("IFRS", conSocio(30));
+      assert.equal((await m.saldosDeTerceros(empresa, "2026-11-30", socio))[socio]!.porCobrar, 1200);
+      assert.equal((await m.cuentaCorrienteTercero(empresa, socio, "2026-11-30"))!.movimientos.length, 2);
+      await m.db.update(m.planCuentas).set({ tipoCuenta: antes!.tipoCuenta }).where(eq(m.planCuentas.id, cta.cartera));
+      await m.db.update(m.empresas).set({ aplicaIfrs: false }).where(eq(m.empresas.id, empresa));
+    });
+  });
+
   test("el mayor y el balance entregan pesos sin decimales", async () => {
     await m.conFirma(firma, async () => {
       const b = await m.balanceOchoColumnas(empresa, "2026-12-31");

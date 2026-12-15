@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, lte, sql } from "drizzle-orm";
 import { db } from "../client";
 import { asientosContables, asientosLineas, pagos, planCuentas, terceros } from "../schema";
+import { delLibro } from "./libro-informe";
 import { valorLibroCompra, valorLibroVenta } from "./moneda-extranjera";
 import { listarDocumentosAbiertos } from "./pagos";
 import type { MovimientoMayor } from "./libro-mayor";
@@ -13,7 +14,8 @@ export type SaldoTercero = { porCobrar: number; porPagar: number };
 /**
  * Saldo de cada socio de negocio al `hasta`, tomado de las líneas de asiento que llevan su
  * RUT en las cuentas de tipo Cliente (por cobrar: debe − haber) y Proveedor (por pagar:
- * haber − debe). Incluye documentos, cobros, pagos y anticipos; solo asientos contabilizados.
+ * haber − debe). Incluye documentos, cobros, pagos y anticipos; solo asientos contabilizados del libro
+ * tributario (con los que valen para ambos).
  *
  * El signo es intencional (igual que SAP Business One): positivo es la dirección normal
  * (el cliente te debe / tú le debes al proveedor); negativo es la dirección invertida — un
@@ -39,6 +41,7 @@ export async function saldosDeTerceros(
       and(
         eq(asientosContables.empresaId, empresaId),
         eq(asientosContables.estado, "contabilizado"),
+        delLibro("Tributario"),
         lte(asientosContables.fecha, hasta),
         inArray(planCuentas.tipoCuenta, ["Cliente", "Proveedor"]),
         sql`${asientosLineas.terceroId} is not null`,
@@ -91,6 +94,7 @@ export async function cuentaCorrienteTercero(empresaId: string, terceroId: strin
       and(
         eq(asientosContables.empresaId, empresaId),
         eq(asientosContables.estado, "contabilizado"),
+        delLibro("Tributario"),
         eq(asientosLineas.terceroId, terceroId),
         lte(asientosContables.fecha, hasta),
         inArray(planCuentas.tipoCuenta, ["Cliente", "Proveedor"]),

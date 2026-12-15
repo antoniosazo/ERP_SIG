@@ -1,4 +1,4 @@
-import { asientoManualSchema, anularAsientoSchema, fechaConsultaCuentaSchema, totalesAsiento, type AnularAsientoInput, type AsientoManualData, type AsientoTipo } from "@erp/shared";
+import { asientoManualSchema, anularAsientoSchema, fechaConsultaCuentaSchema, totalesAsiento, type AnularAsientoInput, type AsientoManualData, type AsientoTipo, type LibroContable } from "@erp/shared";
 import { alias } from "drizzle-orm/pg-core";
 import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "../client";
@@ -27,6 +27,7 @@ import {
   type LineaResuelta,
 } from "./asientos-manuales-reglas";
 import { resolverCuentaGeneral } from "./reglas-determinacion-cuenta";
+import { delLibro } from "./libro-informe";
 import { RUIDO, cumpleDecimales, decimalesDeEmpresa, exigirDecimales } from "./moneda-extranjera";
 
 /** Origen de las reversas de asientos manuales (el original queda en `documentoOrigenId`). */
@@ -304,7 +305,7 @@ function filasLineas(asientoId: string, monedaId: string, lineas: LineaResuelta[
  * que, sumadas, dejan en cero una cuenta que la arrastra de antes, y en una sola contrapartida
  * de resultado.
  */
-async function exigirDecimalesDeLineas(tx: Tx, empresaId: string, fecha: string, lineas: LineaResuelta[]) {
+async function exigirDecimalesDeLineas(tx: Tx, empresaId: string, fecha: string, libro: LibroContable, lineas: LineaResuelta[]) {
   const { funcional: decimales } = await decimalesDeEmpresa(tx, empresaId);
   const fraccionada = (l: LineaResuelta) => !cumpleDecimales(l.debe + l.haber, decimales);
   if (!lineas.some(fraccionada)) return;
@@ -319,18 +320,29 @@ async function exigirDecimalesDeLineas(tx: Tx, empresaId: string, fecha: string,
     // Todas las líneas de la misma cuenta cuentan juntas: el saldo se descarga una sola vez.
     const grupo = lineas.filter((x) => x.cuentaId === l.cuentaId && x.terceroId === l.terceroId);
     const neto = grupo.reduce((a, x) => a + x.debe - x.haber, 0);
-    const [fila] = await tx
-      .select({ saldo: sql<string>`coalesce(sum(${asientosLineas.montoDebeFuncional} - ${asientosLineas.montoHaberFuncional}), 0)` })
-      .from(asientosLineas)
-      .innerJoin(asientosContables, eq(asientosContables.id, asientosLineas.asientoId))
-      .where(and(
-        eq(asientosContables.empresaId, empresaId),
-        eq(asientosContables.estado, "contabilizado"),
-        lte(asientosContables.fecha, fecha),
-        eq(asientosLineas.cuentaId, l.cuentaId),
-        ...(l.terceroId ? [eq(asientosLineas.terceroId, l.terceroId)] : []),
-      ));
-    if (Math.abs(Number(fila!.saldo) + neto) <= RUIDO) cierres++;
+    // Un asiento «Ambos» entra en los dos libros: tiene que dejar la cuenta en cero en cada uno.
+    const [cuenta] = await tx.select({ clase: planCuentas.clase }).from(planCuentas).where(eq(planCuentas.id, l.cuentaId));
+    const deResultado = cuenta?.clase === "Ingresos" || cuenta?.clase === "Costos y Gastos";
+    let enCero = true;
+    for (const vista of libro === "Ambos" ? (["Tributario", "IFRS"] as const) : [libro]) {
+      const [fila] = await tx
+        .select({ saldo: sql<string>`coalesce(sum(${asientosLineas.montoDebeFuncional} - ${asientosLineas.montoHaberFuncional}), 0)` })
+        .from(asientosLineas)
+        .innerJoin(asientosContables, eq(asientosContables.id, asientosLineas.asientoId))
+        .where(and(
+          eq(asientosContables.empresaId, empresaId),
+          eq(asientosContables.estado, "contabilizado"),
+          delLibro(vista),
+          lte(asientosContables.fecha, fecha),
+          // Una cuenta de resultado parte de cero cada año.
+          ...(deResultado ? [gte(asientosContables.fecha, `${fecha.slice(0, 4)}-01-01`)] : []),
+          eq(asientosLineas.cuentaId, l.cuentaId),
+          l.terceroId ? eq(asientosLineas.terceroId, l.terceroId) : isNull(asientosLineas.terceroId),
+        ));
+      const saldo = Number(fila!.saldo);
+      enCero &&= Math.abs(saldo) > RUIDO && Math.abs(saldo + neto) <= RUIDO;
+    }
+    if (enCero) cierres++;
     else sinCierre.push(...grupo.filter(fraccionada));
   }
   if (!cierres) rechazar(lineas.find(fraccionada)!);
@@ -354,6 +366,8 @@ export async function guardarAsientoManual(
   input = asientoManualSchema.parse(input);
   // El período permanece bloqueado para lectura hasta confirmar la transacción.
   return db.transaction(async (tx) => {
+    // Como en las demás operaciones, primero: el saldo que se revisa no puede cambiar antes de confirmar.
+    if (input.contabilizar) await bloquearOperaciones(tx, empresaId);
     if (input.contabilizar) await validarPeriodo(tx, empresaId, input.fecha);
     const [empresa] = await tx
       .select({ monedaFuncionalId: empresas.monedaFuncionalId, aplicaIfrs: empresas.aplicaIfrs })
@@ -368,7 +382,7 @@ export async function guardarAsientoManual(
     if (input.contabilizar && (!totales.cuadra || totales.diferencia !== 0)) {
       throw new Error(`El asiento no cuadra: debe ${totales.debe} vs. haber ${totales.haber}`);
     }
-    if (input.contabilizar) await exigirDecimalesDeLineas(tx, empresaId, input.fecha, lineas);
+    if (input.contabilizar) await exigirDecimalesDeLineas(tx, empresaId, input.fecha, input.libro, lineas);
 
     let antes: typeof asientosContables.$inferSelect | undefined;
     if (asientoId) {
