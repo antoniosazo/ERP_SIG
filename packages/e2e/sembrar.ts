@@ -61,6 +61,8 @@ async function sembrarCobros(empresaId: string, usuarioId: string) {
   const id = (codigo: string) => plan.find((c) => c.codigoCuenta === codigo)!.id;
   const cliente = (await m.crearTercero(empresaId, { rut: "76222222-7", razonSocial: "Cliente Prueba SA", tipoTercero: "Cliente" })).id;
   await m.db.update(m.terceros).set({ cuentaContableAsociadaId: id("1.1.2") }).where(eq(m.terceros.id, cliente));
+  const proveedor = (await m.crearTercero(empresaId, { rut: "76444444-9", razonSocial: "Proveedor Prueba SA", tipoTercero: "Proveedor" })).id;
+  await m.db.update(m.terceros).set({ cuentaContableAsociadaId: id("2.1.1") }).where(eq(m.terceros.id, proveedor));
   const [banco] = await m.db.select().from(m.bancos).limit(1);
   const [cuentaBancaria] = await m.db.insert(m.cuentasBancarias).values({ empresaId, bancoId: banco!.id, numeroCuenta: "123456", monedaId: clp.id, cuentaContableId: id("1.1.1") }).returning();
   // Cuenta transitoria donde quedan los cheques recibidos hasta depositarlos.
