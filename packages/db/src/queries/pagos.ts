@@ -1101,6 +1101,29 @@ export async function anularPago(pagoId: string, empresaId: string, motivo: stri
 
 // ── Lecturas ────────────────────────────────────────────────────────────────
 
+/**
+ * Lo que sigue aplicado y a favor del tercero en los cobros con cheques protestados: el protesto se
+ * lleva parte de lo aplicado (queda en `pagos_documentos`) y parte de lo que estaba a cuenta.
+ */
+async function saldosTrasProtesto(filas: { id: string; montoTotal: string | number }[]): Promise<Map<string, { aplicado: number; anticipo: number }>> {
+  if (!filas.length) return new Map();
+  // Una sola consulta: un protesto confirmado a la mitad no puede quedar contado a medias.
+  const { rows } = await db.execute(sql`
+    select c.pago_id as pago, sum(c.monto) as protestado,
+      (select coalesce(sum(d.monto_aplicado), 0) from pagos_documentos d where d.pago_id = c.pago_id) as aplicado
+    from cheques c
+    where c.estado = 'protestado' and ${inArray(sql`c.pago_id`, filas.map((f) => f.id))}
+    group by c.pago_id`);
+  return new Map(rows.map((r) => {
+    const total = Number(filas.find((f) => f.id === r.pago)!.montoTotal);
+    const protestado = Number(r.protestado);
+    // Repartos antiguos podían reversar unos centavos de más.
+    const aplicado = Math.max(sinRuido(Number(r.aplicado)), 0);
+    const anticipo = Math.max(Math.min(sinRuido(total - protestado - Number(r.aplicado)), sinRuido(total - protestado)), 0);
+    return [r.pago as string, { aplicado, anticipo }];
+  }));
+}
+
 export async function listarPagos(empresaId: string, tipo: "Recibido" | "Efectuado") {
   const rows = await db
     .select({
@@ -1139,12 +1162,14 @@ export async function listarPagos(empresaId: string, tipo: "Recibido" | "Efectua
     .orderBy(asc(pagosCuentas.numeroLinea));
   const cuentasPorPago = new Map<string, string[]>();
   for (const c of directas) cuentasPorPago.set(c.pagoId, [...(cuentasPorPago.get(c.pagoId) ?? []), `${c.codigo} ${c.nombre}`]);
+  const trasProtesto = await saldosTrasProtesto(rows);
   return rows.map((r) => ({
     ...r,
     medios: [...new Set(mediosPorPago.get(r.id) ?? [])].join(", "),
     /** Cuentas de un pago directo; vacío si es de un cliente o proveedor. */
     cuentas: [...new Set(cuentasPorPago.get(r.id) ?? [])].join(", "),
-    anticipo: r.terceroId ? Math.max(sinRuido(Number(r.montoTotal) - Number(r.montoAplicado)), 0) : 0,
+    montoAplicado: trasProtesto.get(r.id)?.aplicado.toString() ?? r.montoAplicado,
+    anticipo: r.terceroId ? (trasProtesto.get(r.id)?.anticipo ?? Math.max(sinRuido(Number(r.montoTotal) - Number(r.montoAplicado)), 0)) : 0,
   }));
 }
 
@@ -1220,7 +1245,8 @@ export async function obtenerPagoConDetalle(pagoId: string, empresaId: string) {
     : null;
   const moneda = await contextoMoneda(db, empresaId, pago.monedaId);
   const monedaExtranjera = moneda.extranjera ? moneda.codigo : null;
-  const anticipo = pago.terceroId ? Math.max(sinRuido(Number(pago.montoTotal) - Number(pago.montoAplicado)), 0) : 0;
+  const trasProtesto = (await saldosTrasProtesto([pago])).get(pago.id);
+  const anticipo = pago.terceroId ? (trasProtesto?.anticipo ?? Math.max(sinRuido(Number(pago.montoTotal) - Number(pago.montoAplicado)), 0)) : 0;
   // Con un cheque protestado las aplicaciones quedan como las dejó el protesto.
   const [protestado] = await db
     .select({ id: cheques.id })
@@ -1235,5 +1261,6 @@ export async function obtenerPagoConDetalle(pagoId: string, empresaId: string) {
         const previa = mapa.get(x.documentoId);
         return mapa.set(x.documentoId, previa ? { ...previa, montoAplicado: sinRuido(previa.montoAplicado + x.montoAplicado) } : x);
       }, new Map<string, (typeof aplicaciones)[number]>()).values()];
-  return { pago, monedaExtranjera, tercero: tercero ?? null, medios, cuentas, aplicaciones: filas, anticipo, aplicable, asiento, reversa };
+  const vigente = trasProtesto ? { ...pago, montoAplicado: trasProtesto.aplicado.toString() } : pago;
+  return { pago: vigente, monedaExtranjera, tercero: tercero ?? null, medios, cuentas, aplicaciones: filas, anticipo, aplicable, asiento, reversa };
 }

@@ -306,7 +306,7 @@ export async function PagoDetallePage({
           </CardHeader>
           <CardContent className="overflow-x-auto">
             {aplicaciones.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Sin documentos: todo el monto es anticipo.</p>
+              <p className="text-sm text-muted-foreground">{Math.abs(anticipo - total) <= 0.00001 ? "Sin documentos: todo el monto es anticipo." : "Sin documentos."}</p>
             ) : (
               <table className="w-full text-sm">
                 <thead className="text-left text-xs text-muted-foreground">

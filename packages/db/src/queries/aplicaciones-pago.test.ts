@@ -230,6 +230,37 @@ describe("aplicar saldo a cuenta", { skip: !disponible && "sin Postgres local co
     });
   });
 
+  test("tras un protesto, el anticipo que se muestra es el que de verdad sigue a favor del cliente", async () => {
+    await m.conFirma(firma, async () => {
+      const anticipos = async (pagoId: string) => [
+        (await m.obtenerPagoConDetalle(pagoId, empresa))!.anticipo,
+        (await m.listarPagos(empresa, "Recibido")).find((p) => p.id === pagoId)!.anticipo,
+      ];
+      const cobro = async (chequeMonto: number, transferencia: number) => {
+        const facturas: string[] = [];
+        for (let i = 0; i < 4; i++) facturas.push(await facturar(1));
+        return cobrar(chequeMonto + transferencia, {
+          medios: [
+            { metodoPagoId: metodo.cheque, monto: chequeMonto, chequeNumero: `t${facturas[0]}` },
+            ...(transferencia ? [{ metodoPagoId: metodo.banco, monto: transferencia }] : []),
+          ],
+          aplicaciones: facturas.map((documentoId) => ({ documentoId, monto: 1 })),
+        });
+      };
+      // De 8, 4 a facturas y 4 a cuenta: el cheque de 6 se lleva 3 de cada parte.
+      const parcial = await cobro(6, 2);
+      assert.deepEqual(await anticipos(parcial.id), [4, 4]);
+      await protestarTodo(parcial.id);
+      assert.deepEqual(await anticipos(parcial.id), [1, 1]);
+      assert.equal(Number((await m.obtenerPagoConDetalle(parcial.id, empresa))!.pago.montoAplicado), 1);
+      assert.equal(Number((await m.listarPagos(empresa, "Recibido")).find((p) => p.id === parcial.id)!.montoAplicado), 1);
+      // Protestado todo el cobro, no queda nada a favor.
+      const completo = await cobro(10, 0);
+      await protestarTodo(completo.id);
+      assert.deepEqual(await anticipos(completo.id), [0, 0]);
+    });
+  });
+
   test("protestar devuelve a cada cuenta del cliente lo que el cobro le abonó", async () => {
     await m.conFirma(firma, async () => {
       const [modelo] = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.id, cta.clientes));
