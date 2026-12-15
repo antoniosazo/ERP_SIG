@@ -395,6 +395,30 @@ describe("conciliación bancaria", { skip: !disponible && "sin Postgres local co
     });
   });
 
+  test("las cuentas de orden solo se contabilizan contra cuentas de orden", async () => {
+    await m.conFirma(firma, async () => {
+      const [base] = await m.db.select().from(m.planCuentas).where(eq(m.planCuentas.id, cta.gasto));
+      const { id: _id, createdAt: _c, updatedAt: _u, ...resto } = base!;
+      const orden = async (codigoCuenta: string) =>
+        (await m.db.insert(m.planCuentas).values({ ...resto, clase: "Cuentas de Orden", codigoCuenta, nombreCuenta: codigoCuenta }).returning())[0]!.id;
+      const [deudora, acreedora] = [await orden("O.1"), await orden("O.2")];
+      const asiento = (contra: string, contabilizar: boolean) =>
+        m.guardarAsientoManual(empresa, { fecha: "2026-11-27", glosa: "De orden", tipo: "traspaso", libro: "Ambos", contabilizar, lineas: [{ cuentaId: deudora, debe: 900, haber: 0 }, { cuentaId: contra, debe: 0, haber: 900 }] }, null, ctx);
+      const borrador = await asiento(cta.cartera, false);
+      await assert.rejects(asiento(cta.cartera, true), /cuentas de orden deben cuadrar entre sí/);
+      // Tampoco al contabilizar el borrador que se dejó guardar.
+      await assert.rejects(m.guardarAsientoManual(empresa, { fecha: "2026-11-27", glosa: "De orden", tipo: "traspaso", libro: "Ambos", contabilizar: true, lineas: [{ cuentaId: deudora, debe: 900, haber: 0 }, { cuentaId: cta.cartera, debe: 0, haber: 900 }] }, borrador.id, ctx), /cuentas de orden deben cuadrar entre sí/);
+      const antes = (await m.balanceOchoColumnas(empresa, "2026-12-31")).cuadra.inventario;
+      await asiento(acreedora, true);
+      assert.deepEqual([antes, (await m.balanceOchoColumnas(empresa, "2026-12-31")).cuadra.inventario], [true, true]);
+      await assert.rejects(pago("Efectuado", 100, "2026-11-27", { cuentas: [{ cuentaId: deudora, monto: 100 }] }), /es de orden/);
+      // Ni como cuenta del medio de pago, aunque venga configurada de antes.
+      await m.db.update(m.planCuentas).set({ clase: "Cuentas de Orden" }).where(eq(m.planCuentas.id, cta.cartera));
+      await assert.rejects(pago("Efectuado", 100, "2026-11-27", { medios: [{ metodoPagoId: metodo.cheque, monto: 100, chequeNumero: "1" }] }), /medio de pago es de orden/);
+      await m.db.update(m.planCuentas).set({ clase: "Activo" }).where(eq(m.planCuentas.id, cta.cartera));
+    });
+  });
+
   test("el mayor y el balance entregan pesos sin decimales", async () => {
     await m.conFirma(firma, async () => {
       const b = await m.balanceOchoColumnas(empresa, "2026-12-31");

@@ -211,6 +211,11 @@ describe("balance de apertura", { skip: !disponible && "sin Postgres local confi
       await m.db.insert(m.asientosLineas).values({ asientoId: previo!.id, cuentaId: existencias, montoDebeOrigen: "5", montoHaberOrigen: "0", monedaOrigenId: clp!.id, tipoCambioAplicado: "1", montoDebeFuncional: "5", montoHaberFuncional: "0" } as never);
 
       const fecha = { fechaApertura: "2026-07-01", cuentaAperturaId: puenteOtra };
+      await nueva("O.1", { clase: "Cuentas de Orden" });
+      await nueva("O.2", { clase: "Cuentas de Orden" });
+      const conOrden = (contra: string) => m.cargarBalance(otra, filas(debe("O.1", "70"), haber(contra, "70")), fecha, false, ctx as never, true);
+      assert.match((await conOrden("C.3")).errores[0]!.mensaje, /cuentas de orden deben cuadrar entre sí/);
+      assert.deepEqual([(await conOrden("O.2")).errores, (await conOrden("O.2")).puente], [[], 0]);
       const r = await m.cargarBalance(otra, filas(debe("C.1", "500"), haber("C.3", "400"), haber("C.4", "100")), fecha, true, ctx as never, true);
       assert.deepEqual([r.errores, r.grabado], [[], true]);
       assert.ok(r.avisos.some((a) => /se suma encima/.test(a) && a.includes("C.1")));

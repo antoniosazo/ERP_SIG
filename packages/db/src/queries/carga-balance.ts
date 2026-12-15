@@ -38,6 +38,7 @@ import { delLibro } from "./libro-informe";
 import { revisar, sinCeros, unaVez, type AvisoCarga, type ResultadoCarga } from "./carga-inicial";
 import { GLOSA_PUENTE, exigirCuentaPuente, exigirFechaUnica, fijarCuentaPuente } from "./carga-saldos";
 import { redondearA } from "./moneda-extranjera";
+import { exigirOrdenCuadrada } from "./asientos-manuales-reglas";
 
 export type Cuadre = { cuenta: string; nombre: string; balance: number; cargado: number };
 export type ResultadoBalance = ResultadoCarga & {
@@ -207,6 +208,14 @@ async function preparar(tx: Tx, empresaId: string, filas: FilaCarga[], apertura:
   const errores: AvisoCarga[] = [...revision.errores];
   deudor = redondo(deudor);
   acreedor = redondo(acreedor);
+  // Lo que no cuadre entre ellas terminaría contra la cuenta puente, que no es de orden.
+  if (!errores.length) {
+    try {
+      exigirOrdenCuadrada(nuevas, (id) => porId.get(id)?.clase);
+    } catch (e) {
+      errores.push({ fila: 1, mensaje: (e as Error).message });
+    }
+  }
   // Con filas malas los totales están incompletos: primero se corrigen.
   if (!errores.length && deudor !== acreedor) {
     errores.push({ fila: 1, mensaje: `El balance no cuadra: saldos deudores ${deudor} y acreedores ${acreedor}` });

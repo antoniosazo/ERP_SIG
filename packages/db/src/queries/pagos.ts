@@ -28,7 +28,7 @@ import { conciliarTx, exigirSinConciliar } from "./conciliacion";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import { cargarMaestros } from "./asientos-manuales";
-import { resolverLineasAsiento } from "./asientos-manuales-reglas";
+import { CLASE_DE_ORDEN, resolverLineasAsiento } from "./asientos-manuales-reglas";
 import { obtenerAsientoCompraContabilizado } from "./documentos-compra";
 import { periodoDe } from "./periodos";
 import {
@@ -220,6 +220,9 @@ async function lineasDirectas(tx: Tx, empresaId: string, cuentas: NonNullable<Re
     if (cuenta.tipoCuenta === "Cliente" || cuenta.tipoCuenta === "Proveedor") {
       throw new Error(`${etiqueta} es de cliente o proveedor: registra el pago eligiendo a quién se le paga o cobra.`);
     }
+    if (cuenta.clase === CLASE_DE_ORDEN) {
+      throw new Error(`${etiqueta} es de orden: un pago mueve dinero y su contrapartida no puede ser una cuenta de orden.`);
+    }
     if (cuenta.modoMoneda === "Extranjera fija") {
       throw new Error(`${etiqueta} es en moneda extranjera; los pagos directos a cuentas solo admiten moneda funcional.`);
     }
@@ -366,7 +369,7 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
       return { ...m, metodo, cuentaId };
     });
     const cuentasMedios = await tx
-      .select({ id: planCuentas.id, activa: planCuentas.activa, imp: planCuentas.nivelImputable, codigo: planCuentas.codigoCuenta })
+      .select({ id: planCuentas.id, activa: planCuentas.activa, imp: planCuentas.nivelImputable, codigo: planCuentas.codigoCuenta, clase: planCuentas.clase })
       .from(planCuentas)
       .where(
         and(
@@ -376,6 +379,7 @@ export async function registrarPago(empresaId: string, input: RegistrarPagoInput
       );
     for (const c of cuentasMedios) {
       if (!c.activa || !c.imp) throw new Error(`La cuenta ${c.codigo} de un medio de pago no está disponible`);
+      if (c.clase === CLASE_DE_ORDEN) throw new Error(`La cuenta ${c.codigo} de un medio de pago es de orden: un pago mueve dinero.`);
     }
     const directas = directo ? await lineasDirectas(tx, empresaId, cuentas) : [];
     if (directo) {

@@ -7,6 +7,7 @@ type CuentaMaestro = {
   activa: boolean;
   nivelImputable: boolean;
   tipoCuenta: string;
+  clase: string;
   requiereCentroCosto: boolean;
   requiereAnalisisTerceros: boolean;
   modoMoneda: string;
@@ -33,6 +34,27 @@ export type LineaResuelta = {
 
 /** Cuentas de control: su saldo es la cuenta corriente de los socios, por eso exigen socio. */
 const CUENTAS_DE_CONTROL = new Set(["Cliente", "Proveedor"]);
+
+export const CLASE_DE_ORDEN = "Cuentas de Orden";
+
+/**
+ * Las cuentas de orden solo figuran en las sumas y saldos del balance, no en el inventario ni en
+ * resultados: si una línea suya tuviera de contrapartida una cuenta normal, esas columnas dejarían
+ * de cuadrar. Por eso deben cuadrar entre sí.
+ */
+export function exigirOrdenCuadrada(
+  lineas: readonly { cuentaId: string; debe: number; haber: number }[],
+  claseDe: (cuentaId: string) => string | undefined,
+) {
+  // En diezmilésimas enteras: sumar decimales acumula error.
+  const neto = lineas.reduce((a, l) => (claseDe(l.cuentaId) === CLASE_DE_ORDEN ? a + Math.round(l.debe * 1e4) - Math.round(l.haber * 1e4) : a), 0);
+  const diferencia = neto / 1e4;
+  if (diferencia !== 0) {
+    throw new Error(
+      `Las cuentas de orden deben cuadrar entre sí: les queda una diferencia de ${Math.abs(diferencia)} (${diferencia > 0 ? "debe" : "haber"}). Su contrapartida tiene que ser otra cuenta de orden.`,
+    );
+  }
+}
 
 /** Estados de período que admiten asientos manuales (SAP: "Desbloqueado" y "Período de cierre"). */
 export function periodoAdmiteAsientoManual(estado: string): boolean {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { anularAsientoSchema, asientoManualSchema, totalesAsiento, validarFiltrosAsientos } from "@erp/shared";
-import { periodoAdmiteAsientoManual, resolverLineasAsiento, validarLibro, type MaestrosAsiento } from "./asientos-manuales-reglas";
+import { exigirOrdenCuadrada, periodoAdmiteAsientoManual, resolverLineasAsiento, validarLibro, type MaestrosAsiento } from "./asientos-manuales-reglas";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const cuenta = (n: number, extras: Record<string, unknown> = {}) => ({
@@ -11,6 +11,7 @@ const cuenta = (n: number, extras: Record<string, unknown> = {}) => ({
   activa: true,
   nivelImputable: true,
   tipoCuenta: "Otra",
+  clase: "Activo",
   requiereCentroCosto: false,
   requiereAnalisisTerceros: false,
   modoMoneda: "Funcional",
@@ -169,4 +170,17 @@ test("el detalle conserva los cuatro decimales y uno manual no se contabiliza co
   });
   const lineas = [linea({ cuentaId: id(1), debe: 100.004 }), linea({ cuentaId: id(2), haber: 100 })];
   assert.equal(asientoManualSchema.safeParse({ fecha: "2026-09-30", glosa: "x", lineas, contabilizar: true }).success, false);
+});
+
+describe("asientos manuales: cuentas de orden", () => {
+  const claseDe = (c: string) => (c.startsWith("orden") ? "Cuentas de Orden" : "Activo");
+  const l = (cuentaId: string, debe: number, haber = 0) => ({ cuentaId, debe, haber });
+  test("cuadran entre sí, solas o junto a líneas normales que también cuadran", () => {
+    assert.doesNotThrow(() => exigirOrdenCuadrada([l("orden1", 0.1), l("orden1", 0.2), l("orden2", 0, 0.3)], claseDe));
+    assert.doesNotThrow(() => exigirOrdenCuadrada([l("orden1", 5), l("orden2", 0, 5), l("caja", 7), l("capital", 0, 7)], claseDe));
+  });
+  test("no admiten una cuenta normal de contrapartida", () => {
+    assert.throws(() => exigirOrdenCuadrada([l("orden1", 5), l("caja", 0, 5)], claseDe), /diferencia de 5 \(debe\)/);
+    assert.throws(() => exigirOrdenCuadrada([l("orden1", 5), l("orden2", 0, 3), l("caja", 0, 2)], claseDe), /diferencia de 2 \(debe\)/);
+  });
 });

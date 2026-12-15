@@ -21,6 +21,7 @@ import { bloquearOperaciones } from "./bloqueos";
 import { exigirSinConciliar } from "./conciliacion";
 import { registrarAuditoriaCreacionAsiento, siguienteCorrelativoAsiento } from "./asientos";
 import {
+  exigirOrdenCuadrada,
   periodoAdmiteAsientoManual,
   resolverLineasAsiento,
   validarLibro,
@@ -260,6 +261,7 @@ export async function cargarMaestros(tx: Tx, empresaId: string, input: LineasCon
           activa: planCuentas.activa,
           nivelImputable: planCuentas.nivelImputable,
           tipoCuenta: planCuentas.tipoCuenta,
+          clase: planCuentas.clase,
           requiereCentroCosto: planCuentas.requiereCentroCosto,
           requiereAnalisisTerceros: planCuentas.requiereAnalisisTerceros,
           modoMoneda: planCuentas.modoMoneda,
@@ -382,6 +384,7 @@ export async function guardarAsientoManual(
     if (input.contabilizar && (!totales.cuadra || totales.diferencia !== 0)) {
       throw new Error(`El asiento no cuadra: debe ${totales.debe} vs. haber ${totales.haber}`);
     }
+    if (input.contabilizar) exigirOrdenCuadrada(lineas, (id) => maestros.cuentas.get(id)?.clase);
     if (input.contabilizar) await exigirDecimalesDeLineas(tx, empresaId, input.fecha, input.libro, lineas);
 
     let antes: typeof asientosContables.$inferSelect | undefined;

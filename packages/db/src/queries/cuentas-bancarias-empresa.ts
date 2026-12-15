@@ -8,6 +8,7 @@ import { bancos, cuentasBancarias, metodosPago, monedas, planCuentas } from "../
 import { bloquearOperaciones } from "./bloqueos";
 import { tieneConciliaciones } from "./conciliacion";
 import { registrarAuditoria, type AuditoriaCtx } from "./auditoria";
+import { CLASE_DE_ORDEN } from "./asientos-manuales-reglas";
 
 // ── Cuentas bancarias de la empresa ─────────────────────────────────────────
 
@@ -62,6 +63,7 @@ async function validarCuentaContable(
   if (!c) throw new Error(`${etiqueta}: la cuenta no pertenece a esta empresa`);
   if (!c.nivelImputable) throw new Error(`${etiqueta}: la cuenta ${c.codigo} no es imputable`);
   if (!c.activa) throw new Error(`${etiqueta}: la cuenta ${c.codigo} está inactiva`);
+  if (c.clase === CLASE_DE_ORDEN) throw new Error(`${etiqueta}: la cuenta ${c.codigo} es de orden y no puede recibir dinero`);
   if (tiposPermitidos && !tiposPermitidos.includes(c.tipoCuenta)) {
     throw new Error(`${etiqueta}: la cuenta ${c.codigo} debe ser de tipo ${tiposPermitidos.join(" o ")}`);
   }
