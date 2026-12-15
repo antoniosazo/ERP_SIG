@@ -34,7 +34,7 @@ export default async function PlanCuentasPage({
     <TypographyHeading title="Plan de cuentas" description="Corrige la fecha de corte para consultar los saldos." />
     <FiltroFechasCuentas hasta={hasta} error={error} libro={libro} />
   </>;
-  const [cuentas, conMovimientos, monedas, { saldos, descuadre }] = await Promise.all([
+  const [cuentas, conMovimientos, monedas, { saldos, descuadre, sinCerrar }] = await Promise.all([
     listarPlanCuentasDeEmpresa(empresaId),
     cuentasConMovimientos(empresaId),
     listarMonedasDeEmpresa(empresaId),
@@ -49,8 +49,11 @@ export default async function PlanCuentasPage({
       />
       <AvisoRecierre anios={porRecerrar} />
       <p className={`text-xs ${descuadre === 0 ? "text-muted-foreground" : "text-destructive"}`}>
-        Cuadratura al {hasta}: suma de las cuentas raíz = {descuadre.toLocaleString("es-CL")}{" "}
+        Cuadratura al {hasta}: diferencia = {descuadre.toLocaleString("es-CL", { maximumFractionDigits: 4 })}{" "}
         {descuadre === 0 ? "✔ (debe = haber)" : "✘ el plan no cuadra"}
+        {/* Con un cierre antiguo que juntó los libros, el monto no es de un año sin cerrar: lo explica el aviso. */}
+        {sinCerrar !== 0 && porRecerrar.length === 0 &&
+          `. Incluye ${sinCerrar > 0 ? "una pérdida" : "una utilidad"} de ${Math.abs(sinCerrar).toLocaleString("es-CL", { maximumFractionDigits: 4 })} de ejercicios anteriores sin cerrar, que no está en ninguna cuenta.`}
       </p>
       {aplicaIfrs && <SelectorLibro libro={libro} enlace={(l) => `/panel/${empresaId}/configuracion/plan-cuentas?hasta=${hasta}&libro=${l}`} />}
       <PlanCuentasManager

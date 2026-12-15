@@ -41,14 +41,17 @@ function descendientes(plan: Plan, cuentaId: string): string[] {
  * contabilizados. Las cuentas título acumulan a sus hijas. El resultado va en el signo
  * natural de cada cuenta (Deudora: debe − haber; Acreedora: haber − debe).
  */
-export async function saldosDelPlan(empresaId: string, hasta: string, libro: LibroInforme = "Tributario"): Promise<{ saldos: Record<string, number>; descuadre: number }> {
+export async function saldosDelPlan(empresaId: string, hasta: string, libro: LibroInforme = "Tributario"): Promise<{ saldos: Record<string, number>; descuadre: number; sinCerrar: number }> {
   fechaConsultaCuentaSchema.parse(hasta);
   const plan = await listarPlanCuentasDeEmpresa(empresaId);
+  // Lo anterior a este año en las cuentas de resultado no va en la cuenta: se suma aparte.
+  const anterior = sql`(${planCuentas.clase} in ('Ingresos', 'Costos y Gastos') and ${asientosContables.fecha} < ${inicioDeAnio(hasta)})`;
   const rows = await db
     .select({
       cuentaId: asientosLineas.cuentaId,
-      debe: sql<string>`coalesce(sum(${asientosLineas.montoDebeFuncional}), 0)`,
-      haber: sql<string>`coalesce(sum(${asientosLineas.montoHaberFuncional}), 0)`,
+      debe: sql<string>`coalesce(sum(${asientosLineas.montoDebeFuncional}) filter (where not ${anterior}), 0)`,
+      haber: sql<string>`coalesce(sum(${asientosLineas.montoHaberFuncional}) filter (where not ${anterior}), 0)`,
+      netoAnterior: sql<string>`coalesce(sum(${asientosLineas.montoDebeFuncional} - ${asientosLineas.montoHaberFuncional}) filter (where ${anterior}), 0)`,
     })
     .from(asientosLineas)
     .innerJoin(asientosContables, eq(asientosContables.id, asientosLineas.asientoId))
@@ -59,7 +62,6 @@ export async function saldosDelPlan(empresaId: string, hasta: string, libro: Lib
         eq(asientosContables.estado, "contabilizado"),
         delLibro(libro),
         lte(asientosContables.fecha, hasta),
-        sql`(${planCuentas.clase} not in ('Ingresos', 'Costos y Gastos') or ${asientosContables.fecha} >= ${inicioDeAnio(hasta)})`,
       ),
     )
     .groupBy(asientosLineas.cuentaId);
@@ -81,8 +83,14 @@ export async function saldosDelPlan(empresaId: string, hasta: string, libro: Lib
     if (!c.cuentaPadreId) sumaRaices += debe - haber;
     salida[c.id] = redondearSaldo(sinRuido(debe - haber), decimales);
   }
-  // Con saldo = debe − haber, las cuentas raíz de un ejercicio cuadrado suman cero.
-  return { saldos: salida, descuadre: Math.abs(sumaRaices) < 0.01 ? 0 : sinRuido(sumaRaices) };
+  // Con saldo = debe − haber, las cuentas raíz (más lo no traspasado de otros años) suman cero.
+  const sinCerrar = rows.reduce((total, r) => sinRuido(total + Number(r.netoAnterior)), 0);
+  const diferencia = sumaRaices + sinCerrar;
+  return {
+    saldos: salida,
+    descuadre: Math.abs(diferencia) < 0.01 ? 0 : sinRuido(diferencia),
+    sinCerrar: redondearSaldo(sinCerrar, decimales),
+  };
 }
 
 // ── Libro mayor de una cuenta ───────────────────────────────────────────────

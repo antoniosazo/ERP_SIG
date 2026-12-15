@@ -385,7 +385,10 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
         const b = await m.balanceOchoColumnas(empresa, "2031-01-01", libro);
         assert.deepEqual(Object.values(b.cuadra), [true, true, true, true]);
         const linea = b.filas.find((x) => x.cuentaId === null);
-        return { linea: linea ? linea.deudor - linea.acreedor : 0, plan: (await m.saldosDelPlan(empresa, "2031-01-01", libro)).descuadre };
+        // El plan de cuentas cuadra igual, e informa el mismo monto que el balance pone aparte.
+        const plan = await m.saldosDelPlan(empresa, "2031-01-01", libro);
+        assert.equal(plan.descuadre, 0);
+        return { linea: linea ? linea.deudor - linea.acreedor : 0, plan: plan.sinCerrar };
       };
       const ambos = async () => [await arrastre("Tributario"), await arrastre("IFRS")] as const;
       const [baseTrib, baseIfrs] = await ambos();
@@ -416,7 +419,7 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
       assert.equal((await m.estadoResultados(empresa, "2030-01-01", "2030-12-31")).gastos.total, 100);
 
       // Sin cerrar, a cada libro se le suma su propia pérdida del año.
-      const sinCerrar = [{ linea: baseTrib.linea + 50, plan: baseTrib.plan - 50 }, { linea: baseIfrs.linea + 30, plan: baseIfrs.plan - 30 }];
+      const sinCerrar = [{ linea: baseTrib.linea + 50, plan: baseTrib.plan + 50 }, { linea: baseIfrs.linea + 30, plan: baseIfrs.plan + 30 }];
       const cerrado = [baseTrib, baseIfrs];
       assert.deepEqual(await ambos(), sinCerrar);
 
