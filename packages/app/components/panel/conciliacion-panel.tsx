@@ -3,7 +3,7 @@
 import { formatearMonto } from "@/lib/formato";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { createContext, useContext, useState, useTransition } from "react";
 import { toast } from "sonner";
 import type { CalceInput, DatosConciliacion, LineaLibro, MovimientoBanco } from "@erp/db";
 import { conciliarAction, deshacerConciliacionAction, type ConciliacionResultado } from "@/lib/actions/conciliacion";
@@ -14,7 +14,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-const fmt = (n: number) => formatearMonto(n);
+const Decimales = createContext(0);
+/** Los montos de la conciliación usan los decimales de la moneda funcional. */
+function useFmt() {
+  const decimales = useContext(Decimales);
+  return (n: number) => formatearMonto(n, decimales);
+}
 const fecha = (iso: string) => iso.split("-").reverse().join("-");
 // Misma precisión que el servidor: el botón no se habilita para algo que se va a rechazar.
 const sumar = (xs: { monto: number }[]) => xs.reduce((a, x) => a + Math.round(x.monto * 10_000), 0) / 10_000;
@@ -28,6 +33,7 @@ export function ConciliacionPanel({
   error,
   puedeConciliar,
   puedeRegistrar,
+  decimales,
 }: {
   empresaId: string;
   cuentas: { id: string; label: string }[];
@@ -37,7 +43,9 @@ export function ConciliacionPanel({
   error: string | null;
   puedeConciliar: boolean;
   puedeRegistrar: boolean;
+  decimales: number;
 }) {
+  const fmt = (n: number) => formatearMonto(n, decimales);
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [movimientosElegidos, setMovimientos] = useState<string[]>([]);
@@ -82,6 +90,7 @@ export function ConciliacionPanel({
     poner(lista.includes(id) ? lista.filter((x) => x !== id) : [...lista, id]);
 
   return (
+    <Decimales.Provider value={decimales}>
     <div className="space-y-5">
       <div className="flex flex-wrap items-end gap-4">
         <div className="space-y-2">
@@ -265,10 +274,12 @@ export function ConciliacionPanel({
         </>
       )}
     </div>
+    </Decimales.Provider>
   );
 }
 
 function Resumen({ datos }: { datos: DatosConciliacion }) {
+  const fmt = useFmt();
   const r = datos.resumen;
   const filas: [string, number][] = [
     ["Saldo según libros", r.saldoLibros],
@@ -344,6 +355,7 @@ function Partida({
   onMarcar: () => void;
   children?: React.ReactNode;
 }) {
+  const fmt = useFmt();
   return (
     <div className="flex items-start gap-3 border-t py-2 text-sm first:border-t-0">
       <input

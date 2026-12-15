@@ -343,6 +343,7 @@ describe("aplicar saldo a cuenta", { skip: !disponible && "sin Postgres local co
 
       const [cheque] = await m.db.select().from(m.cheques).where(eq(m.cheques.pagoId, pago.id));
       await m.registrarDeposito(empresa, { cuentaBancariaId: banco, fecha: "2026-04-12", fechaContabilizacion: "2026-04-12", chequeIds: [cheque!.id] }, ctx);
+      await assert.rejects(m.protestarCheque(cheque!.id, empresa, { fecha: "2999-01-01", motivo: "Sin fondos", gastosProtesto: 0 }, ctx), /no puede ser futura/);
       await m.protestarCheque(cheque!.id, empresa, { fecha: "2026-04-13", motivo: "Sin fondos", gastosProtesto: 0 }, ctx);
       assert.deepEqual(await delta(), [120, 220], "cada cuenta recupera lo que el cobro le había descargado");
       assert.deepEqual([await saldoDe(enA), await saldoDe(enB), await saldoDe(otraB)], [90, 200, 20]);

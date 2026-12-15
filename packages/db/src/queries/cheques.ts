@@ -1,4 +1,4 @@
-import type { ProtestarChequeInput, RegistrarDepositoInput } from "@erp/shared";
+import { hoyEnChile, type ProtestarChequeInput, type RegistrarDepositoInput } from "@erp/shared";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../client";
 import {
@@ -398,6 +398,8 @@ export async function protestarCheque(
   ctx: AuditoriaCtx,
 ) {
   return db.transaction(async (tx) => {
+    // Un protesto ya ocurrió: con fecha futura reabriría la factura hoy y su asiento solo existiría después.
+    if (input.fecha > hoyEnChile()) throw new Error("La fecha del protesto no puede ser futura");
     await bloquearOperaciones(tx, empresaId);
     await validarPeriodo(empresaId, input.fecha, tx);
     const [cheque] = await tx

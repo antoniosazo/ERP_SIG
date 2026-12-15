@@ -49,6 +49,7 @@ export type DocFila = {
   montoTotal: string;
   saldo: number;
   moneda: string;
+  monedaDecimales: number;
   estado: string;
   puedeReintentar: boolean;
 };
@@ -298,11 +299,11 @@ export function DocumentosVentaLista({
                           </TableCell>
                           <TableCell>{d.moneda}</TableCell>
                           <TableCell className="text-right tabular-nums">
-                            {formatearMonto(Number(d.montoTotal))}
+                            {formatearMonto(Number(d.montoTotal), d.monedaDecimales)}
                           </TableCell>
                           <TableCell className="text-right tabular-nums">
                             {d.estado === "contabilizado" && d.clase !== "Nota de Crédito"
-                              ? formatearMonto(d.saldo)
+                              ? formatearMonto(d.saldo, d.monedaDecimales)
                               : "—"}
                           </TableCell>
                           {puedeEditar && (

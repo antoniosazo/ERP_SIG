@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 const fmt = (n: number) => formatearMonto(n);
+const cantidad = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigits: 6 });
 
 export const NOMBRE_CRITERIO: Record<CriterioReparto, string> = {
   valor: "Valor de la mercadería",
@@ -149,7 +150,7 @@ export function RepartirCostosDialog({
                     <TableRow key={`${l.entradaId}-${l.productoId}`}>
                       <TableCell>{l.codigo} {l.nombre}</TableCell>
                       <TableCell className="font-mono">{l.entrada}</TableCell>
-                      <TableCell className="text-right tabular-nums">{fmt(l.cantidad)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{cantidad(l.cantidad)}</TableCell>
                       <TableCell className="text-right tabular-nums">{fmt(l.valor)}</TableCell>
                       <TableCell className="text-right tabular-nums">{fmt(l.asignado)}</TableCell>
                       <TableCell className="text-right tabular-nums">{fmt(l.aExistencias)}</TableCell>

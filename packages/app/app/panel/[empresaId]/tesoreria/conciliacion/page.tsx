@@ -1,6 +1,6 @@
 import { hoyEnChile } from "@erp/shared";
 import Link from "next/link";
-import { datosConciliacion, listarCuentasBancariasEmpresa, type DatosConciliacion } from "@erp/db";
+import { datosConciliacion, db, decimalesDeEmpresa, listarCuentasBancariasEmpresa, type DatosConciliacion } from "@erp/db";
 import { ConciliacionPanel } from "@/components/panel/conciliacion-panel";
 import { TypographyHeading } from "@/components/ui/typography";
 import { exigirVerRuta } from "@/lib/auth-helpers";
@@ -53,6 +53,7 @@ export default async function Page({
           hasta={hasta}
           datos={datos}
           error={error}
+          decimales={(await decimalesDeEmpresa(db, empresaId)).funcional}
           puedeConciliar={acceso.permisos.has("bancos.conciliacion.conciliar")}
           puedeRegistrar={acceso.permisos.has("bancos.conciliacion.conciliar") && acceso.permisos.has("tesoreria.pagos.crear")}
         />

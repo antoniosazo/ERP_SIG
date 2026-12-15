@@ -69,6 +69,7 @@ export async function ComprasListaPage({
   const tipoNombre = new Map(tiposDoc.map((t) => [t.id, t.nombre]));
   const proveedorNombre = new Map(terceros.map((t) => [t.id, t.razonSocial]));
   const monedaCodigo = new Map(monedas.map((m) => [m.id, m.codigo]));
+  const monedaDecimales = new Map(monedas.map((m) => [m.id, m.decimales]));
   const puedeEditar = acceso.permisos.has("compras.documentos.crear");
 
   return (
@@ -127,6 +128,7 @@ export async function ComprasListaPage({
           montoTotal: d.montoTotal,
           saldo: saldos.get(d.id)?.saldo ?? Number(d.montoTotal),
           moneda: monedaCodigo.get(d.monedaId) ?? "—",
+          monedaDecimales: monedaDecimales.get(d.monedaId) ?? 0,
           estado: d.estado,
           puedeReintentar:
             meta.contabiliza &&
