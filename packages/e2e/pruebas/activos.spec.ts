@@ -85,7 +85,6 @@ test("K3: la depreciación mensual (1.200.000 / 60 = 20.000) se contabiliza en e
   await f.getByRole("option", { name: /^2026-12/ }).click();
   await f.getByRole("button", { name: "Simular" }).click();
   await expect(f.locator("tr", { hasText: "Notebook de gerencia" })).toContainText("20.000", { timeout: 20_000 });
-  await page.screenshot({ path: "/tmp/claude-0/s/515205879272/scratchpad/k3.png" });
   await f.getByRole("button", { name: /Confirmar|Contabilizar/ }).click();
   await expect(f.getByText(/Depreciación contabilizada/)).toBeVisible({ timeout: 20_000 });
   await verPanel(page, "/contabilidad/asientos?desde=2026-12-01&hasta=2026-12-31", "activos");
@@ -113,6 +112,8 @@ test("K4: dar de baja por castigo deja el activo dado de baja y cancela su valor
   await a.locator("tr", { hasText: /Castigo/ }).locator("a").first().click();
   await expect(a.getByText("Contabilizado", { exact: true }).first()).toBeVisible({ timeout: 40_000 });
   await expect(celdaAsiento(a, "1.2.1", "haber")).toHaveText("1.200.000");
+  // La baja es del 15 y la depreciación de diciembre se contabilizó al 31: no hay depreciación acumulada a esa fecha, la pérdida es el costo completo.
+  await expect(celdaAsiento(a, "5.3", "debe")).toHaveText("1.200.000");
 });
 
 test("M10: el año en curso no se puede cerrar en activos fijos y se explica por qué", async ({ page }) => {

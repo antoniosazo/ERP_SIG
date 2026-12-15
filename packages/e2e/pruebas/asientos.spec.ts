@@ -179,7 +179,8 @@ test("A3: cada empresa muestra solo sus propios asientos", async ({ page }) => {
   const t = pantalla(page);
   // El grupo parte plegado: si no hay clientes ni aparece su encabezado, y si lo hay se despliega y no debe haber filas de Cobros.
   const grupo = t.getByText(/^Cliente \(\d+\)$/);
-  await t.getByText("Terceros").first().waitFor({ timeout: 40_000 }).catch(() => {});
+  await t.getByRole("heading", { name: /Socios de negocio|Terceros/ }).first().waitFor({ timeout: 40_000 });
+  await expect(grupo.or(t.getByText(/no tiene terceros/i)).first()).toBeVisible({ timeout: 20_000 });
   if (await grupo.count()) await grupo.click();
   await expect(t.getByText("Cliente Prueba SA")).toHaveCount(0);
   await verPanel(page, "/maestros/terceros", "cobros");
