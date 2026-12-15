@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 import { ingresar, pantalla, verPanel } from "./ayudas";
 
 // La misma librería de Excel que usa la aplicación (viene empaquetada en packages/app).
-const XLSX = createRequire(path.resolve(import.meta.dirname, "../app/package.json"))("xlsx") as typeof import("xlsx");
+const XLSX = createRequire(path.resolve(import.meta.dirname, "../../app/package.json"))("xlsx") as typeof import("xlsx");
 
 // Las pruebas van en orden: primero lo que se rechaza, luego la carga buena.
 test.describe.configure({ mode: "serial" });
@@ -115,6 +115,10 @@ test("N2: las facturas pendientes de un cliente se cargan y quedan en su cuenta 
   const t = pantalla(page);
   await t.getByText(/^Cliente \(\d+\)$/).click({ timeout: 40_000 });
   await expect(t.locator("tr", { hasText: "Cliente Prueba SA" })).toContainText("250.000", { timeout: 20_000 });
+  // Y el documento existe, con su folio y saldo.
+  await verPanel(page, "/ventas/facturas", "saldos");
+  const lista = pantalla(page);
+  await expect(lista.locator("tr", { hasText: "5001" })).toContainText("250.000", { timeout: 40_000 });
 });
 
 test("N3: el inventario inicial se carga con su cantidad y costo", async ({ page }) => {
@@ -136,7 +140,10 @@ test("N3: el inventario inicial se carga con su cantidad y costo", async ({ page
   await verPanel(page, "/inventario/stock", "saldos");
   const st = pantalla(page);
   await st.getByText(/^Grupo \(\d+\)/).click({ timeout: 40_000 });
-  await expect(st.locator("tr", { hasText: "Bomba" })).toContainText("10.000", { timeout: 20_000 });
+  const fila = st.locator("tr", { hasText: "Bomba" });
+  await expect(fila.locator("td").nth(-3)).toHaveText("10", { timeout: 20_000 });
+  await expect(fila.locator("td").nth(-2)).toHaveText("1.000");
+  await expect(fila.locator("td").nth(-1)).toHaveText("10.000");
 });
 
 test("N4: con el balance cargado al final, la cuenta puente queda en cero", async ({ page }) => {
