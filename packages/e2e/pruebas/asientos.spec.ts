@@ -108,3 +108,71 @@ test("L4: un asiento solo del libro IFRS aparece en ese libro y no en el Tributa
     await expect(g.getByText("5.2.4 Materiales de Oficina")).toHaveCount(aparece ? 1 : 0);
   }
 });
+
+test("B2: una cuenta de título no se ofrece para imputar en un asiento", async ({ page }) => {
+  const f = await nuevoAsiento(page, { lineas: [] });
+  await f.getByRole("button", { name: "Cuenta línea 1" }).click();
+  const campo = f.getByRole("textbox", { name: "Cuenta línea 1" });
+  await campo.fill("Activo Corriente");
+  await expect(f.getByText("Sin coincidencias")).toBeVisible();
+  await expect(f.locator("li", { hasText: "Activo Corriente" })).toHaveCount(0);
+  // Una cuenta imputable de la misma rama sí aparece.
+  await campo.fill("Caja y Bancos");
+  await expect(f.locator("li", { hasText: /1\.1\.1/ })).toHaveCount(1);
+});
+
+test("C3: un borrador se guarda, se edita y al contabilizar recibe su número", async ({ page }) => {
+  let f = await nuevoAsiento(page, { glosa: "Borrador C3", lineas: [{ cuenta: "5.2.4", debe: "2000" }, { cuenta: "1.1.1", haber: "2000" }] });
+  await f.getByRole("button", { name: "Guardar borrador" }).click();
+  // El borrador se abre como formulario editable, sin número ni saldos.
+  await expect(f.getByRole("heading", { name: "Borrador de asiento" })).toBeVisible({ timeout: 20_000 });
+  await expect(f.getByText("Contabilizado", { exact: true })).toHaveCount(0);
+  // Se puede cambiar libremente: ahora el monto es 2.500 y recién entonces se contabiliza.
+  const gasto = f.locator("tbody tr", { hasText: "Materiales de Oficina" });
+  const banco = f.locator("tbody tr", { hasText: "Caja y Bancos" });
+  await expect(gasto.locator("input[type=text]").nth(-2)).toHaveValue("2.000");
+  await expect(banco.locator("input[type=text]").nth(-1)).toHaveValue("2.000");
+  await gasto.locator("input[type=text]").nth(-2).fill("2500");
+  await banco.locator("input[type=text]").nth(-1).fill("2500");
+  await f.getByRole("button", { name: "Contabilizar" }).click();
+  await expect(f.getByText("Contabilizado", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(f.getByText(/Asiento N° \d+ contabilizado/)).toBeVisible();
+  await expect(f.locator("tr", { hasText: "5.2.4" })).toContainText("2.500");
+});
+
+test("C6: una cuenta de clientes sin socio no se contabiliza", async ({ page }) => {
+  const f = await nuevoAsiento(page, { lineas: [{ cuenta: "1.1.2", debe: "3000" }, { cuenta: "4.1.2", haber: "3000" }] });
+  await expect(f.getByText("Esta cuenta exige socio")).toBeVisible();
+  await f.getByRole("button", { name: "Contabilizar" }).click();
+  await expect(f.getByText("Contabilizado", { exact: true })).toHaveCount(0);
+  await expect(f.getByText(/socio|tercero/i).first()).toBeVisible();
+});
+
+test("C8: en pesos no se admiten centavos", async ({ page }) => {
+  const f = await nuevoAsiento(page, { lineas: [{ cuenta: "5.2.4", debe: "100,50" }, { cuenta: "1.1.1", haber: "100,50" }] });
+  await f.getByRole("button", { name: "Contabilizar" }).click();
+  await expect(f.getByText(/admite 0 decimales/i).first()).toBeVisible({ timeout: 20_000 });
+  await expect(f.getByText("Contabilizado", { exact: true })).toHaveCount(0);
+});
+
+test("A3: cada empresa muestra solo sus propios asientos", async ({ page }) => {
+  const rango = "/contabilidad/asientos?desde=2025-01-01&hasta=2027-12-31";
+  // «Cierre» tiene sus asientos de 2025; «Cobros» tiene los de sus facturas y ninguno de esos.
+  await verPanel(page, rango, "cierre");
+  let f = pantalla(page);
+  await expect(f.getByText("Venta 2025", { exact: true })).toBeVisible({ timeout: 40_000 });
+  await verPanel(page, rango, "cobros");
+  f = pantalla(page);
+  await f.getByText("Libro diario").waitFor({ timeout: 40_000 });
+  await expect(f.getByText("Venta 2025", { exact: true })).toHaveCount(0);
+  await expect(f.getByText("Arriendo 2025", { exact: true })).toHaveCount(0);
+  // Y lo contrario: los asientos de las facturas de «Cobros» no están en «Cierre».
+  await expect(f.getByText(/Factura|V-0000/).first()).toBeVisible();
+  await verPanel(page, rango, "cierre");
+  f = pantalla(page);
+  await f.getByText("Libro diario").waitFor({ timeout: 40_000 });
+  await expect(f.getByText(/V-0000/)).toHaveCount(0);
+  // Los clientes también son de cada empresa.
+  await verPanel(page, "/maestros/terceros", "cierre");
+  await expect(pantalla(page).getByText("Cliente Prueba SA")).toHaveCount(0);
+});
