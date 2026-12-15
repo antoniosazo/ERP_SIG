@@ -488,4 +488,25 @@ describe("cierre de ejercicio y períodos", { skip: !disponible && "sin Postgres
       assert.deepEqual(await gasto(), antes);
     });
   });
+
+  test("el mayor de una cuenta de resultado parte de cero cada año dentro del rango", async () => {
+    await m.conFirma(firma, async () => {
+      const [viejo] = await m.db.select().from(m.asientosContables).where(and(eq(m.asientosContables.empresaId, empresa), eq(m.asientosContables.glosa, "Gasto")));
+      const lineas = await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.asientoId, viejo!.id));
+      const gasto = lineas.find((l) => Number(l.montoDebeFuncional) > 0)!.cuentaId;
+      for (const anio of [2040, 2041]) {
+        const a = await asentar(`${anio}-03-01`);
+        await m.db.insert(m.asientosLineas).values(lineas.map(({ id: _i, ...l }) => ({ ...l, asientoId: a.id })));
+      }
+      const mayor = (await m.movimientosCuenta(empresa, gasto, "2040-01-01", "2041-12-31"))!;
+      assert.deepEqual(mayor.movimientos.map((x) => x.acumulado), [100, 100]);
+      assert.deepEqual([mayor.totalDebe, mayor.saldoFinal], [200, 100]);
+      // Sin movimientos en el año de término, el saldo es cero, como en el plan de cuentas.
+      assert.equal((await m.movimientosCuenta(empresa, gasto, "2040-01-01", "2042-06-30"))!.saldoFinal, 0);
+      // Una cuenta de balance sigue acumulando.
+      const activo = lineas.find((l) => Number(l.montoHaberFuncional) > 0)!.cuentaId;
+      const deBalance = (await m.movimientosCuenta(empresa, activo, "2040-01-01", "2041-12-31"))!;
+      assert.equal(deBalance.movimientos[1]!.acumulado, deBalance.movimientos[0]!.acumulado - 100);
+    });
+  });
 });

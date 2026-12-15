@@ -59,7 +59,7 @@ export default async function LibroMayorPage({
         <SelectorLibro libro={libro} enlace={(l) => `/panel/${empresaId}/configuracion/plan-cuentas/${cuentaId}?desde=${desde}&hasta=${hasta}&libro=${l}`} />
       )}
         {r.reinicioAnual && (
-          <Badge variant="outline">Cuenta de resultado: el saldo parte en enero de {desde.slice(0, 4)}</Badge>
+          <Badge variant="outline">Cuenta de resultado: el saldo parte de cero cada enero{desde.slice(0, 4) !== hasta.slice(0, 4) ? `; el saldo final es el de ${hasta.slice(0, 4)}` : ""}</Badge>
         )}
 
       <div className="grid gap-4 sm:grid-cols-4">
@@ -149,7 +149,10 @@ export default async function LibroMayorPage({
                 );
               })}
               <TableRow className="border-t-2 font-medium">
-                <TableCell colSpan={r.incluyeHijas ? 6 : 5}>Totales del período</TableCell>
+                <TableCell colSpan={r.incluyeHijas ? 6 : 5}>
+                  Totales del período
+                  {r.reinicioAnual && desde.slice(0, 4) !== hasta.slice(0, 4) && ` (el saldo es solo el de ${hasta.slice(0, 4)})`}
+                </TableCell>
                 <TableCell className="text-right tabular-nums">{fmt(r.totalDebe)}</TableCell>
                 <TableCell className="text-right tabular-nums">{fmt(r.totalHaber)}</TableCell>
                 <TableCell className={`text-right tabular-nums ${r.saldoFinal < 0 ? "text-destructive" : ""}`}>{fmt(r.saldoFinal)}</TableCell>

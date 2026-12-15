@@ -197,10 +197,22 @@ export async function movimientosCuenta(empresaId: string, cuentaId: string, des
   }));
   const totalDebe = sinRuido(movimientos.reduce((a, m) => a + m.debe, 0));
   const totalHaber = sinRuido(movimientos.reduce((a, m) => a + m.haber, 0));
+  // Con el rango en varios años, el saldo de una cuenta de resultado es el del año de término.
+  const variosAnios = resultado && desde.slice(0, 4) !== hasta.slice(0, 4);
+  const delTermino = movimientos.filter((m) => m.fecha.slice(0, 4) === hasta.slice(0, 4));
+  const saldoFinal = variosAnios
+    ? delTermino.reduce((a, m) => sinRuido(a + m.debe - m.haber), 0)
+    : saldoInicial + totalDebe - totalHaber;
   const { funcional: decimales } = await decimalesDeEmpresa(db, empresaId);
-  // El acumulado parte del saldo exacto y cada fila se redondea al entregarla.
+  // El acumulado parte del saldo exacto y cada fila se redondea al entregarla. El de una cuenta de
+  // resultado vuelve a cero con cada año, igual que en el plan de cuentas.
   let acumulado = saldoInicial;
+  let anio = desde.slice(0, 4);
   const conAcumulado = movimientos.map((m) => {
+    if (resultado && m.fecha.slice(0, 4) !== anio) {
+      anio = m.fecha.slice(0, 4);
+      acumulado = 0;
+    }
     acumulado = sinRuido(acumulado + m.debe - m.haber);
     return { ...m, acumulado: redondearSaldo(acumulado, decimales) };
   });
@@ -211,7 +223,7 @@ export async function movimientosCuenta(empresaId: string, cuentaId: string, des
     movimientos: conAcumulado,
     totalDebe: redondearSaldo(totalDebe, decimales),
     totalHaber: redondearSaldo(totalHaber, decimales),
-    saldoFinal: redondearSaldo(saldoInicial + totalDebe - totalHaber, decimales),
+    saldoFinal: redondearSaldo(saldoFinal, decimales),
     reinicioAnual: resultado,
   };
 }
