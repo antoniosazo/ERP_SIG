@@ -147,7 +147,12 @@ test("AC2: anulando nota de crédito, factura y entrada en ese orden, la mercade
     await anularAbierto(page, f);
     await expect(f.getByText("Anulado", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
     // Sin la nota de crédito, la factura vuelve a deber los 10.000 completos.
-    if (lista === "notas-credito") await expect(monto(await pendienteDeLaFactura(page), "10.000").first()).toBeVisible({ timeout: 20_000 });
+    if (lista === "notas-credito") {
+      const fila = await pendienteDeLaFactura(page);
+      // El total de la factura también dice 10.000: lo que prueba el saldo es que ya no quede ningún 8.000.
+      await expect(monto(fila, "10.000").first()).toBeVisible({ timeout: 20_000 });
+      await expect(monto(fila, "8.000")).toHaveCount(0);
+    }
   }
   const bomba = await stockDe(page, "Bomba");
   await expect(bomba.cantidad).toHaveText("0");
