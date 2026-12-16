@@ -5,5 +5,7 @@ export const ENTORNO_LOCAL = {
   FIRMAS_DATABASE_URL: "postgres://postgres:postgres@localhost:54320/postgres",
   // Claves de juguete, solo para estas pruebas: no son las de ningún ambiente real.
   FIRMAS_CONEXION_KEY: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+  // Hace que Teo se muestre activo; en las pruebas sus respuestas son simuladas y nunca se llama a la API real.
+  ANTHROPIC_API_KEY: "clave-falsa-solo-para-pruebas-e2e",
   AUTH_SECRET: "clave-de-pruebas-e2e-solo-local-0123456789",
 };

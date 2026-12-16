@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
-import { SendIcon, ThumbsDownIcon, ThumbsUpIcon } from "lucide-react";
+import { AudioLinesIcon, MicIcon, SendIcon, SquareIcon, ThumbsDownIcon, ThumbsUpIcon, Volume2Icon, VolumeXIcon } from "lucide-react";
 import { modoEmbebido, suscribirModo } from "@/components/panel/workspace";
 import { TeoAvatar, type TeoEstado } from "@/components/teo/teo-avatar";
+import { useVoz } from "@/components/teo/use-voz";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -30,10 +31,33 @@ export function TeoChat({ activo }: { activo: boolean }) {
   const [pregunta, setPregunta] = useState("");
   const [estado, setEstado] = useState<TeoEstado>("reposo");
   const fin = useRef<HTMLDivElement>(null);
+  // Voz: leer las respuestas en voz alta y conversar (escuchar, responder, volver a escuchar). Los refs
+  // permiten que el ciclo asíncrono vea el valor actual y no el de cuando empezó.
+  const voz = useVoz();
+  const [leerEnVoz, setLeerEnVoz] = useState(false);
+  const [conversar, setConversar] = useState(false);
+  const leerRef = useRef(false);
+  const conversarRef = useRef(false);
+  const abiertoRef = useRef(false);
+  // Si Teo está respondiendo; un ref y no el estado, porque el ciclo de voz puede seguir antes de que React vuelva a dibujar.
+  const ocupadoRef = useRef(false);
+  const ultimo = useRef<{ enviar: (dicho?: string) => Promise<void>; escucharPregunta: () => void }>({ enviar: async () => {}, escucharPregunta: () => {} });
+  const fijarLeer = (v: boolean) => {
+    leerRef.current = v;
+    setLeerEnVoz(v);
+    if (!v) voz.callar();
+  };
+  const fijarConversar = (v: boolean) => {
+    conversarRef.current = v;
+    setConversar(v);
+  };
   // Dentro de una pestaña del panel (iframe) no se repite: lo dibuja la ventana principal.
   const embebido = useSyncExternalStore(suscribirModo, modoEmbebido, () => true);
   const ruta = usePathname();
   const empresaId = /^\/panel\/([^/]+)/.exec(ruta)?.[1];
+  useEffect(() => {
+    ultimo.current = { enviar, escucharPregunta };
+  });
   if (embebido) return null;
 
   // Cada conversación es de una empresa: en otra no se muestra ni se reenvía.
@@ -41,9 +65,12 @@ export function TeoChat({ activo }: { activo: boolean }) {
   const disponible = activo && !!empresaId;
   const respondiendo = estado === "pensando";
 
-  async function enviar() {
-    const texto = pregunta.trim();
-    if (!texto || respondiendo || !empresaId) return;
+  async function enviar(dicho?: string) {
+    const texto = (dicho ?? pregunta).trim();
+    if (!texto || respondiendo || ocupadoRef.current || !empresaId) return;
+    ocupadoRef.current = true;
+    voz.dejarDeEscuchar();
+    if (leerRef.current) voz.empezarLectura();
     const historial: MensajeChat[] = [...mensajes, { rol: "usuario", texto }];
     setPregunta("");
     setEstado("pensando");
@@ -72,6 +99,7 @@ export function TeoChat({ activo }: { activo: boolean }) {
         if (done) break;
         respuesta += value;
         mostrar();
+        if (leerRef.current) voz.leer(respuesta);
       }
     } catch {
       final = "revisar";
@@ -79,6 +107,51 @@ export function TeoChat({ activo }: { activo: boolean }) {
       mostrar();
     }
     setEstado(final);
+    ocupadoRef.current = false;
+    if (leerRef.current) voz.leer(respuesta, true);
+    // En una conversación, cuando Teo termina de hablar vuelve a escucharte.
+    if (conversarRef.current) {
+      await voz.finDeLectura();
+      // Deja que la pantalla se dibuje con la conversación nueva antes de escuchar.
+      await new Promise((r) => setTimeout(r, 0));
+      // Esta función quedó con la conversación de antes: se escucha con la versión más reciente.
+      if (conversarRef.current && abiertoRef.current) ultimo.current.escucharPregunta();
+    }
+  }
+
+  /** Dicta la pregunta con el micrófono; en una conversación se envía sola al terminar de hablar. */
+  function escucharPregunta() {
+    if (!disponible || ocupadoRef.current) return;
+    voz.escuchar(
+      (texto, terminado) => {
+        setPregunta(texto);
+        if (terminado && conversarRef.current) void ultimo.current.enviar(texto);
+      },
+      (huboTexto) => {
+        // Si en plena conversación no dices nada, se termina el modo conversación.
+        if (conversarRef.current && !huboTexto) fijarConversar(false);
+      },
+    );
+  }
+
+  function alternarConversacion() {
+    if (conversarRef.current) {
+      fijarConversar(false);
+      voz.detenerTodo();
+      return;
+    }
+    fijarConversar(true);
+    fijarLeer(true);
+    escucharPregunta();
+  }
+
+  function alAbrirOCerrar(abierto: boolean) {
+    abiertoRef.current = abierto;
+    setAbierto(abierto);
+    if (!abierto) {
+      fijarConversar(false);
+      voz.detenerTodo();
+    }
   }
 
   async function votar(consultaId: string, voto: 1 | -1) {
@@ -90,7 +163,7 @@ export function TeoChat({ activo }: { activo: boolean }) {
   }
 
   return (
-    <Sheet open={abierto} onOpenChange={setAbierto}>
+    <Sheet open={abierto} onOpenChange={alAbrirOCerrar}>
       <SheetTrigger
         aria-label="Abrir el chat de Teo"
         title="Teo"
@@ -108,6 +181,36 @@ export function TeoChat({ activo }: { activo: boolean }) {
         <SheetHeader className="flex-row items-center gap-3 border-b border-border p-4 pr-14">
           <TeoAvatar estado={estado} tamaño={40} />
           <SheetTitle>Teo</SheetTitle>
+          {disponible && voz.soporte.habla && (
+            <div className="ml-auto flex gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => fijarLeer(!leerEnVoz)}
+                aria-pressed={leerEnVoz}
+                aria-label="Leer las respuestas en voz alta"
+                title="Leer las respuestas en voz alta"
+                className={cn("size-8", leerEnVoz ? "text-primary" : "text-muted-foreground")}
+              >
+                {leerEnVoz ? <Volume2Icon className="size-4" aria-hidden="true" /> : <VolumeXIcon className="size-4" aria-hidden="true" />}
+              </Button>
+              {voz.soporte.escucha && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={alternarConversacion}
+                  aria-pressed={conversar}
+                  aria-label="Conversar con Teo por voz"
+                  title="Conversar con Teo por voz"
+                  className={cn("size-8", conversar ? "text-primary" : "text-muted-foreground")}
+                >
+                  <AudioLinesIcon className="size-4" aria-hidden="true" />
+                </Button>
+              )}
+            </div>
+          )}
         </SheetHeader>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
           <p className="w-fit max-w-[90%] rounded-lg bg-muted px-3 py-2 text-sm">{SALUDO}</p>
@@ -171,16 +274,42 @@ export function TeoChat({ activo }: { activo: boolean }) {
             ) : (
               <Input disabled placeholder="Escribe tu pregunta" aria-label="Tu pregunta" aria-describedby="teo-nota" />
             )}
+            {disponible && voz.soporte.escucha && (
+              <Button
+                type="button"
+                variant={voz.escuchando ? "default" : "outline"}
+                size="icon"
+                disabled={respondiendo}
+                onClick={() => (voz.escuchando ? voz.dejarDeEscuchar() : escucharPregunta())}
+                aria-pressed={voz.escuchando}
+                aria-label={voz.escuchando ? "Dejar de escuchar" : "Hablarle a Teo"}
+                title={voz.escuchando ? "Dejar de escuchar" : "Hablarle a Teo"}
+              >
+                <MicIcon className="size-4" aria-hidden="true" />
+              </Button>
+            )}
             <Button type="submit" size="icon" disabled={!disponible || respondiendo || !pregunta.trim()} aria-label="Enviar">
               <SendIcon className="size-4" aria-hidden="true" />
             </Button>
           </form>
+          {(voz.escuchando || voz.hablando || voz.error) && (
+            <div className="flex items-center justify-between gap-2 text-xs" role="status">
+              <span className={voz.error ? "text-destructive" : "text-primary"}>
+                {voz.error ?? (voz.escuchando ? "Escuchando… habla ahora." : "Teo está hablando…")}
+              </span>
+              {voz.hablando && (
+                <Button type="button" variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={voz.callar}>
+                  <SquareIcon className="size-3" aria-hidden="true" /> Callar a Teo
+                </Button>
+              )}
+            </div>
+          )}
           <p id="teo-nota" className="text-xs text-muted-foreground">
             {!activo
               ? "Próximamente"
               : !empresaId
                 ? "Abre una empresa para preguntarme."
-                : "Respondo sobre contabilidad, norma chilena y Tesela ERP. No cambio datos y puedo equivocarme: confirma lo tributario con tu contador. Hasta 20 consultas al día y 100 a la semana, de 7:00 a 24:00. Lo que escribas y la configuración que consulte se envían a Claude (Anthropic). Tus preguntas se guardan 90 días para mejorar a Teo: no escribas claves."}
+                : `Respondo sobre contabilidad, norma chilena y Tesela ERP. No cambio datos y puedo equivocarme: confirma lo tributario con tu contador. Hasta 20 consultas al día y 100 a la semana, de 7:00 a 24:00. Lo que escribas y la configuración que consulte se envían a Claude (Anthropic). Tus preguntas se guardan 90 días para mejorar a Teo: no escribas claves.${voz.soporte.escucha ? " Si usas el micrófono, el servicio de voz de tu navegador procesa tu audio." : ""}`}
           </p>
         </div>
       </SheetContent>
