@@ -2,10 +2,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 
-export const semilla = (): { password: string; empresaId: string; cierreId: string; cobrosId: string; bancosId: string; sociosId: string; ifrsId: string; inventarioId: string; activosId: string; monedaId: string; cargaId: string; saldosId: string; importacionesId: string; cierreAfId: string; admin: string; contador: string; asistente: string } =>
+export const semilla = (): { password: string; empresaId: string; cierreId: string; cobrosId: string; bancosId: string; sociosId: string; ifrsId: string; inventarioId: string; activosId: string; monedaId: string; cargaId: string; saldosId: string; importacionesId: string; cierreAfId: string; empresaBId: string; adminb: string; superadmin: string; lector: string; gestor: string; multi: string; admin: string; contador: string; asistente: string } =>
   JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../.semilla.json"), "utf8"));
 
-export async function ingresar(page: Page, quien: "admin" | "contador" | "asistente") {
+export async function ingresar(page: Page, quien: "admin" | "contador" | "asistente" | "adminb" | "superadmin" | "lector" | "gestor" | "multi") {
   const s = semilla();
   await page.goto("/login");
   await page.getByLabel("Email").fill(s[quien]);

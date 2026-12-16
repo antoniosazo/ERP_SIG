@@ -311,9 +311,28 @@ await m.conFirma(firma.id, async () => {
 const contador = await m.crearUsuarioActivoConPassword({ firmaContableId: firma.id, nombre: "Contador E2E", email: correo("contador"), password: PASSWORD, empresas: [{ empresaId: empresa.id, rol: "Contador" }, { empresaId: cierre.id, rol: "Contador" }, { empresaId: cobros.id, rol: "Contador" }, { empresaId: bancos.id, rol: "Contador" }, { empresaId: socios.id, rol: "Contador" }, { empresaId: ifrs.id, rol: "Contador" }, { empresaId: inventario.id, rol: "Contador" }, { empresaId: activos.id, rol: "Contador" }, { empresaId: moneda.id, rol: "Contador" }, { empresaId: carga.id, rol: "Contador" }, { empresaId: saldos.id, rol: "Contador" }, { empresaId: importaciones.id, rol: "Contador" }, { empresaId: cierreAf.id, rol: "Contador" }] });
 const asistente = await m.crearUsuarioActivoConPassword({ firmaContableId: firma.id, nombre: "Asistente E2E", email: correo("asistente"), password: PASSWORD, empresas: [{ empresaId: empresa.id, rol: "Asistente" }] });
 
+// Permisos y multi-firma: una segunda firma con su empresa y su administrador, un superadmin, una persona
+// en las dos firmas y, en la firma principal, dos usuarios con perfil propio (uno solo lee asientos y otro
+// además administra a los usuarios de la empresa).
+const firmaB = await m.crearFirmaContable({ rut: `8${sufijo}-1`, razonSocial: "Firma B E2E", planContratado: "Profesional", estado: "Activa" });
+const empresaB = await m.conFirma(firmaB.id, () => crearEmpresa("Empresa Firma B E2E", "76707070-4", false));
+const adminB = await m.crearUsuarioActivoConPassword({ firmaContableId: firmaB.id, nombre: "Admin B E2E", email: correo("adminb"), password: PASSWORD, esAdminFirma: true, empresas: [] });
+const superadmin = await m.crearUsuarioActivoConPassword({ firmaContableId: firma.id, nombre: "Superadmin E2E", email: correo("superadmin"), password: PASSWORD, esAdminFirma: true, esSuperAdmin: true, empresas: [] });
+const perfiles = await m.conFirma(firma.id, async () => {
+  const ctx = { ...ctxAuditoria, usuarioId: admin.usuarioId };
+  return {
+    lector: await m.crearPerfil({ nombre: "Lector de asientos E2E", descripcion: "Solo mira asientos e informes", permisos: ["contabilidad.asientos.ver", "contabilidad.informes.ver"] } as never, ctx),
+    gestor: await m.crearPerfil({ nombre: "Gestor de usuarios E2E", descripcion: "Mira y crea asientos y administra a los usuarios de la empresa", permisos: ["contabilidad.asientos.ver", "contabilidad.asientos.crear", "contabilidad.informes.ver", "config.usuarios.gestionar"] } as never, ctx),
+  };
+});
+const lector = await m.crearUsuarioActivoConPassword({ firmaContableId: firma.id, nombre: "Lector E2E", email: correo("lector"), password: PASSWORD, empresas: [{ empresaId: empresa.id, perfilId: perfiles.lector }] });
+const gestor = await m.crearUsuarioActivoConPassword({ firmaContableId: firma.id, nombre: "Gestor E2E", email: correo("gestor"), password: PASSWORD, empresas: [{ empresaId: empresa.id, perfilId: perfiles.gestor }] });
+const multi = await m.crearUsuarioActivoConPassword({ firmaContableId: firma.id, nombre: "Multi E2E", email: correo("multi"), password: PASSWORD, empresas: [{ empresaId: empresa.id, rol: "Contador" }] });
+await m.crearUsuarioInvitado(firmaB.id, { nombre: "Multi E2E", email: correo("multi"), esAdminFirma: false, empresas: [{ empresaId: empresaB.id, rol: "Contador" }] } as never);
+
 writeFileSync(
   path.resolve(import.meta.dirname, ".semilla.json"),
-  JSON.stringify({ password: PASSWORD, empresaId: empresa.id, cierreId: cierre.id, cobrosId: cobros.id, bancosId: bancos.id, sociosId: socios.id, ifrsId: ifrs.id, inventarioId: inventario.id, activosId: activos.id, monedaId: moneda.id, cargaId: carga.id, saldosId: saldos.id, importacionesId: importaciones.id, cierreAfId: cierreAf.id, admin: correo("admin"), contador: correo("contador"), asistente: correo("asistente"), ids: [admin.usuarioId, contador.usuarioId, asistente.usuarioId] }, null, 2),
+  JSON.stringify({ password: PASSWORD, empresaId: empresa.id, cierreId: cierre.id, cobrosId: cobros.id, bancosId: bancos.id, sociosId: socios.id, ifrsId: ifrs.id, inventarioId: inventario.id, activosId: activos.id, monedaId: moneda.id, cargaId: carga.id, saldosId: saldos.id, importacionesId: importaciones.id, cierreAfId: cierreAf.id, empresaBId: empresaB.id, adminb: correo("adminb"), superadmin: correo("superadmin"), lector: correo("lector"), gestor: correo("gestor"), multi: correo("multi"), admin: correo("admin"), contador: correo("contador"), asistente: correo("asistente"), ids: [admin.usuarioId, contador.usuarioId, asistente.usuarioId] }, null, 2),
 );
 console.log(`Semilla lista: empresa ${empresa.id}`);
 await m.cerrarConexiones();
