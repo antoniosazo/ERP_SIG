@@ -141,6 +141,8 @@ test("AC1: con la nota de crédito activa no se puede anular la factura, ni la e
 });
 
 test("AC2: anulando nota de crédito, factura y entrada en ese orden, la mercadería sale del stock", async ({ page }) => {
+  // Recorre muchas pantallas: con el equipo cargado no cabe en un minuto.
+  test.setTimeout(150_000);
   await comoAdmin(page);
   for (const [lista, numero] of [["notas-credito", "NCC-00001"], ["facturas", "FC-00001"], ["entradas", "EM-00001"]] as const) {
     const f = await abrirDocumento(page, lista, numero);

@@ -281,9 +281,12 @@ type Devolvible = {
   almacenId: string | null;
 };
 
-/** La cuenta con saldo suficiente; primero la del almacén que devuelve. */
+/**
+ * La cuenta con saldo suficiente: primero la del almacén que devuelve y, entre varias, la más
+ * ajustada, para que una línea chica no le quite el lugar a una grande que venga después.
+ */
 function cuentaParaDevolver(d: Devolvible, almacenId: string, cantidad: number) {
-  const conSaldo = [...d.cuentas].filter(([, c]) => c.queda >= cantidad);
+  const conSaldo = [...d.cuentas].filter(([, c]) => c.queda >= cantidad).sort(([, a], [, b]) => a.queda - b.queda);
   return (conSaldo.find(([, c]) => c.almacenes.has(almacenId)) ?? conSaldo[0])?.[0];
 }
 
@@ -334,7 +337,9 @@ async function devolvibleDeFactura(tx: Tx, empresaId: string, facturaId: string,
     movioStock,
   ));
   for (const l of notas) {
-    const cuenta = resultado.get(l.productoId!)?.cuentas.get(l.cuentaId);
+    // Una nota antigua pudo quedar con otra cuenta: igual descuenta las unidades que sacó.
+    const d = resultado.get(l.productoId!);
+    const cuenta = d?.cuentas.get(l.cuentaId) ?? [...(d?.cuentas.values() ?? [])].find((c) => c.queda >= Number(l.cantidad));
     if (cuenta) cuenta.queda = redondear(cuenta.queda - Number(l.cantidad), 6);
   }
   return resultado;
@@ -867,6 +872,12 @@ async function guardarDocumentoCompraTx(
       : null;
     const deLaFactura = (productoId: string | null | undefined) => (productoId ? devolvible?.get(productoId) : undefined);
 
+    /** La cuenta que se propone en la nota: la del almacén elegido. */
+    const cuentaDelBorrador = (l: (typeof input.lineas)[number]) => {
+      const d = deLaFactura(l.productoId);
+      return d && (cuentaParaDevolver(d, l.almacenId ?? d.almacenId ?? "", l.cantidad) ?? d.cuentas.keys().next().value);
+    };
+
     const lineasCalc = input.lineas.map((l, i) => ({
       documentoCompraId: id,
       numeroLinea: i,
@@ -875,9 +886,7 @@ async function guardarDocumentoCompraTx(
         input.modalidad === "Servicio" ? null : (previas[i]?.productoId ?? l.productoId ?? null),
       almacenId: input.modalidad === "Servicio" ? null : (l.almacenId ?? previas[i]?.almacenId ?? deLaFactura(l.productoId)?.almacenId ?? null),
       // La cuenta definitiva de una devolución se fija al contabilizar, según lo que quede en cada una.
-      cuentaImputacionId: previas[i]?.cuentaImputacionId
-        ?? deLaFactura(l.productoId)?.cuentas.keys().next().value
-        ?? l.cuentaImputacionId,
+      cuentaImputacionId: previas[i]?.cuentaImputacionId ?? cuentaDelBorrador(l) ?? l.cuentaImputacionId,
       categoriaContableId: previas[i]?.categoriaContableId ?? l.categoriaContableId ?? null,
       centroCostoId: previas[i]?.centroCostoId ?? l.centroCostoId ?? null,
       impuestoId: l.impuestoId ?? null,

@@ -205,6 +205,18 @@ describe("devolución de mercadería al proveedor", { skip: !disponible && "sin 
       await (await devolver(fc.id, [{ cantidad: 1, precio: 100, productoId: mixto }])).contabilizar();
       assert.deepEqual([await saldo(existencias), await saldo(otraCuenta)], [antes[0]! - 100, antes[1]! - 100]);
 
+      // Una línea chica antes de una grande no le quita su cuenta.
+      const orden2 = await nuevoProducto("Orden");
+      const desiguales = [[existencias, 2], [otraCuenta, 1]].map(([cuentaImputacionId, cantidad]) => ({ productoId: orden2, almacenId: principal, cuentaImputacionId, cantidad, precioUnitario: 100, esExento: true }));
+      const oc2 = await m.crearDocumentoCompra(empresa, { docTipo: "pedido", terceroId: proveedor } as never, ctx);
+      await guardar(oc2.id, { docTipo: "pedido", tipoDocumentoId: null, lineas: desiguales });
+      const em2 = await m.traerDesdeDocumento(empresa, { documentoBaseId: oc2.id, docTipoDestino: "entrada_mercaderia", lineas: (await lineasDe(oc2.id)).map((l) => ({ lineaBaseId: l.id, cantidad: Number(l.cantidad) })) }, ctx);
+      await guardar(em2.id, { docTipo: "entrada_mercaderia", tipoDocumentoId: tipo.EXT, lineas: desiguales });
+      const fc2 = await m.traerDesdeDocumento(empresa, { documentoBaseId: em2.id, docTipoDestino: "factura", tipoDocumentoId: tipo["34"], lineas: (await lineasDe(em2.id)).map((l) => ({ lineaBaseId: l.id, cantidad: Number(l.cantidad) })) } as never, ctx);
+      await guardar(fc2.id, { docTipo: "factura", tipoDocumentoId: tipo["34"], folio: "903", lineas: desiguales });
+      await (await devolver(fc2.id, [{ cantidad: 1, precio: 100, productoId: orden2 }, { cantidad: 2, precio: 100, productoId: orden2 }])).contabilizar();
+      assert.equal((await m.obtenerStock(m.db, empresa, orden2))!.cantidad, 0);
+
       // Una nota que no movió stock no consume unidades devolvibles.
       const dudoso = await nuevoProducto("Dudoso");
       const cuarta = await comprar(2, 100, dudoso);
