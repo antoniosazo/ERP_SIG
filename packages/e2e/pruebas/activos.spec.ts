@@ -13,7 +13,7 @@ test.beforeEach(async ({ page }) => {
 test.describe.configure({ mode: "serial" });
 
 /** Factura de compra exenta de 1.200.000 imputada a la cuenta de activos por capitalizar (1.2.3). */
-async function comprarActivo(page: Parameters<typeof verPanel>[0]) {
+async function comprarActivo(page: Parameters<typeof verPanel>[0], nombre = "Notebook de gerencia", monto = "1200000") {
   await verPanel(page, "/compras/facturas", "activos");
   const f = pantalla(page);
   await f.getByRole("link", { name: /Nuev/ }).or(f.getByRole("button", { name: /Nuev/ })).first().click({ timeout: 40_000 });
@@ -27,9 +27,9 @@ async function comprarActivo(page: Parameters<typeof verPanel>[0]) {
   await f.locator("input:focus").fill("1.2.3");
   await page.keyboard.press("Enter");
   const linea = f.locator("tbody tr").first();
-  await linea.locator("input").first().fill("Notebook de gerencia");
+  await linea.locator("input").first().fill(nombre);
   await linea.locator("input[type=number]").first().fill("1");
-  await linea.locator("input[type=text]").first().fill("1200000");
+  await linea.locator("input[type=text]").first().fill(monto);
   await linea.locator("button").nth(1).click();
   await f.locator("[role=option]", { hasText: "EXE" }).click();
   await f.getByRole("button", { name: "Guardar y contabilizar" }).click();
@@ -45,10 +45,10 @@ test("K1: una factura imputada a una cuenta de activo fijo crea el activo en est
   await expect(fila).toContainText("Nuevo");
 });
 
-async function abrirActivo(page: Parameters<typeof verPanel>[0]) {
+async function abrirActivo(page: Parameters<typeof verPanel>[0], nombre = "Notebook de gerencia") {
   await verPanel(page, "/activos-fijos/activos", "activos");
   const f = pantalla(page);
-  await f.locator("tr", { hasText: "Notebook de gerencia" }).locator("[title=\"Ver ficha\"]").first().click({ timeout: 40_000 });
+  await f.locator("tr", { hasText: nombre }).locator("[title=\"Ver ficha\"]").first().click({ timeout: 40_000 });
   return f;
 }
 
@@ -140,4 +140,105 @@ test("M10: el año en curso no se puede cerrar en activos fijos y se explica por
   await expect(f.getByText(/aún no termina: se puede cerrar desde el 1 de enero de 2027/)).toBeVisible();
   await expect(f.getByRole("button", { name: /Cerrar ejercicio/ })).toHaveCount(0);
   await expect(f.getByText("No cerrado")).toBeVisible();
+});
+
+test("K4 (venta): dar de baja por venta registra la utilidad y el activo deja de depreciarse", async ({ page }) => {
+  // Un segundo activo (600.000, 60 meses desde diciembre): se compra, se completa y se capitaliza.
+  await comprarActivo(page, "Impresora láser", "600000");
+  let f = await abrirActivo(page, "Impresora láser");
+  await f.getByRole("button", { name: "Completar datos" }).click();
+  await f.locator("#claseId").click();
+  await f.getByRole("option", { name: /Equipos/ }).first().click();
+  await f.locator("#libro").click();
+  await f.getByRole("option", { name: "Tributario" }).click();
+  await f.locator("#reglaInicio").click();
+  await f.getByRole("option", { name: /Desde el mes/ }).click();
+  await f.locator("#vidaUtilMeses").fill("60");
+  await f.locator("#fechaInicioDep").fill("2026-12-01");
+  await f.getByRole("button", { name: /Guardar|Completar/ }).last().click();
+  await expect(f.getByRole("button", { name: "Capitalizar" })).toBeVisible({ timeout: 20_000 });
+  await f.getByRole("button", { name: "Capitalizar" }).click();
+  await f.locator("#importe-Tributario").fill("600000");
+  await f.getByRole("button", { name: "Guardar", exact: true }).click();
+  await expect(f.getByText("Activo", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+
+  // Antes de la baja, la simulación de diciembre le calcula su cuota (600.000 / 60 = 10.000).
+  const simular = async () => {
+    await verPanel(page, "/activos-fijos/depreciacion", "activos");
+    const d = pantalla(page);
+    await d.getByRole("combobox").first().click({ timeout: 40_000 });
+    await d.getByRole("option", { name: "Tributario" }).click();
+    await d.getByRole("combobox").nth(1).click();
+    await d.getByRole("option", { name: /^2026-12/ }).click();
+    await d.getByRole("button", { name: "Simular" }).click();
+    return d;
+  };
+  let d = await simular();
+  await expect(d.locator("tr", { hasText: "Impresora láser" })).toContainText("10.000", { timeout: 20_000 });
+
+  // Venta por 700.000 contra caja y bancos: utilidad de 100.000 sobre el valor libro de 600.000.
+  f = await abrirActivo(page, "Impresora láser");
+  await f.getByRole("button", { name: "Más acciones" }).click();
+  await f.getByRole("menuitem", { name: "Dar de baja" }).click();
+  await f.locator("#valorVenta").fill("700000");
+  await f.getByRole("combobox").nth(1).click();
+  await f.getByRole("option", { name: /1\.1\.1/ }).click();
+  await f.getByRole("button", { name: "Dar de baja" }).last().click();
+  await expect(f.getByText("Dado de baja", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+
+  await verPanel(page, "/contabilidad/asientos?desde=2026-12-01&hasta=2026-12-31", "activos");
+  const a = pantalla(page);
+  await a.getByText("Libro diario").waitFor({ timeout: 40_000 });
+  await a.locator("tr", { hasText: /Baja por venta/ }).locator("a").first().click();
+  await expect(a.getByText("Contabilizado", { exact: true }).first()).toBeVisible({ timeout: 40_000 });
+  await expect(celdaAsiento(a, "1.1.1", "debe")).toHaveText("700.000");
+  await expect(celdaAsiento(a, "1.2.1", "haber")).toHaveText("600.000");
+  await expect(celdaAsiento(a, "4.2.1", "haber")).toHaveText("100.000");
+
+  // Dado de baja, ya no se deprecia: desaparece de la simulación de diciembre.
+  d = await simular();
+  await expect(d.locator("tr", { hasText: "Impresora láser" })).toHaveCount(0);
+});
+
+test("M10 (cierre completo): el cierre de activos fijos exige bloquear el año y la depreciación de diciembre, y luego cierra", async ({ page }) => {
+  const cierre = "/activos-fijos/cierre?anio=2025&libro=Tributario";
+  await verPanel(page, cierre, "cierreaf");
+  let f = pantalla(page);
+  await expect(f.getByText("No se puede cerrar todavía:")).toBeVisible({ timeout: 40_000 });
+  await expect(f.getByText(/Hay meses sin bloquear en 2025: 12/)).toBeVisible();
+  await expect(f.getByText(/Ejecuta la depreciación de diciembre de 2025 para el libro Tributario/)).toBeVisible();
+  await expect(f.getByRole("button", { name: /Cerrar ejercicio/ })).toHaveCount(0);
+
+  // Se ejecuta la depreciación de diciembre (la última cuota: 100.000).
+  await verPanel(page, "/activos-fijos/depreciacion", "cierreaf");
+  f = pantalla(page);
+  await f.getByRole("combobox").first().click({ timeout: 40_000 });
+  await f.getByRole("option", { name: "Tributario" }).click();
+  await f.getByRole("combobox").nth(1).click();
+  await f.getByRole("option", { name: /^2025-12/ }).click();
+  await f.getByRole("button", { name: "Simular" }).click();
+  await expect(f.locator("tr", { hasText: "Equipo de cierre" })).toContainText("100.000", { timeout: 20_000 });
+  await f.getByRole("button", { name: /Confirmar|Contabilizar/ }).click();
+  await expect(f.getByText(/Depreciación contabilizada/)).toBeVisible({ timeout: 20_000 });
+
+  // Con diciembre depreciado, solo falta bloquear ese mes.
+  await verPanel(page, cierre, "cierreaf");
+  f = pantalla(page);
+  await expect(f.getByText(/Hay meses sin bloquear en 2025: 12/)).toBeVisible({ timeout: 40_000 });
+  await expect(f.getByText(/Ejecuta la depreciación de diciembre/)).toHaveCount(0);
+  await verPanel(page, "/configuracion/periodos/2025", "cierreaf");
+  f = pantalla(page);
+  const diciembre = f.locator("tr", { hasText: "Diciembre 2025" });
+  await diciembre.getByRole("combobox").click({ timeout: 40_000 });
+  await f.getByRole("option", { name: "Bloqueado", exact: true }).click();
+  await expect(diciembre.getByText("Bloqueado", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+
+  await verPanel(page, cierre, "cierreaf");
+  f = pantalla(page);
+  await expect(f.getByText("No cerrado")).toBeVisible({ timeout: 40_000 });
+  await expect(f.getByText("No se puede cerrar todavía:")).toHaveCount(0);
+  await f.getByRole("button", { name: "Cerrar ejercicio 2025" }).click();
+  await f.getByRole("dialog").getByRole("button", { name: "Cerrar ejercicio 2025" }).click();
+  await expect(f.getByText("Cerrado", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(f.getByRole("button", { name: "Reabrir ejercicio 2025" })).toBeVisible();
 });
