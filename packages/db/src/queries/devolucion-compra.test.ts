@@ -280,6 +280,11 @@ describe("devolución de mercadería al proveedor", { skip: !disponible && "sin 
       await rebaja(gasto);
       assert.equal(await saldo(existencias), antesRebaja);
       assert.equal(await saldo(gasto), antesGasto - 100);
+
+      // La diferencia de precio de una devolución no puede caer en Existencias.
+      await m.db.update(m.productosGrupos).set({ cuentaDiferenciaPrecioDefaultId: general }).where(eq(m.productosGrupos.id, grupo.id));
+      await assert.rejects((await devolver(rebajada.factura, [{ cantidad: 1, precio: 1200 }])).contabilizar(), /diferencia de precio del grupo es una cuenta de Existencias/);
+      await m.db.update(m.productosGrupos).set({ cuentaDiferenciaPrecioDefaultId: diferencia }).where(eq(m.productosGrupos.id, grupo.id));
     });
   });
 });

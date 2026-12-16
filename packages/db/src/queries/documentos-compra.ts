@@ -1738,7 +1738,15 @@ async function construirAsientoCompra(
     const enDocumento = moneda.extranjera ? redondear(e.costo / tc, 4) : e.costo;
     const diferencia = redondear(e.montoNota - enDocumento, 4);
     const funcional = moneda.extranjera ? redondear(enFuncional(e.montoNota) - e.costo, 4) : 0;
-    if (diferencia !== 0 || funcional !== 0) acumularDiferencia(e.productoId, e.numeroLinea, diferencia, funcional);
+    if (diferencia !== 0 || funcional !== 0) {
+      const cuentaDiferencia = productoPorId.get(e.productoId)?.cuentaDiferenciaPrecioId;
+      if (cuentaDiferencia && (cuentaDiferencia === e.cuentaId || deExistencias.has(cuentaDiferencia))) {
+        errores.push(
+          `Línea ${e.numeroLinea + 1}: la cuenta de diferencia de precio del grupo es una cuenta de Existencias y descuadraría el kardex. Cámbiala en el grupo de artículos.`,
+        );
+      }
+      acumularDiferencia(e.productoId, e.numeroLinea, diferencia, funcional);
+    }
     filas.push({
       cuentaId: e.cuentaId,
       centroCostoId: e.centroCostoId,
