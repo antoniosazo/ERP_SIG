@@ -814,7 +814,7 @@ export function DocumentoCompraForm({
             {docTipo === "nota_credito" && !esServicio && !readOnly && (
               <p className="text-sm text-muted-foreground">
                 Una línea con un producto de inventario devuelve la mercadería: sale del stock al contabilizar. Para una
-                rebaja de precio usa el tipo Servicio.
+                rebaja de precio usa el tipo Servicio, con una cuenta que no sea de Existencias.
               </p>
             )}
           </div>

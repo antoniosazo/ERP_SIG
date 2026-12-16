@@ -1359,6 +1359,16 @@ type AsientoCompraConstruido = {
   aplicaciones?: { id: string; proveedor: number; anticipo: number }[];
 };
 
+/** Las cuentas de Existencias de la empresa: las de los grupos de artículos y la general. */
+async function cuentasDeInventarioDeLaEmpresa(tx: Tx, empresaId: string) {
+  const grupos = await tx
+    .select({ cuentaId: productosGrupos.cuentaInventarioDefaultId })
+    .from(productosGrupos)
+    .where(eq(productosGrupos.empresaId, empresaId));
+  const general = await resolverCuentaGeneral(tx, empresaId, "compra", "inventario");
+  return new Set([...grupos.map((g) => g.cuentaId), general].filter((x): x is string => !!x));
+}
+
 /**
  * Arma (sin escribir) el asiento de una factura / NC / ND de compra, acumulando problemas
  * en `errores`. Gasto consolidado por (cuenta, centro); IVA Crédito por cuenta; cuenta
@@ -1661,9 +1671,16 @@ async function construirAsientoCompra(
     }
   }
 
+  // En una nota, Existencias solo se mueve devolviendo mercadería: imputada a mano descuadra con el kardex.
+  const deExistencias = esCredito ? await cuentasDeInventarioDeLaEmpresa(tx, empresaId) : new Set<string>();
   for (const l of lineas) {
     const montoFactura = Number(l.montoNeto);
     if (montoFactura === 0 || devueltas.has(l.id)) continue;
+    if (deExistencias.has(l.cuentaImputacionId)) {
+      errores.push(
+        `Línea ${l.numeroLinea + 1}: la cuenta es de Existencias y solo se mueve devolviendo mercadería (línea con un artículo de inventario). Para una rebaja de precio elige otra cuenta.`,
+      );
+    }
 
     const desdeEntrada = lineaEsDesdeGrpo(l);
     if (desdeEntrada && !cuentaGrIr) continue;

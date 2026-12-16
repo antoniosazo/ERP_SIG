@@ -242,6 +242,44 @@ describe("devolución de mercadería al proveedor", { skip: !disponible && "sin 
       await anular(tercera.entrada);
       assert.equal((await m.obtenerStock(m.db, empresa, otro))!.cantidad, 0);
       assert.equal(await saldo(existencias), antesExistencias);
+
+      // Una entrada anulada no estorba para anular las anteriores del mismo artículo.
+      const doble = await nuevoProducto("Doble");
+      const entrar = async (cantidad: number, precio: number) => {
+        const lineas = [{ productoId: doble, almacenId: sucursal, cuentaImputacionId: existencias, cantidad, precioUnitario: precio, esExento: true }];
+        const orden = await m.crearDocumentoCompra(empresa, { docTipo: "pedido", terceroId: proveedor } as never, ctx);
+        await guardar(orden.id, { docTipo: "pedido", tipoDocumentoId: null, lineas });
+        const entrada = await m.traerDesdeDocumento(empresa, { documentoBaseId: orden.id, docTipoDestino: "entrada_mercaderia", lineas: [{ lineaBaseId: (await lineasDe(orden.id))[0]!.id, cantidad }] }, ctx);
+        await guardar(entrada.id, { docTipo: "entrada_mercaderia", tipoDocumentoId: tipo.EXT, lineas });
+        return entrada.id;
+      };
+      const antesDeDoble = await saldo(existencias);
+      const [anterior, posterior] = [await entrar(2, 100), await entrar(3, 400)];
+      await assert.rejects(anular(anterior), /movimientos de stock posteriores/);
+      await anular(posterior);
+      await anular(anterior);
+      assert.equal((await m.obtenerStock(m.db, empresa, doble))!.cantidad, 0);
+      assert.equal(await saldo(existencias), antesDeDoble);
+
+      // Una línea sin artículo no puede tocar Existencias: ni la del grupo ni la general.
+      const general = await nueva("T.9", { clase: "Activo", tipoCuenta: "Otra" });
+      await m.guardarReglaDeterminacion(empresa, { contexto: "compra", rol: "inventario", cuentaId: general });
+      const rebajada = await comprar(2, 1000);
+      const rebaja = async (cuentaImputacionId: string) => {
+        const nota = await m.crearDocumentoCompra(empresa, { docTipo: "nota_credito", terceroId: proveedor, tipoDocumentoId: tipo["61"], documentoBaseId: rebajada.factura } as never, ctx);
+        return guardar(nota.id, {
+          docTipo: "nota_credito", tipoDocumentoId: tipo["61"], folio: `N${++folio}`, documentoBaseId: rebajada.factura, modalidad: "Servicio",
+          fechaEmision: hoy, fechaVencimiento: hoy, fechaContabilizacion: hoy,
+          lineas: [{ glosa: "Rebaja de precio", cuentaImputacionId, cantidad: 1, precioUnitario: 100, esExento: true }],
+        });
+      };
+      const antesRebaja = await saldo(existencias);
+      await assert.rejects(rebaja(existencias), /Línea 1: la cuenta es de Existencias/);
+      await assert.rejects(rebaja(general), /Línea 1: la cuenta es de Existencias/);
+      const antesGasto = await saldo(gasto);
+      await rebaja(gasto);
+      assert.equal(await saldo(existencias), antesRebaja);
+      assert.equal(await saldo(gasto), antesGasto - 100);
     });
   });
 });

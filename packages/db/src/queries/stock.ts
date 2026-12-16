@@ -56,8 +56,8 @@ export const movimientoVigente = sql`not exists (
 )`;
 
 /**
- * Para preguntar si algo se movió después: un ajuste, una revalorización o una nota de crédito de
- * compra anulados tampoco estorban.
+ * Para preguntar si algo se movió después: un ajuste, una revalorización, una entrada de mercadería
+ * o una nota de crédito de compra anulados tampoco estorban.
  * No sirve para validar fechas, porque su reversa sí cambia el stock en la fecha en que se anuló.
  */
 export const movimientoQueImpideAnular = sql`${movimientoVigente} and not exists (
@@ -68,7 +68,7 @@ export const movimientoQueImpideAnular = sql`${movimientoVigente} and not exists
     and ${revalorizacionesStock.estado} = 'anulado' and ${stockMovimientos.origenTabla} = 'revalorizaciones_stock'
 ) and not exists (
   select 1 from ${documentosCompra} where ${documentosCompra.id} = ${stockMovimientos.origenId}
-    and ${documentosCompra.estado} = 'anulado' and ${documentosCompra.docTipo} = 'nota_credito'
+    and ${documentosCompra.estado} = 'anulado' and ${documentosCompra.docTipo} in ('nota_credito', 'entrada_mercaderia')
     and ${stockMovimientos.origenTabla} = 'documentos_compra'
 )`;
 
