@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import { db } from "../client";
 import type { Tx } from "../client";
-import { ajustesStock, almacenes, documentosCompra, preciosEntrega, productoStock, productos, productosGrupos, revalorizacionesStock, stockMovimientos, trasladosStock } from "../schema";
+import { ajustesStock, almacenes, documentosCompra, documentosVenta, preciosEntrega, productoStock, productos, productosGrupos, revalorizacionesStock, stockMovimientos, trasladosStock } from "../schema";
 import { cantidadConSigno, resolverAlmacen } from "./almacenes";
 
 const redondear = (x: number, decimales = 4) => {
@@ -56,8 +56,8 @@ export const movimientoVigente = sql`not exists (
 )`;
 
 /**
- * Para preguntar si algo se movió después: un ajuste, una revalorización, una entrada de mercadería
- * o una nota de crédito de compra anulados tampoco estorban.
+ * Para preguntar si algo se movió después: un ajuste, una revalorización, una entrada de mercadería,
+ * una nota de crédito de compra o un documento de venta anulados tampoco estorban.
  * No sirve para validar fechas, porque su reversa sí cambia el stock en la fecha en que se anuló.
  */
 export const movimientoQueImpideAnular = sql`${movimientoVigente} and not exists (
@@ -70,6 +70,9 @@ export const movimientoQueImpideAnular = sql`${movimientoVigente} and not exists
   select 1 from ${documentosCompra} where ${documentosCompra.id} = ${stockMovimientos.origenId}
     and ${documentosCompra.estado} = 'anulado' and ${documentosCompra.docTipo} in ('nota_credito', 'entrada_mercaderia')
     and ${stockMovimientos.origenTabla} = 'documentos_compra'
+) and not exists (
+  select 1 from ${documentosVenta} where ${documentosVenta.id} = ${stockMovimientos.origenId}
+    and ${documentosVenta.estado} = 'anulado' and ${stockMovimientos.origenTabla} = 'documentos_venta'
 )`;
 
 /**

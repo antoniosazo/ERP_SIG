@@ -189,6 +189,20 @@ describe("stock por almacén", { skip: !disponible && "sin Postgres local config
       // Sin almacén (código anterior): el trigger pone el principal.
       const [mov] = await m.db.insert(m.stockMovimientos).values({ empresaId: empresa, productoId: producto, fecha: "2026-03-02", tipo: "entrada", cantidad: "0", costoUnitario: "0", costoTotal: "0", saldoCantidad: "0", saldoCostoPromedio: "0" }).returning();
       assert.equal(mov!.almacenId, principal);
+
+      // Una venta anulada no estorba para anular la entrada anterior.
+      const repuesto = await nuevoProducto("Repuesto");
+      const deExistencias = async () => (await m.db.select().from(m.asientosLineas).where(eq(m.asientosLineas.cuentaId, existencias)))
+        .reduce((a, f) => a + Number(f.montoDebeFuncional) - Number(f.montoHaberFuncional), 0);
+      const antes = await deExistencias();
+      const recibida = await recibir(principal, 2, 100, repuesto);
+      const vendido = await vender(principal, 1, repuesto);
+      const anular = () => m.anularDocumentoCompra(recibida, empresa, "prueba", hoy, ctx);
+      await assert.rejects(anular(), /movimientos de stock posteriores/);
+      await m.anularDocumentoVenta(vendido.docId, empresa, "prueba", "2026-03-02", ctx);
+      await anular();
+      assert.equal((await m.obtenerStock(m.db, empresa, repuesto))!.cantidad, 0);
+      assert.equal(await deExistencias(), antes);
     });
   });
 

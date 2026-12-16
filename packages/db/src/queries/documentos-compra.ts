@@ -1359,14 +1359,26 @@ type AsientoCompraConstruido = {
   aplicaciones?: { id: string; proveedor: number; anticipo: number }[];
 };
 
-/** Las cuentas de Existencias de la empresa: las de los grupos de artículos y la general. */
+/** Las cuentas de Existencias: las de los grupos, la general y las que ya recibieron mercadería. */
 async function cuentasDeInventarioDeLaEmpresa(tx: Tx, empresaId: string) {
   const grupos = await tx
     .select({ cuentaId: productosGrupos.cuentaInventarioDefaultId })
     .from(productosGrupos)
     .where(eq(productosGrupos.empresaId, empresaId));
   const general = await resolverCuentaGeneral(tx, empresaId, "compra", "inventario");
-  return new Set([...grupos.map((g) => g.cuentaId), general].filter((x): x is string => !!x));
+  // Un grupo que cambió de cuenta deja mercadería cargada en la anterior.
+  const recibidas = await tx
+    .selectDistinct({ cuentaId: documentosCompraLineas.cuentaImputacionId })
+    .from(documentosCompraLineas)
+    .innerJoin(documentosCompra, eq(documentosCompra.id, documentosCompraLineas.documentoCompraId))
+    .innerJoin(productos, eq(productos.id, documentosCompraLineas.productoId))
+    .where(and(
+      eq(documentosCompra.empresaId, empresaId),
+      eq(documentosCompra.docTipo, "entrada_mercaderia"),
+      ne(documentosCompra.estado, "borrador"),
+      eq(productos.esInventario, true),
+    ));
+  return new Set([...grupos, ...recibidas].map((f) => f.cuentaId).concat(general).filter((x): x is string => !!x));
 }
 
 /**
