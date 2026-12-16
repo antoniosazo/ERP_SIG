@@ -151,8 +151,11 @@ export function useVoz() {
       const mia = generacion.current;
       pendientes.current++;
       setHablando(true);
+      // Cada frase se descuenta una sola vez: el plazo y el aviso del navegador pueden llegar los dos.
+      let descontada = false;
       const terminar = () => {
-        if (mia !== generacion.current) return;
+        if (mia !== generacion.current || descontada) return;
+        descontada = true;
         pendientes.current = Math.max(0, pendientes.current - 1);
         if (pendientes.current === 0) {
           setHablando(false);
