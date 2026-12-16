@@ -174,7 +174,7 @@ test("K4 (venta): dar de baja por venta registra la utilidad y el activo deja de
     return d;
   };
   let d = await simular();
-  await expect(d.locator("tr", { hasText: "Impresora láser" })).toContainText("10.000", { timeout: 20_000 });
+  await expect(d.locator("tr", { hasText: "Impresora láser" }).locator("td").last()).toHaveText("10.000", { timeout: 20_000 });
 
   // Venta por 700.000 contra caja y bancos: utilidad de 100.000 sobre el valor libro de 600.000.
   f = await abrirActivo(page, "Impresora láser");
@@ -186,7 +186,7 @@ test("K4 (venta): dar de baja por venta registra la utilidad y el activo deja de
   await f.getByRole("button", { name: "Dar de baja" }).last().click();
   await expect(f.getByText("Dado de baja", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
 
-  await verPanel(page, "/contabilidad/asientos?desde=2026-12-01&hasta=2026-12-31", "activos");
+  await verPanel(page, "/contabilidad/asientos?desde=2025-01-01&hasta=2027-12-31", "activos");
   const a = pantalla(page);
   await a.getByText("Libro diario").waitFor({ timeout: 40_000 });
   await a.locator("tr", { hasText: /Baja por venta/ }).locator("a").first().click();
@@ -197,6 +197,8 @@ test("K4 (venta): dar de baja por venta registra la utilidad y el activo deja de
 
   // Dado de baja, ya no se deprecia: desaparece de la simulación de diciembre.
   d = await simular();
+  // La simulación terminó (no quedan activos con cuota) y la impresora no está.
+  await expect(d.getByText("Sin cuotas para este período.")).toBeVisible({ timeout: 20_000 });
   await expect(d.locator("tr", { hasText: "Impresora láser" })).toHaveCount(0);
 });
 
@@ -217,7 +219,10 @@ test("M10 (cierre completo): el cierre de activos fijos exige bloquear el año y
   await f.getByRole("combobox").nth(1).click();
   await f.getByRole("option", { name: /^2025-12/ }).click();
   await f.getByRole("button", { name: "Simular" }).click();
-  await expect(f.locator("tr", { hasText: "Equipo de cierre" })).toContainText("100.000", { timeout: 20_000 });
+  // La última cuota: 1.200.000 − 1.100.000 depreciados hasta noviembre.
+  const filaEquipo = f.locator("tr", { hasText: "Equipo de cierre" });
+  await expect(filaEquipo.locator("td").last()).toHaveText("100.000", { timeout: 20_000 });
+  await expect(filaEquipo.locator("td").nth(-2)).toHaveText("1.100.000");
   await f.getByRole("button", { name: /Confirmar|Contabilizar/ }).click();
   await expect(f.getByText(/Depreciación contabilizada/)).toBeVisible({ timeout: 20_000 });
 
