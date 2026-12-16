@@ -88,9 +88,13 @@ test("M3, M4, M5 y M7: cerrar 2025, revisar informes, año siguiente, reabrir y 
   await expect(pantalla(page).getByText("1.000.000").first()).toBeVisible();
   // M7: reabrir con un motivo y volver a cerrar.
   await verPanel(page, "/configuracion/cierre-ejercicio?anio=2025", "cierre");
-  page.once("dialog", (d) => void d.accept("Corrección de prueba"));
-  await pantalla(page).getByRole("button", { name: /Reabrir/ }).click();
-  await expect(pantalla(page).getByText("No cerrado")).toBeVisible({ timeout: 30_000 });
+  page.on("dialog", (d) => void d.accept("Corrección de prueba"));
+  // Si la página aún no se hidrató, el clic no hace nada: se reintenta mientras el botón siga ahí.
+  await expect(async () => {
+    const boton = pantalla(page).getByRole("button", { name: /Reabrir/ });
+    if (await boton.count()) await boton.click({ timeout: 3_000 });
+    await expect(pantalla(page).getByText("No cerrado")).toBeVisible({ timeout: 8_000 });
+  }).toPass({ timeout: 60_000 });
   await verPanel(page, "/contabilidad/asientos?desde=2025-12-01&hasta=2026-12-31", "cierre");
   await pantalla(page).getByText("Libro diario").waitFor({ timeout: 40_000 });
   await expect(pantalla(page).getByText("Reversa: Cierre del ejercicio 2025", { exact: true })).toHaveCount(1);
