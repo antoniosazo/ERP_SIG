@@ -71,6 +71,7 @@ test("IV2: vender más de lo que hay se rechaza y no mueve el stock", async ({ p
   await expect(f.getByText("Contabilizado", { exact: true })).toHaveCount(0);
   const s = await stockDeBomba(page);
   await expect(s.cantidad).toHaveText("6");
+  await expect(s.valor).toHaveText("6.000");
 });
 
 test("IV3: la nota de crédito por la venta devuelve las Bombas al stock y revierte el costo de venta", async ({ page }) => {

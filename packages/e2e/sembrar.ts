@@ -197,7 +197,12 @@ async function sembrarVentasInv(empresaId: string, usuarioId: string) {
   const conceptos = await m.listarConceptosAjuste(empresaId);
   await m.crearAjusteStock(empresaId, {
     clase: "entrada", fecha: "2026-12-01", conceptoId: conceptos.find((c) => c.clase === "entrada" && c.nombre === "Inventario inicial")!.id,
-    lineas: [{ productoId: bomba, cantidad: 10, costoUnitario: 1000, cuentaId: id("3.1") }],
+    lineas: [{ productoId: bomba, cantidad: 5, costoUnitario: 800, cuentaId: id("3.1") }],
+  } as never, ctx);
+  // Una segunda entrada a otro precio: el costo promedio queda en 1.000 y no en el último costo (1.200).
+  await m.crearAjusteStock(empresaId, {
+    clase: "entrada", fecha: "2026-12-02", conceptoId: conceptos.find((c) => c.clase === "entrada" && c.nombre === "Inventario inicial")!.id,
+    lineas: [{ productoId: bomba, cantidad: 5, costoUnitario: 1200, cuentaId: id("3.1") }],
   } as never, ctx);
 }
 

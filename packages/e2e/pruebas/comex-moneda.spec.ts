@@ -3,6 +3,7 @@ import { ingresar, pantalla, verPanel } from "./ayudas";
 
 type Marco = ReturnType<typeof pantalla>;
 let folio = 700_000 + Math.floor(Math.random() * 200_000);
+let folioPagado = 0;
 
 // Proveedor extranjero (Acme Inc) en una empresa con dólares. Las pruebas van en orden: CX2 paga la factura de CX1.
 test.describe.configure({ mode: "serial" });
@@ -50,6 +51,7 @@ async function compraUsd(page: Parameters<typeof verPanel>[0], o: { usd: string;
 
 test("CX1: una factura de compra en dólares queda en pesos al tipo de cambio", async ({ page }) => {
   const f = await compraUsd(page, { usd: "1000", tipoCambio: "900" });
+  folioPagado = folio;
   await f.getByRole("button", { name: "Guardar y contabilizar" }).click();
   await expect(f.getByText("Contabilizado", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   const href = await f.getByRole("link", { name: "Ver asiento contable completo" }).first().getAttribute("href");
@@ -68,7 +70,7 @@ test("CX2: pagar a otro tipo de cambio salda la factura y registra la pérdida p
   const f = pantalla(page);
   await f.getByText("Selecciona un proveedor").first().click({ timeout: 40_000 });
   await f.getByText("Acme Inc").click();
-  await f.locator("input[type=checkbox]").first().check();
+  await f.locator("tr", { hasText: String(folioPagado) }).locator("input[type=checkbox]").check();
   await f.getByText("Selecciona", { exact: true }).first().click();
   await f.getByRole("option", { name: "Transferencia USD" }).click();
   // Se debían 900.000 en libros y hoy el dólar vale 950: pagar cuesta 950.000.
@@ -82,11 +84,17 @@ test("CX2: pagar a otro tipo de cambio salda la factura y registra la pérdida p
   await expect(asiento("5.2.5", "debe")).toContainText("50.000");
 });
 
-test("CX3: la factura pagada sale de lo pendiente del proveedor", async ({ page }) => {
+test("CX3: la factura pagada sale de lo pendiente del proveedor y otra impaga sigue apareciendo", async ({ page }) => {
+  // Otra factura que queda abierta: distingue «la lista cargó sin la pagada» de «la lista está vacía».
+  const g = await compraUsd(page, { usd: "500", tipoCambio: "900" });
+  const folioAbierto = folio;
+  await g.getByRole("button", { name: "Guardar y contabilizar" }).click();
+  await expect(g.getByText("Contabilizado", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+
   await verPanel(page, "/tesoreria/pagos-efectuados/nuevo", "comprasusd");
   const f = pantalla(page);
   await f.getByText("Selecciona un proveedor").first().click({ timeout: 40_000 });
   await f.getByText("Acme Inc").click();
-  await expect(f.getByText(/no tiene|sin documentos|No hay/i).first()).toBeVisible({ timeout: 20_000 });
-  await expect(f.locator("input[type=checkbox]")).toHaveCount(0);
+  await expect(f.locator("tr", { hasText: String(folioAbierto) })).toBeVisible({ timeout: 20_000 });
+  await expect(f.locator("tr", { hasText: String(folioPagado) })).toHaveCount(0);
 });
