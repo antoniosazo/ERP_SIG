@@ -6,8 +6,12 @@ type Linea = { cuenta: string; debe?: string; haber?: string };
 
 /** Elige una cuenta de la línea n escribiendo su código y tomando la primera opción. */
 async function elegirCuenta(f: Marco, linea: number, texto: string) {
-  await f.getByRole("button", { name: `Cuenta línea ${linea}` }).click();
   const campo = f.getByRole("textbox", { name: `Cuenta línea ${linea}` });
+  // Si la página aún no se hidrató, el clic no abre el selector: se reintenta.
+  await expect(async () => {
+    if (!(await campo.count())) await f.getByRole("button", { name: `Cuenta línea ${linea}` }).click({ timeout: 3_000 });
+    await expect(campo).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 40_000 });
   await campo.fill(texto);
   await campo.press("Enter");
 }
