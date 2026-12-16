@@ -67,13 +67,26 @@ async function notaDeCredito(page: Page, monto: string) {
   return f;
 }
 
-/** Lo que queda por pagar de la factura folio 100. */
+/** Una celda que diga exactamente ese monto (18.000 no cuenta como 8.000). */
+const monto = (fila: ReturnType<Marco["locator"]>, texto: string) => fila.locator("td").filter({ hasText: new RegExp(`^\\$?\\s?${texto.replace(".", "\\.")}$`) });
+
+/** La fila de la factura folio 100 en lo que queda por pagar. */
 async function pendienteDeLaFactura(page: Page) {
   await verPanel(page, "/tesoreria/pagos-efectuados/nuevo", "devoluciones");
   const f = pantalla(page);
   await f.getByText("Selecciona un proveedor").first().click({ timeout: 40_000 });
   await f.getByText("Proveedor Prueba SA").last().click();
   return f.locator("tr", { has: f.locator("input[type=checkbox]") }).filter({ hasText: "100" });
+}
+
+/** El saldo final del mayor de una cuenta. */
+async function expectSaldo(page: Page, cuenta: string, saldo: string) {
+  await verPanel(page, "/configuracion/plan-cuentas", "devoluciones");
+  const p = pantalla(page);
+  await p.getByRole("button", { name: "Expandir todo" }).click({ timeout: 40_000 });
+  const href = await p.getByTitle(`Ver detalle de movimientos de ${cuenta}`).getAttribute("href");
+  await verPanel(page, href!.replace(/^\/panel\/[^/]+/, "").replace(/\?.*$/, ""), "devoluciones");
+  await expect(pantalla(page).getByText("Saldo final", { exact: true }).locator("xpath=following-sibling::*[1]")).toHaveText(saldo, { timeout: 40_000 });
 }
 
 async function anularAbierto(page: Page, f: Marco) {
@@ -100,7 +113,7 @@ test("NC1: una nota de crédito por rebaja de precio baja la deuda con el provee
   await expect(celda(g, "5.2.2", "haber")).toHaveText("2.000");
   await expect(celda(g, "Total", "debe")).toHaveText("2.000");
 
-  await expect(await pendienteDeLaFactura(page)).toContainText("8.000", { timeout: 20_000 });
+  await expect(monto(await pendienteDeLaFactura(page), "8.000")).toHaveCount(1, { timeout: 20_000 });
   const bomba = await stockDe(page, "Bomba");
   await expect(bomba.cantidad).toHaveText("10");
   await expect(bomba.valor).toHaveText("10.000");
@@ -110,7 +123,9 @@ test("NC2: una nota de crédito por más de lo que queda de la factura se rechaz
   const f = await notaDeCredito(page, "9000");
   await expect(f.getByText(/supera el saldo disponible de la factura \(\$8\.000\)/).first()).toBeVisible({ timeout: 20_000 });
   await expect(f.getByText("Contabilizado", { exact: true })).toHaveCount(0);
-  await expect(await pendienteDeLaFactura(page)).toContainText("8.000", { timeout: 20_000 });
+  await verPanel(page, "/compras/notas-credito", "devoluciones");
+  await expect(pantalla(page).getByText("1 registro(s)")).toBeVisible({ timeout: 40_000 });
+  await expect(monto(await pendienteDeLaFactura(page), "8.000")).toHaveCount(1, { timeout: 20_000 });
 });
 
 test("AC1: con la nota de crédito activa no se puede anular la factura, ni la entrada ya facturada", async ({ page }) => {
@@ -131,30 +146,23 @@ test("AC2: anulando nota de crédito, factura y entrada en ese orden, la mercade
     const f = await abrirDocumento(page, lista, numero);
     await anularAbierto(page, f);
     await expect(f.getByText("Anulado", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    // Sin la nota de crédito, la factura vuelve a deber los 10.000 completos.
+    if (lista === "notas-credito") await expect(monto(await pendienteDeLaFactura(page), "10.000").first()).toBeVisible({ timeout: 20_000 });
   }
   const bomba = await stockDe(page, "Bomba");
   await expect(bomba.cantidad).toHaveText("0");
   await expect(bomba.valor).toHaveText("0");
 
-  // El mayor queda en cero en existencias de la compra, en la cuenta puente y en el proveedor.
-  await verPanel(page, "/configuracion/plan-cuentas", "devoluciones");
-  const p = pantalla(page);
-  await p.getByRole("button", { name: "Expandir todo" }).click({ timeout: 40_000 });
-  // Existencias conserva solo las dos entradas de Válvulas: 4.000 + 6.000.
-  for (const [cuenta, saldo] of [["1.1.5", "10.000"], ["2.1.9", "0"], ["2.1.1", "0"]] as const) {
-    const href = await p.getByTitle(`Ver detalle de movimientos de ${cuenta}`).getAttribute("href");
-    await verPanel(page, href!.replace(/^\/panel\/[^/]+/, "").replace(/\?.*$/, ""), "devoluciones");
-    await expect(pantalla(page).getByText("Saldo final", { exact: true }).locator("xpath=following-sibling::*[1]")).toHaveText(saldo, { timeout: 40_000 });
-    await verPanel(page, "/configuracion/plan-cuentas", "devoluciones");
-    await p.getByRole("button", { name: "Expandir todo" }).click({ timeout: 40_000 });
-  }
+  // El mayor: existencias conserva solo las dos entradas de Válvulas (4.000 + 6.000); la cuenta puente,
+  // el proveedor y la cuenta de la rebaja quedan en cero.
+  for (const [cuenta, saldo] of [["1.1.5", "10.000"], ["2.1.9", "0"], ["2.1.1", "0"], ["5.2.2", "0"]] as const) await expectSaldo(page, cuenta, saldo);
 });
 
-/** La fila de una entrada de inventario, reconocida por su total. */
-async function entradaDeInventario(page: Page, total: string) {
+/** La fila de una entrada de inventario, reconocida por su detalle. */
+async function entradaDeInventario(page: Page, detalle: string) {
   await verPanel(page, "/inventario/entradas", "devoluciones");
   const f = pantalla(page);
-  const fila = f.locator("tr", { hasText: total });
+  const fila = f.locator("tr", { hasText: detalle });
   await expect(fila).toBeVisible({ timeout: 40_000 });
   return { f, fila };
 }
@@ -170,11 +178,11 @@ async function anularEntrada(f: Marco, fila: ReturnType<Marco["locator"]>) {
 
 test("AE1: no se anula una entrada de inventario si el producto tiene movimientos posteriores", async ({ page }) => {
   // El contador no tiene el botón.
-  const sinPermiso = await entradaDeInventario(page, "4.000");
+  const sinPermiso = await entradaDeInventario(page, "× 5 a $800");
   await expect(sinPermiso.f.getByRole("button", { name: "Anular", exact: true })).toHaveCount(0);
 
   await comoAdmin(page);
-  const { f, fila } = await entradaDeInventario(page, "4.000");
+  const { f, fila } = await entradaDeInventario(page, "× 5 a $800");
   await anularEntrada(f, fila);
   await expect(f.getByRole("dialog").getByRole("alert")).toContainText("movimientos de stock posteriores", { timeout: 20_000 });
   const valvula = await stockDe(page, "Válvula");
@@ -184,7 +192,7 @@ test("AE1: no se anula una entrada de inventario si el producto tiene movimiento
 
 test("AE2: anular la última entrada devuelve el costo promedio anterior, y después se puede anular la primera", async ({ page }) => {
   await comoAdmin(page);
-  let e = await entradaDeInventario(page, "6.000");
+  let e = await entradaDeInventario(page, "× 5 a $1.200");
   await anularEntrada(e.f, e.fila);
   await expect(e.fila).toContainText("anulado", { timeout: 30_000 });
   // Quedan las 5 a 800, no 5 al promedio de 1.000.
@@ -193,10 +201,12 @@ test("AE2: anular la última entrada devuelve el costo promedio anterior, y desp
   await expect(valvula.costo).toHaveText("800");
   await expect(valvula.valor).toHaveText("4.000");
 
-  e = await entradaDeInventario(page, "4.000");
+  e = await entradaDeInventario(page, "× 5 a $800");
   await anularEntrada(e.f, e.fila);
   await expect(e.fila).toContainText("anulado", { timeout: 30_000 });
   valvula = await stockDe(page, "Válvula");
   await expect(valvula.cantidad).toHaveText("0");
   await expect(valvula.valor).toHaveText("0");
+  // Los asientos de reversa también se hicieron: Existencias queda en cero en el mayor.
+  await expectSaldo(page, "1.1.5", "0");
 });
