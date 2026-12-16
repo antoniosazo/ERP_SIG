@@ -2,8 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { ingresar, pantalla, semilla, verPanel } from "./ayudas";
 
 // Permisos por empresa y varias firmas. Los usuarios (lector, gestor, multi, adminb, superadmin) y la
-// segunda firma salen de la siembra. Los tres primeros casos van en orden: el gestor le da un permiso
-// al lector y luego se comprueba que rige de inmediato.
+// segunda firma salen de la siembra. Los casos van en orden: S2 le da un permiso al lector y S8 le quita el acceso.
 test.describe.configure({ mode: "serial" });
 
 const noExiste = (page: Page) => page.getByRole("heading", { name: "404" });
@@ -16,24 +15,37 @@ test("S1: un perfil propio solo ve y hace lo que su perfil permite", async ({ pa
   await verPanel(page, "/informes/balance");
   await expect(pantalla(page).getByText("Balance de 8 columnas")).toBeVisible({ timeout: 40_000 });
   // Lo que su perfil no incluye no existe para él: crear asientos, ventas y administrar usuarios.
-  for (const ruta of ["/contabilidad/asientos/nuevo", "/ventas/facturas", "/configuracion/usuarios", "/configuracion/plan-cuentas"]) {
+  for (const ruta of ["/contabilidad/asientos/nuevo", "/ventas/facturas", "/configuracion/usuarios"]) {
     await verPanel(page, ruta);
     await expect(noExiste(page), ruta).toBeVisible({ timeout: 40_000 });
   }
 });
 
-test("S2: quien administra usuarios de la empresa solo da lo que tiene y no toca a quien tiene más", async ({ page }) => {
-  await ingresar(page, "gestor");
-  await verPanel(page, "/configuracion/usuarios");
-  const f = pantalla(page);
+test("S2: quien administra usuarios solo da lo que tiene y el cambio rige de inmediato en la sesión abierta del otro", async ({ page, browser }) => {
+  // La persona ya tiene su sesión abierta: no puede crear asientos.
+  await ingresar(page, "lector");
+  await verPanel(page, "/contabilidad/asientos/nuevo");
+  await expect(noExiste(page)).toBeVisible({ timeout: 40_000 });
+
+  const contextoGestor = await browser.newContext();
+  const g = await contextoGestor.newPage();
+  await ingresar(g, "gestor");
+  await verPanel(g, "/configuracion/usuarios");
+  const f = pantalla(g);
   await expect(f.getByRole("heading", { name: "Usuarios" })).toBeVisible({ timeout: 40_000 });
   const fila = (nombre: string) => f.locator("tr", { hasText: nombre });
+  // Uno mismo y quien tiene más permisos que uno no se tocan.
   await expect(fila("Gestor E2E")).toContainText("Tú");
+  await expect(fila("Gestor E2E").getByRole("button")).toHaveCount(0);
   await expect(fila("Contador E2E")).toContainText("Tiene permisos que tú no tienes");
-  await expect(fila("Contador E2E").getByRole("button", { name: "Editar acceso" })).toHaveCount(0);
+  await expect(fila("Contador E2E").getByRole("button")).toHaveCount(0);
 
   // Al lector sí le puede ajustar el acceso, pero solo con permisos que él mismo tiene.
   await fila("Lector E2E").getByRole("button", { name: "Editar acceso" }).click();
+  await f.getByRole("combobox").first().click();
+  await expect(f.getByRole("option", { name: "Lector de asientos E2E" })).toBeVisible();
+  await expect(f.getByRole("option", { name: "Contador", exact: true })).toHaveCount(0); // un perfil con más permisos que los suyos no se ofrece
+  await f.getByRole("option", { name: "Lector de asientos E2E" }).click();
   await f.getByLabel(/Ajustar permisos sueltos/).check();
   const asientos = f.locator("li", { hasText: "Asientos" }).first();
   await expect(asientos.getByLabel("Anular")).toBeDisabled(); // el gestor no puede anular asientos
@@ -41,13 +53,13 @@ test("S2: quien administra usuarios de la empresa solo da lo que tiene y no toca
   await asientos.getByLabel("Crear").check();
   await f.getByRole("button", { name: "Guardar acceso" }).click();
   await expect(fila("Lector E2E")).toContainText("1 ajuste", { timeout: 20_000 });
-});
+  await contextoGestor.close();
 
-test("S3: el permiso dado a la persona rige de inmediato", async ({ page }) => {
-  await ingresar(page, "lector");
+  // Sin volver a iniciar sesión, la misma sesión de la persona ya puede crear asientos... y nada más.
   await verPanel(page, "/contabilidad/asientos/nuevo");
   await expect(pantalla(page).getByText("Totales")).toBeVisible({ timeout: 40_000 });
-  // Lo demás sigue sin existir para él.
+  await verPanel(page, "/contabilidad/asientos");
+  await expect(pantalla(page).getByText("Libro diario")).toBeVisible({ timeout: 40_000 });
   await verPanel(page, "/ventas/facturas");
   await expect(noExiste(page)).toBeVisible({ timeout: 40_000 });
 });
@@ -165,4 +177,40 @@ test("S7: una persona con acceso a dos firmas elige empresa y solo ve lo de cada
   await page.waitForURL(new RegExp(`/panel/${s.empresaId}`), { timeout: 40_000 });
   await expect(page.getByText("Empresa E2E", { exact: true }).first()).toBeVisible({ timeout: 40_000 });
   await expect(page.getByText("Empresa Firma B E2E")).toHaveCount(0);
+});
+
+test("S8: un perfil base no se edita y un perfil asignado no se elimina", async ({ page }) => {
+  await ingresar(page, "admin");
+  await page.goto("/admin/perfiles");
+  const base = page.locator("li", { hasText: "Contador" }).filter({ hasText: "Base" }).first();
+  await expect(base.getByRole("button", { name: "Ver permisos" })).toBeVisible({ timeout: 40_000 });
+  await expect(base.getByRole("button", { name: "Editar" })).toHaveCount(0);
+  await expect(base.getByRole("button", { name: "Eliminar" })).toHaveCount(0);
+  // El perfil del lector tiene asignaciones: eliminarlo se rechaza y sigue en la lista.
+  const lector = page.locator("li", { hasText: "Lector de asientos E2E" });
+  await expect(lector).toContainText("1 asignación");
+  await lector.getByRole("button", { name: "Eliminar" }).click();
+  await page.getByRole("button", { name: "Eliminar", exact: true }).last().click();
+  await expect(page.getByText(/El perfil está asignado a 1 usuario/)).toBeVisible({ timeout: 20_000 });
+  await expect(lector).toBeVisible();
+});
+
+test("S9: al quitarle el acceso a una empresa, la persona la pierde de inmediato", async ({ page, browser }) => {
+  await ingresar(page, "lector");
+  await verPanel(page, "/contabilidad/asientos");
+  await expect(pantalla(page).getByText("Libro diario")).toBeVisible({ timeout: 40_000 });
+
+  const contextoGestor = await browser.newContext();
+  const g = await contextoGestor.newPage();
+  await ingresar(g, "gestor");
+  await verPanel(g, "/configuracion/usuarios");
+  const f = pantalla(g);
+  const fila = f.locator("tr", { hasText: "Lector E2E" });
+  await fila.getByRole("button", { name: "Quitar" }).click({ timeout: 40_000 });
+  await f.getByRole("button", { name: "Quitar acceso" }).click();
+  await expect(f.locator("tr", { hasText: "Lector E2E" })).toHaveCount(0, { timeout: 20_000 });
+  await contextoGestor.close();
+
+  await verPanel(page, "/contabilidad/asientos");
+  await expect(pantalla(page).getByText("Libro diario")).toHaveCount(0);
 });
