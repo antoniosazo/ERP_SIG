@@ -151,25 +151,28 @@ test("C6: una cuenta de clientes sin socio no se contabiliza", async ({ page }) 
 });
 
 test("C11: la reversión programada solo se ejecuta cuando su fecha ya llegó", async ({ page }) => {
-  // Los asientos son de ayer (la reversa debe ser posterior): una reversa a 30 días es futura y otra de hoy ya venció.
+  // Asiento de hace 3 días: una reversa a 30 días es futura y otra de ayer ya venció (distinta de la fecha de ejecución).
   const iso = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago" }).format(d);
   const hoy = iso(new Date());
-  const ayer = iso(new Date(Date.now() - 86_400_000));
-  const enUnMes = iso(new Date(Date.now() + 30 * 86_400_000));
+  // Se desplaza desde el mediodía para que el cambio de hora no salte un día.
+  const dia = (n: number) => iso(new Date(new Date(`${hoy}T12:00:00-03:00`).getTime() + n * 86_400_000));
+  const asiento = dia(-3);
+  const reversaVencida = dia(-1); // distinta de hoy: la reversa lleva su fecha programada, no la de ejecución
+  const reversaFutura = dia(30);
   const programar = async (glosa: string, fechaReversa: string) => {
     const f = await nuevoAsiento(page, { glosa, lineas: [{ cuenta: "5.2.4", debe: "4321" }, { cuenta: "1.1.1", haber: "4321" }] });
     await f.getByLabel("Programar reversión").check();
     const fecha = f.getByLabel("Fecha de contabilización");
-    await fecha.fill(ayer);
-    await expect(fecha).toHaveValue(ayer);
+    await fecha.fill(asiento);
+    await expect(fecha).toHaveValue(asiento);
     await f.getByLabel("Fecha de reversión").fill(fechaReversa);
     await expect(f.getByLabel("Fecha de reversión")).toHaveValue(fechaReversa);
     await f.getByRole("button", { name: "Contabilizar" }).click();
     await expect(f.getByText("Contabilizado", { exact: true })).toBeVisible({ timeout: 20_000 });
   };
-  const libro = `/contabilidad/asientos?desde=${ayer}&hasta=${enUnMes}`;
+  const libro = `/contabilidad/asientos?desde=${asiento}&hasta=${reversaFutura}`;
 
-  await programar("Provisión futura C11", enUnMes);
+  await programar("Provisión futura C11", reversaFutura);
   await verPanel(page, libro);
   let g = pantalla(page);
   await expect(g.getByText("Provisión futura C11", { exact: true })).toBeVisible({ timeout: 40_000 });
@@ -177,7 +180,7 @@ test("C11: la reversión programada solo se ejecuta cuando su fecha ya llegó", 
   await expect(g.getByText(/marcados para revertir/)).toHaveCount(0);
   await expect(g.getByText("Reversa: Provisión futura C11")).toHaveCount(0);
 
-  await programar("Provisión vencida C11", hoy);
+  await programar("Provisión vencida C11", reversaVencida);
   await verPanel(page, libro);
   g = pantalla(page);
   await expect(g.getByText(/Hay 1 asiento\(s\) marcados para revertir/)).toBeVisible({ timeout: 40_000 });
@@ -188,7 +191,7 @@ test("C11: la reversión programada solo se ejecuta cuando su fecha ya llegó", 
   await expect(g.getByText("Reversa: Provisión vencida C11")).toHaveCount(1, { timeout: 20_000 });
   await expect(g.getByText(/marcados para revertir/)).toHaveCount(0);
   await expect(g.getByText("Reversa: Provisión futura C11")).toHaveCount(0);
-  await expect(g.locator("tr", { hasText: "Reversa: Provisión vencida C11" })).toContainText(hoy);
+  await expect(g.locator("tr", { hasText: "Reversa: Provisión vencida C11" })).toContainText(reversaVencida);
 });
 
 test("C8: en pesos no se admiten centavos", async ({ page }) => {

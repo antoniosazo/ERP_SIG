@@ -223,8 +223,9 @@ test("L5: cada monto se ve con los decimales de su moneda, pesos sin decimales y
   await expect(clp).toContainText("142.500");
   // En pesos ninguna celda lleva coma decimal; en dólares los montos son celdas con exactamente dos decimales.
   await expect(clp.getByRole("cell", { name: "142.500", exact: true })).toHaveCount(1);
-  expect((await clp.getByRole("cell").allTextContents()).filter((t) => /^-?[\d.]+,\d+$/.test(t.trim()))).toEqual([]);
+  expect((await clp.getByRole("cell").allTextContents()).filter((t) => /,/.test(t.trim()) && /\d/.test(t))).toEqual([]);
   await expect(usd.getByRole("cell", { name: "1.234,56", exact: true })).toHaveCount(1);
+  await expect(usd.getByRole("cell", { name: "0,00", exact: true })).toHaveCount(1);
   const montosUsd = (await usd.getByRole("cell").allTextContents()).map((t) => t.trim()).filter((t) => /^-?[\d.]+(,\d+)?$/.test(t) && t.includes(","));
   expect(montosUsd.length).toBeGreaterThan(0);
   for (const m of montosUsd) expect(m).toMatch(/,\d{2}$/);

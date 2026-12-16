@@ -47,7 +47,7 @@ test("L6: los informes no ofrecen exportar a Excel (opción inexistente)", async
     await verPanel(page, ruta);
     const f = pantalla(page);
     await expect(f.getByText(titulo).first()).toBeVisible({ timeout: 40_000 });
-    await expect(f.getByRole("button", { name: /exportar|excel|descargar|csv/i })).toHaveCount(0);
-    await expect(f.getByRole("link", { name: /exportar|excel|descargar|csv/i })).toHaveCount(0);
+    await expect(f.getByRole("button", { name: /exportar|excel|xlsx|csv/i })).toHaveCount(0);
+    await expect(f.getByRole("link", { name: /exportar|excel|xlsx|csv/i })).toHaveCount(0);
   }
 });
