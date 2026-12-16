@@ -1198,7 +1198,7 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       const factura = await facturar(entrada.id, 10, 5, 950, "DEV-1");
       await factura.contabilizar();
       const nota = await m.crearDocumentoCompra(empresa, { docTipo: "nota_credito", terceroId: proveedor, tipoDocumentoId: tipoDoc["EXT-NC"], documentoBaseId: factura.id } as never, ctx);
-      const devolver = () => guardar(nota.id, "nota_credito", { fecha: "2026-03-20", tc: 999, precio: 5, cantidad: 4, folio: "NC-DEV", tipo: "EXT-NC", base: factura.id });
+      const devolver = () => guardar(nota.id, "nota_credito", { fecha: new Date().toISOString().slice(0, 10), tc: 999, precio: 5, cantidad: 4, folio: "NC-DEV", tipo: "EXT-NC", base: factura.id });
       const { cambio } = await delta(devolver);
       const [mov] = await m.db.select().from(m.stockMovimientos).where(eq(m.stockMovimientos.origenId, nota.id));
       const costo = Number(mov!.costoTotal);
@@ -1213,6 +1213,17 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       const anulada = await delta(() => m.anularDocumentoCompra(nota.id, empresa, "prueba", new Date().toISOString().slice(0, 10), ctx));
       cerca(anulada.cambio.existencias, costo);
       cerca(anulada.cambio.proveedores, -19_000);
+
+      // Partir la misma devolución en dos líneas deja exactamente el mismo asiento.
+      const otra = await m.crearDocumentoCompra(empresa, { docTipo: "nota_credito", terceroId: proveedor, tipoDocumentoId: tipoDoc["EXT-NC"], documentoBaseId: factura.id } as never, ctx);
+      const hoy = new Date().toISOString().slice(0, 10);
+      const enDos = guardarDocumentoCompraSchema.parse({
+        docTipo: "nota_credito", modalidad: "Artículo", terceroId: proveedor, tipoDocumentoId: tipoDoc["EXT-NC"], folio: "NC-DEV2", fechaEmision: hoy, fechaVencimiento: hoy, fechaContabilizacion: hoy, monedaId: usd, tipoCambio: 999, documentoBaseId: factura.id,
+        lineas: [1, 3].map((cantidad) => ({ glosa: "Repuesto", productoId: producto, cuentaImputacionId: cta.existencias, cantidad, precioUnitario: 5, esExento: true })),
+      });
+      const partida = await delta(() => m.guardarDocumentoCompraYFinalizar(otra.id, empresa, enDos, ctx, true));
+      for (const k of ["existencias", "proveedores", "precio"] as const) cerca(partida.cambio[k], cambio[k] ?? 0);
+      assert.equal(partida.cambio.cambio, undefined);
     });
   });
 });

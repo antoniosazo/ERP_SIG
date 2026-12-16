@@ -77,6 +77,7 @@ describe("devolución de mercadería al proveedor", { skip: !disponible && "sin 
 
       const comun = { fechaEmision: "2026-03-02", fechaVencimiento: "2026-04-02", fechaContabilizacion: "2026-03-02", monedaId: clp!.id, tipoCambio: 1 };
       const lineasDe = (docId: string) => m.db.select().from(m.documentosCompraLineas).where(eq(m.documentosCompraLineas.documentoCompraId, docId));
+      const hoy = new Date().toISOString().slice(0, 10);
       const guardar = (id: string, datos: Record<string, unknown>) =>
         m.guardarDocumentoCompraYFinalizar(id, empresa, guardarDocumentoCompraSchema.parse({ ...comun, terceroId: proveedor, ...datos }), ctx, true);
 
@@ -93,10 +94,11 @@ describe("devolución de mercadería al proveedor", { skip: !disponible && "sin 
         return { entrada: entrada.id, factura: factura.id };
       };
       /** Nota de crédito de mercadería sobre una factura; la cuenta escrita en la línea no importa. */
-      const devolver = async (factura: string, partes: { cantidad: number; precio: number; productoId?: string; almacenId?: string }[]) => {
+      const devolver = async (factura: string, partes: { cantidad: number; precio: number; productoId?: string; almacenId?: string }[], fecha = hoy) => {
         const nota = await m.crearDocumentoCompra(empresa, { docTipo: "nota_credito", terceroId: proveedor, tipoDocumentoId: tipo["61"], documentoBaseId: factura } as never, ctx);
         const guardada = () => guardar(nota.id, {
           docTipo: "nota_credito", tipoDocumentoId: tipo["61"], folio: `N${++folio}`, documentoBaseId: factura,
+          fechaEmision: fecha, fechaVencimiento: fecha, fechaContabilizacion: fecha,
           lineas: partes.map((p) => ({ productoId: p.productoId ?? bomba, almacenId: p.almacenId ?? null, cuentaImputacionId: gasto, cantidad: p.cantidad, precioUnitario: p.precio, esExento: true })),
         });
         return { id: nota.id, contabilizar: guardada };
@@ -115,7 +117,10 @@ describe("devolución de mercadería al proveedor", { skip: !disponible && "sin 
       };
 
       const compra = await comprar(10, 1000);
-      const primera = await devolver(compra.factura, [{ cantidad: 3, precio: 1000 }]);
+      // Con movimientos posteriores, una devolución atrasada no entra.
+      await assert.rejects((await devolver(compra.factura, [{ cantidad: 1, precio: 1000 }], "2026-03-01")).contabilizar(), /anterior al último movimiento/);
+      await assert.rejects((await devolver(compra.factura, [{ cantidad: 10.000001, precio: 1 }])).contabilizar(), /quedan 10 unidades/);
+      const primera = await devolver(compra.factura, [{ cantidad: 3, precio: 1000 }], "2026-03-02");
       await primera.contabilizar();
       assert.deepEqual([(await stock()).cantidad, (await stock()).costoPromedio], [7, 1000]);
       assert.equal(await saldo(diferencia), 0);
@@ -127,23 +132,27 @@ describe("devolución de mercadería al proveedor", { skip: !disponible && "sin 
       // Rechazos: nada se mueve.
       await assert.rejects((await devolver(compra.factura, [{ cantidad: 8, precio: 100 }])).contabilizar(), /quedan 7 unidades por devolver, no 8/);
       await assert.rejects((await devolver(compra.factura, [{ cantidad: 4, precio: 100 }, { cantidad: 4, precio: 100 }])).contabilizar(), /quedan 7 unidades por devolver, no 8/);
-      await assert.rejects((await devolver(compra.factura, [{ cantidad: 1, precio: 100, productoId: otro }])).contabilizar(), /no está en la factura/);
+      await assert.rejects((await devolver(compra.factura, [{ cantidad: 1, precio: 100, productoId: otro }])).contabilizar(), /no entró a inventario/);
       await assert.rejects((await devolver(compra.factura, [{ cantidad: 1, precio: 100, almacenId: principal }])).contabilizar(), /en el almacén PRINCIPAL \(disponible 0/);
       assert.equal((await stock()).cantidad, 7);
 
       // Diferencia de precio: con un promedio de 1.200, devolver a 1.000 lo que vale 1.200 es pérdida.
       const segunda = await comprar(7, 1400);
       assert.equal((await stock()).costoPromedio, 1200);
-      const cara = await devolver(compra.factura, [{ cantidad: 2, precio: 1000 }, { cantidad: 3, precio: 1000 }]);
+      const cara = await devolver(compra.factura, [{ cantidad: 2, precio: 1000 }, { cantidad: 3, precio: 1000 }], "2026-03-02");
       await cara.contabilizar();
       assert.deepEqual([(await stock()).cantidad, (await stock()).costoPromedio], [9, 1200]);
       assert.equal(await saldo(diferencia), 1000);
       await cuadraConKardex();
 
       // Anular la nota devuelve la mercadería al costo con que salió.
-      const hoy = new Date().toISOString().slice(0, 10);
       const anular = (id: string) => m.anularDocumentoCompra(id, empresa, "prueba", hoy, ctx);
       await assert.rejects(anular(segunda.entrada), /sigue activo|facturada/);
+      // Con un movimiento posterior, tampoco se anula con una fecha anterior a él.
+      const tardia = await devolver(compra.factura, [{ cantidad: 1, precio: 1000 }], "2026-03-20");
+      await tardia.contabilizar();
+      await assert.rejects(m.anularDocumentoCompra(cara.id, empresa, "prueba", "2026-03-10", ctx), /anterior al último movimiento/);
+      await anular(tardia.id);
       await anular(cara.id);
       assert.deepEqual([(await stock()).cantidad, (await stock()).costoPromedio], [14, 1200]);
       assert.equal(await saldo(diferencia), 0);
@@ -155,6 +164,32 @@ describe("devolución de mercadería al proveedor", { skip: !disponible && "sin 
       await anular(otraVez.id);
 
       // Toda la cadena se puede deshacer aunque una nota haya movido stock (con un producto propio).
+      // Un producto que pasó a controlar inventario después de su factura no entró con ella.
+      const suelto = await nuevoProducto("Suelto");
+      await m.db.update(m.productos).set({ esInventario: false }).where(eq(m.productos.id, suelto));
+      const antigua = await m.crearDocumentoCompra(empresa, { docTipo: "factura", terceroId: proveedor, tipoDocumentoId: tipo["34"] } as never, ctx);
+      await guardar(antigua.id, { docTipo: "factura", tipoDocumentoId: tipo["34"], folio: "900", lineas: [{ productoId: suelto, cuentaImputacionId: gasto, cantidad: 2, precioUnitario: 500, esExento: true }] });
+      await m.db.update(m.productos).set({ esInventario: true }).where(eq(m.productos.id, suelto));
+      await assert.rejects((await devolver(antigua.id, [{ cantidad: 1, precio: 500, productoId: suelto }])).contabilizar(), /no entró a inventario/);
+
+      // El mismo producto en dos almacenes con cuentas distintas: se abona la del almacén que devuelve.
+      const otraCuenta = await nueva("T.5", { clase: "Activo", tipoCuenta: "Otra" });
+      const par = await nuevoProducto("Par");
+      const enDos = [
+        { productoId: par, almacenId: principal, cuentaImputacionId: existencias, cantidad: 1, precioUnitario: 100, esExento: true },
+        { productoId: par, almacenId: sucursal, cuentaImputacionId: otraCuenta, cantidad: 1, precioUnitario: 100, esExento: true },
+      ];
+      const pedido = await m.crearDocumentoCompra(empresa, { docTipo: "pedido", terceroId: proveedor } as never, ctx);
+      await guardar(pedido.id, { docTipo: "pedido", tipoDocumentoId: null, lineas: enDos });
+      const recibida = await m.traerDesdeDocumento(empresa, { documentoBaseId: pedido.id, docTipoDestino: "entrada_mercaderia", lineas: (await lineasDe(pedido.id)).map((l) => ({ lineaBaseId: l.id, cantidad: 1 })) }, ctx);
+      await guardar(recibida.id, { docTipo: "entrada_mercaderia", tipoDocumentoId: tipo.EXT, lineas: enDos });
+      const facturada = await m.traerDesdeDocumento(empresa, { documentoBaseId: recibida.id, docTipoDestino: "factura", tipoDocumentoId: tipo["34"], lineas: (await lineasDe(recibida.id)).map((l) => ({ lineaBaseId: l.id, cantidad: 1 })) } as never, ctx);
+      await guardar(facturada.id, { docTipo: "factura", tipoDocumentoId: tipo["34"], folio: "901", lineas: enDos });
+      const deLaSucursal = await devolver(facturada.id, [{ cantidad: 1, precio: 100, productoId: par, almacenId: sucursal }]);
+      await deLaSucursal.contabilizar();
+      assert.equal((await lineasDe(deLaSucursal.id))[0]!.cuentaImputacionId, otraCuenta);
+      assert.equal(await saldo(otraCuenta), 0);
+
       const antesExistencias = await saldo(existencias);
       const tercera = await comprar(10, 500, otro);
       const devuelta = await devolver(tercera.factura, [{ cantidad: 4, precio: 500, productoId: otro }]);
