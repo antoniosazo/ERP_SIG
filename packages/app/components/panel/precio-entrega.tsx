@@ -1,5 +1,6 @@
 "use client";
 
+import { NOMBRE_CRITERIO } from "@/lib/criterio-reparto";
 import { formatearMonto } from "@/lib/formato";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -18,12 +19,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 const fmt = (n: number) => formatearMonto(n);
 const cantidad = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigits: 6 });
 
-export const NOMBRE_CRITERIO: Record<CriterioReparto, string> = {
-  valor: "Valor de la mercadería",
-  cantidad: "Cantidad",
-  peso: "Peso",
-  volumen: "Volumen",
-};
 
 export function RepartirCostosDialog({
   empresaId,
