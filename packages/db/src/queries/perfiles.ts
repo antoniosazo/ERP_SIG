@@ -39,7 +39,8 @@ export async function listarPerfiles() {
       descripcion: perfiles.descripcion,
       base: perfiles.base,
       permisos: perfiles.permisos,
-      asignaciones: sql<number>`(select count(*)::int from ${usuarioEmpresa} where ${usuarioEmpresa.perfilId} = ${perfiles.id})`,
+      // El id va calificado a mano: drizzle lo escribe sin tabla dentro de la subconsulta y compararía con usuario_empresa.id.
+      asignaciones: sql<number>`(select count(*)::int from ${usuarioEmpresa} where ${usuarioEmpresa.perfilId} = "perfiles"."id")`,
     })
     .from(perfiles)
     .orderBy(sql`${perfiles.base} is null`, perfiles.nombre);

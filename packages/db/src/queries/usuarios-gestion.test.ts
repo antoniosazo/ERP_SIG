@@ -234,6 +234,7 @@ describe("gestión de usuarios", { skip: !disponible && "sin Postgres local conf
     const [fila] = await enFirma(() => m.db.select().from(m.usuarioEmpresa).where(eq(m.usuarioEmpresa.usuarioId, r.usuarioId)));
     assert.equal(fila!.rol, null, "un perfil propio no tiene rol");
 
+    assert.equal((await enFirma(() => m.listarPerfiles())).find((p) => p.id === id)!.asignaciones, 1, "la lista cuenta la asignación");
     await enFirma(() => m.editarPerfil(id, { nombre: `Facturador ${sufijo}`, permisos: ["compras.documentos.ver"] }, ctx));
     assert.ok((await permisos()).has("compras.documentos.ver") && !(await permisos()).has("ventas.documentos.ver"), "el cambio rige de inmediato");
 
