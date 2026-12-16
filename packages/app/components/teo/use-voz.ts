@@ -61,6 +61,8 @@ export function useVoz() {
   const hablado = useRef(0);
   const generacion = useRef(0);
   const esperando = useRef<(() => void)[]>([]);
+  // La persona pidió callar a Teo: lo que falte de esa respuesta no se lee.
+  const silenciada = useRef(false);
 
   const liberar = useCallback(() => {
     for (const f of esperando.current.splice(0)) f();
@@ -74,6 +76,12 @@ export function useVoz() {
     setHablando(false);
     liberar();
   }, [liberar]);
+
+  /** Para el botón «Callar»: además de parar, no vuelve a leer lo que siga llegando de esa respuesta. */
+  const callarRespuesta = useCallback(() => {
+    silenciada.current = true;
+    callar();
+  }, [callar]);
 
   const dejarDeEscuchar = useCallback(() => {
     reconocimiento.current?.abort();
@@ -94,19 +102,28 @@ export function useVoz() {
       r.continuous = false;
       r.interimResults = true;
       let huboTexto = false;
+      let entregado = false;
+      let ultimoTexto = "";
       r.onresult = (e) => {
         const partes = Array.from(e.results);
         const texto = partes.map((p) => p[0]?.transcript ?? "").join(" ").trim();
         if (!texto) return;
         huboTexto = true;
-        alTexto(texto, partes.every((p) => p.isFinal));
+        ultimoTexto = texto;
+        const terminado = partes.every((p) => p.isFinal);
+        if (terminado) entregado = true;
+        alTexto(texto, terminado);
       };
       r.onerror = (e) => {
         if (e.error !== "no-speech" && e.error !== "aborted") setError(MENSAJES_ERROR[e.error] ?? "No pude escucharte. Intenta de nuevo.");
       };
       r.onend = () => {
-        if (reconocimiento.current === r) reconocimiento.current = null;
+        // Si ya se paró o empezó otra escucha, este final tardío no debe tocar el estado nuevo.
+        if (reconocimiento.current !== r) return;
+        reconocimiento.current = null;
         setEscuchando(false);
+        // Algunos navegadores terminan tras solo resultados provisionales: lo entendido se toma como final.
+        if (huboTexto && !entregado) alTexto(ultimoTexto, true);
         alTerminar?.(huboTexto);
       };
       reconocimiento.current = r;
@@ -114,7 +131,9 @@ export function useVoz() {
       try {
         r.start();
       } catch {
+        reconocimiento.current = null;
         setEscuchando(false);
+        alTerminar?.(false);
       }
     },
     [callar, dejarDeEscuchar],
@@ -140,8 +159,14 @@ export function useVoz() {
           liberar();
         }
       };
-      u.onend = terminar;
-      u.onerror = terminar;
+      // Algunos navegadores nunca avisan que terminaron (o cortan una voz larga): un plazo evita dejar la conversación esperando.
+      const plazo = setTimeout(terminar, 8000 + frase.length * 120);
+      const listo = () => {
+        clearTimeout(plazo);
+        terminar();
+      };
+      u.onend = listo;
+      u.onerror = listo;
       window.speechSynthesis.speak(u);
     },
     [liberar],
@@ -149,13 +174,14 @@ export function useVoz() {
 
   /** Antes de una respuesta nueva: borra lo que se estaba leyendo. */
   const empezarLectura = useCallback(() => {
+    silenciada.current = false;
     callar();
   }, [callar]);
 
   /** Lee las frases ya completas del texto que llega; con `final` lee también lo que quede. */
   const leer = useCallback(
     (acumulado: string, final = false) => {
-      if (!("speechSynthesis" in window)) return;
+      if (!("speechSynthesis" in window) || silenciada.current) return;
       const { frases, hasta } = extraerFrases(acumulado, hablado.current, final);
       hablado.current = hasta;
       // Un fallo de la voz del navegador nunca debe afectar a la respuesta escrita.
@@ -185,5 +211,5 @@ export function useVoz() {
 
   useEffect(() => detenerTodo, [detenerTodo]);
 
-  return { soporte, escuchando, hablando, error, setError, escuchar, dejarDeEscuchar, empezarLectura, leer, finDeLectura, callar, detenerTodo };
+  return { soporte, escuchando, hablando, error, setError, escuchar, dejarDeEscuchar, empezarLectura, leer, finDeLectura, callar, callarRespuesta, detenerTodo };
 }

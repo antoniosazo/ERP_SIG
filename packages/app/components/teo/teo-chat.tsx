@@ -58,6 +58,24 @@ export function TeoChat({ activo }: { activo: boolean }) {
   useEffect(() => {
     ultimo.current = { enviar, escucharPregunta };
   });
+  // Al cambiar de empresa se corta todo: ni se lee la respuesta de la anterior ni se envía lo dictado allí.
+  const empresaRef = useRef(empresaId);
+  useEffect(() => {
+    empresaRef.current = empresaId;
+    conversarRef.current = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- es un reinicio al cambiar de empresa
+    setConversar(false);
+    voz.detenerTodo();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [empresaId]);
+  // Al desmontar, nada de lo que siga en curso debe volver a abrir el micrófono ni hablar.
+  useEffect(
+    () => () => {
+      abiertoRef.current = false;
+      conversarRef.current = false;
+    },
+    [],
+  );
   if (embebido) return null;
 
   // Cada conversación es de una empresa: en otra no se muestra ni se reenvía.
@@ -69,6 +87,7 @@ export function TeoChat({ activo }: { activo: boolean }) {
     const texto = (dicho ?? pregunta).trim();
     if (!texto || respondiendo || ocupadoRef.current || !empresaId) return;
     ocupadoRef.current = true;
+    const puedeLeer = () => leerRef.current && abiertoRef.current && empresaRef.current === empresaId;
     voz.dejarDeEscuchar();
     if (leerRef.current) voz.empezarLectura();
     const historial: MensajeChat[] = [...mensajes, { rol: "usuario", texto }];
@@ -99,7 +118,7 @@ export function TeoChat({ activo }: { activo: boolean }) {
         if (done) break;
         respuesta += value;
         mostrar();
-        if (leerRef.current) voz.leer(respuesta);
+        if (puedeLeer()) voz.leer(respuesta);
       }
     } catch {
       final = "revisar";
@@ -108,14 +127,14 @@ export function TeoChat({ activo }: { activo: boolean }) {
     }
     setEstado(final);
     ocupadoRef.current = false;
-    if (leerRef.current) voz.leer(respuesta, true);
+    if (puedeLeer()) voz.leer(respuesta, true);
     // En una conversación, cuando Teo termina de hablar vuelve a escucharte.
     if (conversarRef.current) {
       await voz.finDeLectura();
       // Deja que la pantalla se dibuje con la conversación nueva antes de escuchar.
       await new Promise((r) => setTimeout(r, 0));
       // Esta función quedó con la conversación de antes: se escucha con la versión más reciente.
-      if (conversarRef.current && abiertoRef.current) ultimo.current.escucharPregunta();
+      if (conversarRef.current && abiertoRef.current && empresaRef.current === empresaId) ultimo.current.escucharPregunta();
     }
   }
 
@@ -125,7 +144,7 @@ export function TeoChat({ activo }: { activo: boolean }) {
     voz.escuchar(
       (texto, terminado) => {
         setPregunta(texto);
-        if (terminado && conversarRef.current) void ultimo.current.enviar(texto);
+        if (terminado && conversarRef.current && empresaRef.current === empresaId) void ultimo.current.enviar(texto);
       },
       (huboTexto) => {
         // Si en plena conversación no dices nada, se termina el modo conversación.
@@ -298,7 +317,7 @@ export function TeoChat({ activo }: { activo: boolean }) {
                 {voz.error ?? (voz.escuchando ? "Escuchando… habla ahora." : "Teo está hablando…")}
               </span>
               {voz.hablando && (
-                <Button type="button" variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={voz.callar}>
+                <Button type="button" variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={voz.callarRespuesta}>
                   <SquareIcon className="size-3" aria-hidden="true" /> Callar a Teo
                 </Button>
               )}
