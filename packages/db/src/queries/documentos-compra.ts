@@ -274,10 +274,23 @@ function calcularTotalesCompra(
   };
 }
 
+/** Lo que queda por devolver de un artículo de una factura, separado por la cuenta de Existencias que lo cargó. */
+type Devolvible = {
+  cuentas: Map<string, { queda: number; almacenes: Set<string> }>;
+  /** Almacén al que entró con la factura, para cuando la línea no elige otro. */
+  almacenId: string | null;
+};
+
+/** La cuenta con saldo suficiente; primero la del almacén que devuelve. */
+function cuentaParaDevolver(d: Devolvible, almacenId: string, cantidad: number) {
+  const conSaldo = [...d.cuentas].filter(([, c]) => c.queda >= cantidad);
+  return (conSaldo.find(([, c]) => c.almacenes.has(almacenId)) ?? conSaldo[0])?.[0];
+}
+
 /**
  * Mercadería de una factura de compra que todavía se puede devolver con una nota de crédito: lo que
- * entró a inventario con ella (vino de una entrada de mercadería) menos lo que ya devolvieron otras
- * notas contabilizadas. La cuenta es la de Existencias que usó la factura para ese almacén.
+ * entró a inventario con ella (vino de una entrada de mercadería) menos lo que otras notas
+ * contabilizadas sacaron del stock.
  */
 async function devolvibleDeFactura(tx: Tx, empresaId: string, facturaId: string, excluirDocId: string) {
   const deProductos = (condicion: SQL | undefined) => tx
@@ -298,13 +311,19 @@ async function devolvibleDeFactura(tx: Tx, empresaId: string, facturaId: string,
     join ${documentosCompra} as entrada on entrada.id = origen.documento_compra_id
     where origen.id = ${documentosCompraLineas.documentoBaseLineaId} and entrada.doc_tipo = 'entrada_mercaderia'
   )`;
-  type Devolvible = { facturado: number; devuelto: number; cuentaId: string; almacenId: string | null; cuentaPorAlmacen: Map<string, string> };
+  // Una nota que se contabilizó cuando el artículo no controlaba inventario no devolvió nada.
+  const movioStock = sql`exists (
+    select 1 from ${stockMovimientos} as movimiento
+    where movimiento.origen_tabla = 'documentos_compra' and movimiento.origen_id = ${documentosCompra.id}
+      and movimiento.producto_id = ${documentosCompraLineas.productoId}
+  )`;
   const resultado = new Map<string, Devolvible>();
   for (const l of await deProductos(and(eq(documentosCompra.id, facturaId), vinoDeUnaEntrada))) {
-    const previo = resultado.get(l.productoId!)
-      ?? { facturado: 0, devuelto: 0, cuentaId: l.cuentaId, almacenId: l.almacenId, cuentaPorAlmacen: new Map<string, string>() };
-    previo.facturado = redondear(previo.facturado + Number(l.cantidad), 6);
-    if (l.almacenId && !previo.cuentaPorAlmacen.has(l.almacenId)) previo.cuentaPorAlmacen.set(l.almacenId, l.cuentaId);
+    const previo = resultado.get(l.productoId!) ?? { cuentas: new Map(), almacenId: l.almacenId };
+    const cuenta = previo.cuentas.get(l.cuentaId) ?? { queda: 0, almacenes: new Set<string>() };
+    cuenta.queda = redondear(cuenta.queda + Number(l.cantidad), 6);
+    if (l.almacenId) cuenta.almacenes.add(l.almacenId);
+    previo.cuentas.set(l.cuentaId, cuenta);
     resultado.set(l.productoId!, previo);
   }
   const notas = await deProductos(and(
@@ -312,10 +331,11 @@ async function devolvibleDeFactura(tx: Tx, empresaId: string, facturaId: string,
     eq(documentosCompra.docTipo, "nota_credito"),
     eq(documentosCompra.estado, "contabilizado"),
     ne(documentosCompra.id, excluirDocId),
+    movioStock,
   ));
   for (const l of notas) {
-    const previo = resultado.get(l.productoId!);
-    if (previo) previo.devuelto = redondear(previo.devuelto + Number(l.cantidad), 6);
+    const cuenta = resultado.get(l.productoId!)?.cuentas.get(l.cuentaId);
+    if (cuenta) cuenta.queda = redondear(cuenta.queda - Number(l.cantidad), 6);
   }
   return resultado;
 }
@@ -854,9 +874,9 @@ async function guardarDocumentoCompraTx(
       productoId:
         input.modalidad === "Servicio" ? null : (previas[i]?.productoId ?? l.productoId ?? null),
       almacenId: input.modalidad === "Servicio" ? null : (l.almacenId ?? previas[i]?.almacenId ?? deLaFactura(l.productoId)?.almacenId ?? null),
+      // La cuenta definitiva de una devolución se fija al contabilizar, según lo que quede en cada una.
       cuentaImputacionId: previas[i]?.cuentaImputacionId
-        ?? deLaFactura(l.productoId)?.cuentaPorAlmacen.get(l.almacenId ?? deLaFactura(l.productoId)?.almacenId ?? "")
-        ?? deLaFactura(l.productoId)?.cuentaId
+        ?? deLaFactura(l.productoId)?.cuentas.keys().next().value
         ?? l.cuentaImputacionId,
       categoriaContableId: previas[i]?.categoriaContableId ?? l.categoriaContableId ?? null,
       centroCostoId: previas[i]?.centroCostoId ?? l.centroCostoId ?? null,
@@ -1325,7 +1345,7 @@ type AsientoCompraConstruido = {
   totalHaber: number;
   cuadra: boolean;
   /** Mercadería que una nota de crédito devuelve al proveedor, con el costo al que sale. */
-  devoluciones?: { productoId: string; almacenId: string; cantidad: number; costo: number }[];
+  devoluciones?: { lineaId: string; cuentaId: string; productoId: string; almacenId: string; cantidad: number; costo: number }[];
   /** Montos funcionales de los anticipos descontados, para guardarlos al contabilizar. */
   aplicaciones?: { id: string; proveedor: number; anticipo: number }[];
 };
@@ -1556,6 +1576,14 @@ async function construirAsientoCompra(
     } catch (error) {
       errores.push((error as Error).message);
     }
+    const [factura] = await tx
+      .select({ contabilizada: documentosCompra.fechaContabilizacion, emitida: documentosCompra.fechaEmision })
+      .from(documentosCompra)
+      .where(and(eq(documentosCompra.id, doc.documentoBaseId), eq(documentosCompra.empresaId, empresaId)));
+    const fechaFactura = factura?.contabilizada ?? factura?.emitida;
+    if (fechaFactura && fechaContab < fechaFactura) {
+      errores.push(`La devolución no puede tener una fecha anterior a la de su factura (${fechaFactura}).`);
+    }
     const devolvible = await devolvibleDeFactura(tx, empresaId, doc.documentoBaseId, docId);
     const porProducto = new Map<string, number>();
     const porAlmacen = new Map<string, number>();
@@ -1571,11 +1599,12 @@ async function construirAsientoCompra(
         continue;
       }
       const cantidad = Number(l.cantidad);
+      // `queda` de cada cuenta ya descuenta las líneas anteriores de esta nota.
+      const queda = redondear([...enFactura.cuentas.values()].reduce((a, c) => a + c.queda, 0), 6);
       const pedida = redondear((porProducto.get(productoId) ?? 0) + cantidad, 6);
       porProducto.set(productoId, pedida);
-      const queda = redondear(enFactura.facturado - enFactura.devuelto, 6);
-      if (pedida > queda) {
-        errores.push(`El artículo ${codigo}: de esa factura quedan ${queda} unidades por devolver, no ${pedida}.`);
+      if (cantidad > queda) {
+        errores.push(`El artículo ${codigo}: de esa factura quedan ${redondear(queda + pedida - cantidad, 6)} unidades por devolver, no ${pedida}.`);
         continue;
       }
       let almacen: { id: string; codigo: string };
@@ -1602,11 +1631,17 @@ async function construirAsientoCompra(
         errores.push(`No hay stock suficiente de ${codigo} en el almacén ${almacen.codigo} (disponible ${disponible}, se necesitan ${cantidad}).`);
         continue;
       }
+      const cuentaId = cuentaParaDevolver(enFactura, almacen.id, cantidad);
+      if (!cuentaId) {
+        const mayor = Math.max(...[...enFactura.cuentas.values()].map((c) => c.queda));
+        errores.push(`El artículo ${codigo} está en más de una cuenta de Existencias: divide la línea (hasta ${mayor} en una).`);
+        continue;
+      }
+      enFactura.cuentas.get(cuentaId)!.queda = redondear(enFactura.cuentas.get(cuentaId)!.queda - cantidad, 6);
       const costo = costoDeSalida(antes.cantidad, antes.promedio, cantidad);
       saldoDe.set(productoId, { cantidad: redondear(antes.cantidad - cantidad, 6), promedio: antes.promedio });
-      devoluciones.push({ productoId, almacenId: almacen.id, cantidad, costo });
+      devoluciones.push({ lineaId: l.id, cuentaId, productoId, almacenId: almacen.id, cantidad, costo });
 
-      const cuentaId = enFactura.cuentaPorAlmacen.get(almacen.id) ?? enFactura.cuentaId;
       const cuentaDiferencia = productoPorId.get(productoId)!.cuentaDiferenciaPrecioId;
       const claveCuenta = `${cuentaId}::${l.centroCostoId ?? ""}::${cuentaDiferencia ?? ""}`;
       const existencias = existenciasDevueltas.get(claveCuenta)
@@ -2851,6 +2886,10 @@ async function contabilizarDocumentoCompraTx(
 
     const { asiento, correlativo, devoluciones, fechaContab, glosa } = await generarAsientoCompra(tx, empresaId, id, ctx);
     for (const d of devoluciones) {
+      // La línea queda con la cuenta y el almacén usados: de ahí se descuenta lo ya devuelto.
+      await tx.update(documentosCompraLineas)
+        .set({ cuentaImputacionId: d.cuentaId, almacenId: d.almacenId })
+        .where(eq(documentosCompraLineas.id, d.lineaId));
       const { costoTotal } = await aplicarSalidaStock(tx, empresaId, d.productoId, {
         almacenId: d.almacenId,
         cantidad: d.cantidad,
