@@ -196,7 +196,7 @@ export function DocumentoCompraForm({
   const esServicio = (watch("modalidad") ?? "Artículo") === "Servicio";
   // Como un documento de tipo Servicio de SAP B1: sin artículo del maestro; la descripción
   // va primero y es obligatoria, junto a la cuenta, el impuesto y el importe.
-  const conAlmacen = (docTipo === "pedido" || docTipo === "entrada_mercaderia") && almacenes.length > 1;
+  const conAlmacen = (docTipo === "pedido" || docTipo === "entrada_mercaderia" || docTipo === "nota_credito") && almacenes.length > 1;
   const columnasLinea = useMemo(() => {
     // La columna Almacén solo aporta donde se mueve stock y la empresa tiene más de uno.
     if (!esServicio) return conAlmacen ? colsLinea : colsLinea.filter((c) => c.id !== "almacenId");
@@ -550,6 +550,8 @@ export function DocumentoCompraForm({
             value={watch(`lineas.${i}.almacenId`)}
             onValueChange={(v) => setValue(`lineas.${i}.almacenId`, v, { shouldDirty: true })}
             disabled={readOnly}
+            // Sin elegir, la devolución sale del almacén al que entró con la factura.
+            vacio={docTipo === "nota_credito" ? "El de la factura" : undefined}
           />
         );
       case "productoId":
@@ -807,7 +809,15 @@ export function DocumentoCompraForm({
 
       <Card>
         <CardHeader className="flex-row items-center justify-between">
-          <CardTitle>Líneas</CardTitle>
+          <div className="space-y-1">
+            <CardTitle>Líneas</CardTitle>
+            {docTipo === "nota_credito" && !esServicio && !readOnly && (
+              <p className="text-sm text-muted-foreground">
+                Una línea con un producto de inventario devuelve la mercadería: sale del stock al contabilizar. Para una
+                rebaja de precio usa el tipo Servicio.
+              </p>
+            )}
+          </div>
           {!readOnly && !lineasFijas && (
             <Button
               type="button"

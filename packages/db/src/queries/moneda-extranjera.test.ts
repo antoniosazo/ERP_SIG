@@ -1190,6 +1190,31 @@ describe("compras en moneda extranjera", { skip: !disponible && "sin Postgres lo
       await m.anularPrecioEntrega(empresa, pe.id, "2026-10-20", ctx);
     });
   });
+
+  test("devolver mercadería comprada en dólares: Existencias baja lo que dice el kardex, en pesos", async () => {
+    await m.conFirma(firma, async () => {
+      const entrada = await recibir(10, 5, 900);
+      await entrada.contabilizar();
+      const factura = await facturar(entrada.id, 10, 5, 950, "DEV-1");
+      await factura.contabilizar();
+      const nota = await m.crearDocumentoCompra(empresa, { docTipo: "nota_credito", terceroId: proveedor, tipoDocumentoId: tipoDoc["EXT-NC"], documentoBaseId: factura.id } as never, ctx);
+      const devolver = () => guardar(nota.id, "nota_credito", { fecha: "2026-03-20", tc: 999, precio: 5, cantidad: 4, folio: "NC-DEV", tipo: "EXT-NC", base: factura.id });
+      const { cambio } = await delta(devolver);
+      const [mov] = await m.db.select().from(m.stockMovimientos).where(eq(m.stockMovimientos.origenId, nota.id));
+      const costo = Number(mov!.costoTotal);
+      assert.equal(mov!.tipo, "salida");
+      // El proveedor se abona a la tasa de la factura (4 × 5 × 950) y el resto es diferencia de precio.
+      const cerca = (real: number | undefined, esperado: number) => assert.ok(Math.abs((real ?? 0) - esperado) < 1, `${real} ≠ ${esperado}`);
+      cerca(cambio.existencias, -costo);
+      cerca(cambio.proveedores, 19_000);
+      cerca(cambio.precio, costo - 19_000);
+      assert.equal(cambio.cambio, undefined);
+
+      const anulada = await delta(() => m.anularDocumentoCompra(nota.id, empresa, "prueba", new Date().toISOString().slice(0, 10), ctx));
+      cerca(anulada.cambio.existencias, costo);
+      cerca(anulada.cambio.proveedores, -19_000);
+    });
+  });
 });
 
 test("convertir redondea una sola vez y no pierde pesos al restar saldos", async () => {

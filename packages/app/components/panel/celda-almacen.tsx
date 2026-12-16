@@ -10,16 +10,19 @@ export function CeldaAlmacen({
   value,
   onValueChange,
   disabled,
+  vacio,
 }: {
   almacenes: AlmacenOpcion[];
   value: string | null | undefined;
   onValueChange: (id: string) => void;
   disabled?: boolean;
+  /** Qué mostrar sin nada elegido, cuando lo que se usará no es el almacén principal. */
+  vacio?: string;
 }) {
   return (
-    <Select value={value ?? almacenes.find((a) => a.principal)?.id ?? ""} onValueChange={onValueChange} disabled={disabled}>
+    <Select value={value ?? (vacio ? "" : (almacenes.find((a) => a.principal)?.id ?? ""))} onValueChange={onValueChange} disabled={disabled}>
       <SelectTrigger className="w-full min-w-40" aria-label="Almacén">
-        <SelectValue placeholder="—" />
+        <SelectValue placeholder={vacio ?? "—"} />
       </SelectTrigger>
       <SelectContent>
         {almacenes
