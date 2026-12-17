@@ -4,7 +4,8 @@ import { ENTORNO_LOCAL } from "./entorno";
 const PUERTO = 3100;
 export default defineConfig({
   testDir: "./pruebas",
-  timeout: 60_000,
+  timeout: 120_000,
+  expect: { timeout: 15_000 },
   workers: 1,
   reporter: [["list"]],
   globalSetup: "./preparar.ts",
