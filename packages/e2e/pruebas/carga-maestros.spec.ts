@@ -69,9 +69,12 @@ test("K1: una cuenta nueva solo cuelga de una que ya existe; las demás filas se
 test("K2: los socios se cargan con su tipo; un RUT mal escrito o repetido en el archivo se rechaza", async ({ page }) => {
   const f = await abrir(page);
   const cliente = rut(76771111);
-  const mala = await revisar(f, "Clientes y proveedores", xlsx(TERCEROS, [[`${rut(76771111).slice(0, -1)}0`, "Dígito malo SA", "Cliente"], [cliente, "Cliente Carga SA", "Cliente"], [cliente, "Repetido SA", "Cliente"]]));
-  await expect(mala).toContainText(/error/, { timeout: 30_000 });
-  await expect(mala.getByRole("button", { name: /^Cargar/ })).toHaveCount(0);
+  const digitoMalo = await revisar(f, "Clientes y proveedores", xlsx(TERCEROS, [[`${cliente.slice(0, -1)}0`, "Dígito malo SA", "Cliente"]]));
+  await expect(digitoMalo).toContainText("1 con error", { timeout: 30_000 });
+  await expect(digitoMalo.getByRole("button", { name: /^Cargar/ })).toHaveCount(0);
+  const repetido = await revisar(f, "Clientes y proveedores", xlsx(TERCEROS, [[cliente, "Cliente Carga SA", "Cliente"], [cliente, "Repetido SA", "Cliente"]]));
+  await expect(repetido).toContainText("1 con error", { timeout: 30_000 });
+  await expect(repetido.getByRole("button", { name: /^Cargar/ })).toHaveCount(0);
 
   const buena = await revisar(f, "Clientes y proveedores", xlsx(TERCEROS, [[cliente, "Cliente Carga SA", "Cliente"], [rut(76772222), "Proveedor Carga SA", "Proveedor"]]));
   await cargar(f, buena, 2);

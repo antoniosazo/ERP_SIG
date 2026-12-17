@@ -37,12 +37,10 @@ test("P3: con el cupo mensual de Teo agotado, Teo avisa y no responde", async ({
   await expect(page.getByText("Tu firma usó las 200 consultas de este mes que incluye su plan. Se renuevan el día 1.")).toBeVisible({ timeout: 30_000 });
 });
 
-test("P4: una firma con plan Profesional sigue creando empresas (el límite es por plan)", async ({ page }) => {
+test("P4: una firma con plan Profesional ve su propio límite", async ({ page }) => {
   await ingresar(page, "admin");
-  await page.goto("/admin/firmas");
-  await expect(page.getByText("de 30", { exact: false }).first()).toBeVisible({ timeout: 40_000 });
-  await verPanel(page, "", "principal");
-  await expect(pantalla(page).locator("body")).not.toContainText("permite hasta");
+  await page.goto("/admin/empresas");
+  await expect(page.getByText(/empresas de tu plan\./)).toContainText("de 30 empresas", { timeout: 40_000 });
 });
 
 test("P5: al pasar la firma a Profesional se puede crear otra empresa y el uso se actualiza", async ({ page }) => {
@@ -61,6 +59,19 @@ test("P5: al pasar la firma a Profesional se puede crear otra empresa y el uso s
   await page.goto("/admin/empresas");
   await expect(page.getByText("10 de 30 empresas de tu plan.")).toBeVisible({ timeout: 40_000 });
   await expect(page.getByRole("link", { name: "+ Nueva empresa" })).toBeVisible();
-  await page.goto("/admin/empresas/nueva");
-  await expect(page.getByRole("heading", { name: "Nueva empresa cliente" })).toBeVisible({ timeout: 40_000 });
+  await page.getByRole("link", { name: "+ Nueva empresa" }).click();
+  await page.getByLabel("RUT", { exact: true }).fill("77.700.100-0", { timeout: 40_000 });
+  await page.getByLabel("Razón social").fill("Empresa Número Once");
+  await page.getByLabel("Giro").fill("Pruebas");
+  await page.getByLabel("Régimen tributario").fill("General");
+  await page.getByLabel("Fecha de inicio de actividades").fill("2026-01-01");
+  await page.getByLabel("Moneda funcional").click();
+  await page.getByRole("option").first().click();
+  await page.getByLabel("Plantilla de plan de cuentas a clonar").click();
+  await page.getByRole("option").first().click();
+  await page.getByLabel("Fecha del primer periodo contable").fill("2026-01-01");
+  await page.getByRole("button", { name: "Crear empresa e inicializar" }).click();
+  await page.waitForURL(/\/admin\/empresas\/[0-9a-f-]{36}/, { timeout: 60_000 });
+  await page.goto("/admin/empresas");
+  await expect(page.getByText("11 de 30 empresas de tu plan.")).toBeVisible({ timeout: 40_000 });
 });

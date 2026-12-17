@@ -50,7 +50,7 @@ test("SI2: cargar una factura de compra la contabiliza y pasa a Cargados", async
   await verPanel(page, "/compras/facturas", "sii");
   const lista = pantalla(page);
   await expect(lista.locator("tr", { hasText: "5001" })).toContainText("Proveedor SII SA", { timeout: 40_000 });
-  await expect(lista.locator("tr", { hasText: "5001" })).toContainText("Vencida");
+  await expect(lista.locator("tr", { hasText: "5001" })).not.toContainText(/borrador/i);
   await expect(lista.locator("tr", { hasText: "119.000" }).first()).toBeVisible();
 });
 
@@ -71,7 +71,7 @@ test("SI4: lo descartado sale de la bandeja y se puede devolver", async ({ page 
   await expect(f.getByLabel("Seleccionar folio 5003")).toHaveCount(0, { timeout: 20_000 });
 
   f = await abrir(page, "compras", "sii", "descartado");
-  await expect(f.locator("tr", { hasText: "5003" })).toContainText("Útiles", { timeout: 40_000 }).catch(() => undefined);
+  await expect(f.locator("tr", { hasText: "5003" })).toContainText("Proveedor SII SA", { timeout: 40_000 });
   await f.getByLabel("Seleccionar folio 5003").check({ timeout: 40_000 });
   await f.getByRole("button", { name: "Devolver a la bandeja (1)" }).click();
   await expect(f.getByText("Devuelto(s) a la bandeja.")).toBeVisible({ timeout: 30_000 });
@@ -89,7 +89,10 @@ test("SI5: una venta de la bandeja se carga como factura de venta", async ({ pag
   await expect(f.getByText("1 documento(s) cargado(s): las facturas quedan contabilizadas.")).toBeVisible({ timeout: 40_000 });
 
   await verPanel(page, "/ventas/facturas", "sii");
-  await expect(pantalla(page).locator("tr", { hasText: "7001" })).toContainText("Cliente SII SA", { timeout: 40_000 });
+  const venta = pantalla(page).locator("tr", { hasText: "7001" });
+  await expect(venta).toContainText("Cliente SII SA", { timeout: 40_000 });
+  await expect(venta).toContainText("238.000");
+  await expect(venta).not.toContainText(/borrador/i);
 });
 
 test("SI6: sin la cuenta de gasto general, la compra no se carga y dice qué falta", async ({ page }) => {
@@ -117,4 +120,7 @@ test("SI7: sin conexión con el SII no se descarga, y las claves se guardan cifr
   // La clave nunca vuelve a la pantalla.
   await expect(c.getByLabel("Clave Tributaria")).toHaveValue("");
   await expect(c.locator("body")).not.toContainText("clave-de-prueba");
+  // Y queda guardada: al volver a abrir la pantalla sigue configurada.
+  await verPanel(page, "/configuracion/sii", "siisin");
+  await expect(pantalla(page).getByText("Clave Tributaria: configurada ✓")).toBeVisible({ timeout: 40_000 });
 });

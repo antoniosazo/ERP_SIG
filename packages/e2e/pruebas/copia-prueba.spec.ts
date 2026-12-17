@@ -28,7 +28,7 @@ test("C2: el superadmin crea la copia: aparece marcada como prueba y la original
   await tarjeta(page, "Empresa Copia E2E").getByRole("button", { name: "Crear copia de prueba" }).click({ timeout: 40_000 });
   await expect(page.getByText("Copia de prueba creada")).toBeVisible({ timeout: 60_000 });
   const copia = tarjeta(page, "Empresa Copia E2E (PRUEBA)");
-  await expect(copia).toContainText("Prueba", { timeout: 40_000 });
+  await expect(copia.getByText("Prueba", { exact: true })).toBeVisible({ timeout: 40_000 });
   await expect(copia.getByRole("button", { name: "Borrar copia" })).toBeVisible();
   // La original tiene ya su copia: no se ofrece crear otra ni borrar nada.
   await expect(tarjeta(page, "Empresa Copia E2E").getByRole("button")).toHaveCount(0);
